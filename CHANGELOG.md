@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- GitHub release archives for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`.
+
+### Changed
+
+- The Linux release binaries are cross-compiled with cargo-zigbuild and need glibc 2.30 or later.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added

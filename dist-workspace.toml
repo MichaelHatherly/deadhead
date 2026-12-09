@@ -10,11 +10,13 @@ ci = "github"
 # The installers to generate for each app
 installers = []
 # Target platforms to build apps for (Rust target-triple syntax)
-targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
 # Where to host releases
 hosting = "github"
 # Build only the packages that ship, not xtask and the rest of the workspace.
 precise-builds = true
+# Sets LuaJIT's TARGET_LIBS for the zigbuild Linux targets.
+github-build-setup = "../build-setup.yml"
 
 # Pin every action dist's workflow uses, as ci.yml does.
 [dist.github-action-commits]
@@ -22,11 +24,15 @@ precise-builds = true
 "actions/upload-artifact" = "cf430e030ddbb5b0abf93d22962f4752f3646cd9" # v7.0.2
 "actions/download-artifact" = "9000827ccba6bdab643e8b6fd33ac0654aef8333" # v8.0.2
 
-# Every target builds natively on its own runner, so dist never cross-compiles.
+# The Linux targets cross-compile from macOS, where dist builds them with cargo-zigbuild.
+# On a Linux runner dist would build the same-architecture musl target with Ubuntu's
+# musl-gcc, which links LuaJIT against the host glibc's libgcc_eh.
 [dist.github-custom-runners]
 global = "ubuntu-latest"
 aarch64-apple-darwin = "macos-latest"
 x86_64-apple-darwin = "macos-15-intel"
-x86_64-unknown-linux-gnu = "ubuntu-latest"
-aarch64-unknown-linux-gnu = "ubuntu-24.04-arm"
+x86_64-unknown-linux-gnu = "macos-latest"
+aarch64-unknown-linux-gnu = "macos-latest"
+x86_64-unknown-linux-musl = "macos-latest"
+aarch64-unknown-linux-musl = "macos-latest"
 x86_64-pc-windows-msvc = "windows-latest"
