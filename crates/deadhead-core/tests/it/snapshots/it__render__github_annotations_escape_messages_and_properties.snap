@@ -1,0 +1,5 @@
+---
+source: crates/deadhead-core/tests/it/render.rs
+expression: "github_annotations(&Findings::new(vec![f], Vec::new()))"
+---
+::warning file=C%3A/a%2Cb%25.jl,line=2,title=deadhead%3A odd%2Cmetric::f: odd,metric 3 (warn); also at x.jl:5  [50%25%0Aof it%0D]

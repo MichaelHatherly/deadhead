@@ -1,0 +1,40 @@
+//! Every integration test of deadhead-grammars, one module per file, linked as one binary.
+
+mod support;
+
+mod back_edge;
+mod bindings;
+mod clones;
+mod cohesion;
+mod corpus_files;
+mod corpus_graph;
+mod dependency_cycle;
+mod digest_store;
+mod distant_definition;
+mod divisible_package;
+mod file_graph;
+mod flags;
+mod flat_tree;
+mod generated;
+mod graph_edges;
+mod hub;
+mod incoherent_package;
+mod jsx;
+mod libraries;
+mod linkage;
+mod mermaid;
+mod metrics;
+mod naturalness;
+mod parallel;
+mod pattern_tests;
+mod patterns;
+mod placement;
+mod query_index;
+mod reference_cache;
+mod registry;
+mod reimplementation;
+mod scattered;
+mod split_audience;
+mod suppress;
+mod units;
+mod unreferenced;

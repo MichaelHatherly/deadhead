@@ -1,0 +1,216 @@
+# Languages and limitations
+
+The languages deadhead parses, what its queries read in each, and where a language reaches less
+than the others. [How to add a language](../how-to/languages.md) covers registering one.
+
+## Languages
+
+deadhead compiles twelve tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
+file's extension picks its language, case ignored. A file with any other extension is not
+scanned.
+
+| Language | Extensions | Scopes query | Imports query | Linkage |
+| --- | --- | --- | --- | --- |
+| `bash` | `.sh`, `.bash`, `.zsh` | yes | no | none |
+| `c` | `.c`, `.h` | yes | yes | splice |
+| `cpp` | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` | yes | yes | splice |
+| `go` | `.go` | yes | no | directory |
+| `java` | `.java` | yes | yes | package |
+| `javascript` | `.js`, `.mjs`, `.cjs`, `.jsx` | yes | yes | import |
+| `julia` | `.jl` | yes | yes | splice |
+| `php` | `.php` | yes | yes | import |
+| `python` | `.py` | yes | yes | import |
+| `ruby` | `.rb` | yes | yes | splice |
+| `rust` | `.rs` | yes | yes | import |
+| `typescript` | `.ts` | yes | yes | import |
+| `typescript` (`tsx` dialect) | `.tsx` | yes | yes | import |
+
+Each language has three queries under `crates/deadhead-grammars/queries`:
+
+- `<language>.scm` tags the constructs the metrics read, listed in the next section;
+- `<language>.scopes.scm` tags each binding's definition and its uses, which cohesion and
+  the binding flags such as `unused_parameter` read;
+- `<language>.imports.scm` tags includes, imports and exports, which cross-file resolution
+  reads.
+
+Go has no imports query because its linkage needs none: every file in a package directory
+sees the others' names. Bash has neither an imports query nor a linkage, so nothing resolves
+across a Bash file's boundary.
+
+The linkage model says how one file sees another's names:
+
+| Linkage | Rule |
+| --- | --- |
+| splice | an included or required file's top-level names join the includer's namespace |
+| import | a file sees the names its import statements bring in |
+| directory | every file in a directory shares one namespace |
+| package | as import, plus the types of every file in the same directory |
+
+C and C++ read a splice per translation unit. A file sees every definition in the files it
+includes, transitively, and only the functions not marked `static` from the other files
+sharing an include with it. A header compiles inside every file including it, so it also sees
+what those files include, though not what they define themselves. A quoted `#include` resolves beside its file first, else to the
+corpus file whose path ends in it, since deadhead never sees the `-I` paths a build passes. Where
+several files end in it, the one sharing the most leading directories with the includer wins,
+then the one sharing the most trailing directories. A tie resolves to nothing.
+
+A `.tsx` file reports as `typescript`. It parses with the TSX grammar and reads TypeScript's
+queries with the JSX captures added. Every corpus-wide reading, the baseline and the clone
+pools included, takes `.tsx` and `.ts` files together. A `.jsx` file is JavaScript, whose grammar parses JSX.
+In both, a capitalised element name such as `<Panel />` counts as a call. [Differences from
+Dendro.jl](divergences.md#the-port-parses-tsx-and-a-rendered-component-is-a-callee) explains
+both choices.
+
+JSON, HTML and other formats without functions or control flow are out of scope, since none
+of the metrics apply to them.
+
+## What each query captures
+
+A capture in `<language>.scm` names a concept, and the metrics read concepts, never node
+types. The metrics that read a capture report nothing in a language whose query lacks it.
+
+| Capture | Marks | Languages |
+| --- | --- | --- |
+| `@function` | a callable definition, measured as a unit | all |
+| `@short_function` | a callable whose body is one expression, such as an arrow function | only javascript, julia, typescript |
+| `@decision` | a branch point; each adds a path to `cyclomatic` | all |
+| `@continuation` | an `elif`-style link continuing a conditional chain, or an `if` written as another's `else` | all |
+| `@arm` | one arm of a multi-way branch | all but julia |
+| `@multiway` | a multi-way branch, which `cognitive_complexity` charges once | all but julia |
+| `@nesting` | a construct that deepens nesting | all |
+| `@short_circuit` | a short-circuit operator, `&&`, `\|\|`, `and`, `or`, `??` | all |
+| `@parameter` | a parameter list | all but bash |
+| `@keyword_boundary` | the parameter-list child after which parameters are named at the call | only julia, python, ruby |
+| `@parameter_marker` | a parameter-list child that names no parameter, Python's `/` or C's `(void)` | only c, cpp, python |
+| `@receiver` | a method's receiver written in its parameter list, Python's `self` or Rust's `&self` | only java, python, rust, typescript |
+| `@body` | a callable's body block | all |
+| `@statements` | a node that runs its children in order and is no body, a `switch` arm | all but bash, julia, python, ruby, rust |
+| `@catch` | an exception handler | all but bash, c, go, rust |
+| `@catch_name` | the variable an exception handler binds the caught exception to | all but bash, c, go, ruby, rust |
+| `@comment` | a comment, where directives and fixture markers are read | all |
+| `@name` | an identifier | all |
+| `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, or a handler's lone `nil` (Ruby) or `nothing` (Julia) | all but go, java, javascript, php, rust, typescript |
+| `@return` | a return statement | all but bash |
+| `@finally` | a `finally` clause | all but bash, c, cpp, go, rust |
+| `@call` | a call | all |
+| `@binary_expr` | a binary expression, whose operands `identical_operands` compares | all |
+| `@conditional` | an `if` or `switch`, for `npath` | all |
+| `@terminal` | a statement that leaves its block: return, break, continue, throw, Bash's `exit`, a call that never returns (Rust's panicking macros, Go's `panic`) | all |
+| `@jump_target` | a label a `goto` or `switch` lands on, which makes the code after it reachable | only c, cpp, php |
+| `@label` | a label's name where a label can also name a loop; its statement is a jump target only when a `@goto` in the same callable names it | only go |
+| `@goto` | the label name a `goto` jumps to | only go |
+| `@conditional_block` | code compiled only under a condition, such as `#if`, which rules read through | only c, cpp |
+| `@conditional_attribute` | an attribute that may compile the statement after it out, Rust's `#[cfg(...)]` | only rust |
+| `@operator` | an operator the grammar writes as a named node | only julia |
+| `@loop` | a loop, for `npath` | all |
+| `@switch` | a switch or match, for `npath` | all but julia |
+| `@ternary` | a conditional expression, for `npath` | all but bash, go, rust |
+| `@try` | a try statement, for `npath` | all but bash, c, go, ruby, rust |
+| `@case` | a switch case, for `npath` | all but julia |
+| `@def_name` | a callable's own name where the first identifier is not it | all but bash, python, rust |
+| `@init` | initialisation in a signature, so a body holding nothing is not empty | only cpp, php, typescript |
+| `@requires_body` | a callable whose syntax delimits its body, so an absent body is empty | only julia, ruby |
+| `@stub_body` | a body that only spells a declaration, Python's lone `...`, so the callable reads as bodyless | only python |
+| `@outer_name` | a name a statement declares bound outside its function, Python's `global` and `nonlocal`, so an assignment to it rebinds | only python |
+| `@forwards_parameters` | a call passing on every argument of its callable without naming them, Ruby's bare `super`, so every parameter is used | only ruby |
+| `@parameter_name` | a parameter's name in a signature | all but bash |
+| `@broad_catch` | a handler broad enough to swallow interrupts and exits | only cpp, java, php, python, ruby |
+| `@callee` | a call's target name, which `fan_out` and the vocabulary passes read | all |
+| `@toplevel` | a container whose direct children are top-level code, such as a module body | only julia |
+| `@declaration` | a top-level form that declares and does not execute | only julia |
+| `@binder` | a declaration binding a name to a value, such as `const schema = {...}` | only javascript, typescript |
+
+A capture missing from a language either has no construct there to tag, such as `finally` in
+C or Rust, or reads the language another way. The limitations below list the second kind.
+
+A capture whose name starts with `_` names no concept. It exists for a text predicate to read,
+so a pattern can test a node's text without tagging that node. `cpp.scm` and `c.scm` capture
+each attribute of a parameter declaration as `@_attribute` and tag its name only when `(#not-match?
+@_attribute ...)` finds none of them declares the parameter unused: `[[maybe_unused]]`,
+`[[gnu::unused]]` or GNU's `__attribute__((unused))`. The attribute nodes are read rather
+than the whole declaration, whose text holds any comment written inside it. `rust.scm` captures the node before a
+parameter as `@_previous` and leaves the name untagged when that node is an `#[allow(..)]` or
+`#[expect(..)]` naming an `unused` lint. Any other name outside the table is an error.
+
+## What cross-file resolution reaches
+
+Every rule past a single file matches a reference to the definition it names along declared
+linkage. These rules read that matching:
+
+| Reads | Rules |
+| --- | --- |
+| the unit graph | `misplaced`, `scattered`, `incoherent_package` |
+| the file graph | `back_edge`, `dependency_cycle`, `hub`, `divisible_package` |
+| the resolved references | `unreferenced`, `split_audience` |
+
+Where the matching reaches nothing, those rules go quiet. A quiet report there says nothing about the code.
+
+A language with a linkage resolves a reference to a top-level function, so both graphs fill
+in and every rule applies. The exceptions follow.
+
+Java and PHP resolve types, not methods. Code reaches a method through a receiver whose type
+deadhead never works out, so one file sees another's class names alone. The file graph fills in
+and the rules reading it work. A class definition is not a function unit, so the unit graph
+carries no cross-file edge, and the rules reading it stay silent.
+
+JavaScript resolves ES modules only. The imports query reads `import ... from` and `export`.
+A corpus written with `require()` and `module.exports` resolves nothing across files, so every
+cross-file rule is silent on it.
+
+TypeScript resolves the ES module convention where a specifier names the emitted `./a.js` and
+the source on disk is `a.ts`.
+
+Ruby resolves `require_relative` only. A plain `require` names a file through a load path the
+source does not hold. A method inside a `module` or `class` body does not join the requiring
+file's namespace either, so a conventionally written Ruby library resolves nothing.
+
+## Test files
+
+A test couples to the code it exercises, so the placement rules read a test file as a layer
+of its own. `misplaced`, `scattered` and `incoherent_package` score no unit in a test file,
+and none of them proposes moving a test. Its units stay in the unit graph, so a test still pulls
+the code it calls into one community. deadhead tells a test file by its path below the scan root,
+following each language's convention:
+
+| Language | Test files |
+| --- | --- |
+| Go | `*_test.go` |
+| Python | `test_*.py`, `*_test.py`, `conftest.py`, anything under `tests/` |
+| JavaScript, TypeScript | `*.test.*`, `*.spec.*`, anything under `__tests__/`, `test/` or `tests/` |
+| Rust | `tests.rs`, anything under `tests/` |
+| Java | anything under `src/test/` |
+| Ruby | `*_spec.rb`, `*_test.rb`, anything under `spec/` or `test/` |
+| Julia | anything under `test/` |
+| PHP | anything under `tests/` |
+| C, C++, Bash | anything under `test/` or `tests/` |
+
+A directory matches as a whole path component, so `src/testing/` holds no tests. A language
+registered in a config has no test files. Every other rule reads a test file like any other.
+
+## Limitations
+
+- A Bash `if`, `elif` or `else` holds its commands directly, beside its condition, with no
+  block node. Its loops' `do ... done` groups are bodies and its `case` arms are cases, but an
+  `if` adds no `npath` path, `duplicate_branches` never fires, and an `if` arm copied between
+  two otherwise different functions is no `duplicate`.
+- Ruby reads a branch's `then` and `else` and a loop's `do` as bodies, but a `begin` holds its
+  protected statements directly, so `npath` wires no `@try`. A modifier form, `g if a`, holds
+  a single statement with no body node and adds no `npath` path.
+- Bash has no return statement node, since `return` is a command, and no `finally`.
+- A C or C++ parameter declared unused through a project macro, `int b UNUSED` with `UNUSED`
+  defined as `__attribute__((unused))`, is still judged by `unused_parameter`. The macro's
+  expansion lives in another file, often behind a preprocessor condition, and the grammar
+  parses its name as an identifier or an error. Only the attribute written out opts it out.
+- Rust's idiomatic return is a bare trailing expression with no node, so `@return` tags only
+  an explicit `return`.
+- deadhead resolves names lexically, never types or dispatch. A name matching several visible
+  definitions splits its weight among them. deadhead follows no dynamic import or re-export.
+- Python's `match` adds no path for its cases, since the query tags no `case_clause` as a
+  decision.
+- A default arm, such as a switch `default`, adds a path to `cyclomatic` where the grammar
+  gives it the same node as a case, and none where it has a node of its own.
+
+| Default arm adds a path | Languages |
+| --- | --- |
+| yes | `bash`, `c`, `cpp`, `java`, `rust` |
+| no | `go`, `javascript`, `php`, `ruby`, `typescript` |

@@ -1,0 +1,28 @@
+{
+  "description": "Report the edited file's deadhead findings after each edit, and block a stop once on error findings the working tree adds against HEAD",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${DEADHEAD_BIN:-deadhead}\" hook claude-code post-tool-use",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${DEADHEAD_BIN:-deadhead}\" hook claude-code stop",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

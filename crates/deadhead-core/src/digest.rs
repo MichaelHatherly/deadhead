@@ -1,0 +1,457 @@
+//! A parsed file reduced to what the corpus stages read: the flat tree, the concept index,
+//! the source, every active rule's reading and the suppression directives, keyed by a
+//! content hash. The native tree-sitter tree is dropped once flattened, so no corpus stage
+//! can reach it.
+
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use tracing::info_span;
+
+use crate::clones::{SubtreeHashes, kind_hashes};
+use crate::file_query::FileQuery;
+use crate::flat_tree::{FlatTree, StoredTree};
+use crate::linkage::LinkageCaptures;
+use crate::patterns::{PatternQuery, index_patterns};
+use crate::predicates::PredicateError;
+use crate::profile::LanguageProfile;
+use crate::query_index::{QueryIndex, QueryIndexError};
+use crate::rules::{FileMeasures, Rule, RuleError, measure_file};
+use crate::suppress::{Suppressions, suppressions};
+use crate::units::FileView;
+
+/// What a digest depends on, and so what a cache keys it by: the file's bytes, its
+/// language and the text of its queries, the resolved config, and the scripts its rules
+/// run. The path is not part of it; a moved file with the same content digests the same way.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DigestKey {
+    pub content: blake3::Hash,
+    pub language: Cow<'static, str>,
+    /// [`CompiledLanguage::queries_hash`]: the config names query files by path, so the
+    /// text they held is keyed here.
+    pub queries: blake3::Hash,
+    /// The resolved config's [`Config::fingerprint`](crate::Config::fingerprint).
+    pub config: u64,
+    /// The content hash of each scripted rule's script, in rule order.
+    pub scripts: Vec<blake3::Hash>,
+}
+
+/// The key a digest of bytes hashing to `content` carries under `language`, `rules` and the
+/// config fingerprint `config`.
+// deadhead-ignore: low_cohesion -- FileDigest's accessors each read one field and none another
+pub(crate) fn digest_key(
+    language: &CompiledLanguage,
+    rules: &[Arc<dyn Rule>],
+    config: u64,
+    content: blake3::Hash,
+) -> DigestKey {
+    DigestKey {
+        content,
+        language: language.profile.name.clone(),
+        queries: language.queries_hash,
+        config,
+        scripts: rules.iter().filter_map(|r| r.script_hash()).collect(),
+    }
+}
+
+/// Why a file cannot be digested.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum DigestError {
+    /// The grammar's message is part of this one, so it is not also chained as a source.
+    #[error("{}: grammar does not load: {error}", path.display())]
+    Grammar {
+        path: PathBuf,
+        error: tree_sitter::LanguageError,
+    },
+    #[error("{}: tree-sitter returned no tree", path.display())]
+    Parse { path: PathBuf },
+    /// The rule's message is part of this one, so it is not also chained as a source.
+    #[error("{}: {rule}", path.display())]
+    Rule { path: PathBuf, rule: RuleError },
+    /// A pattern query's predicate could not test a match, a predicate script that raised
+    /// say. The predicate's message is part of this one.
+    #[error("{}: {predicate}", path.display())]
+    Predicate {
+        path: PathBuf,
+        predicate: PredicateError,
+    },
+}
+
+/// A language's queries, compiled once per scan and shared by every file in it.
+#[derive(Debug)]
+pub struct CompiledLanguage {
+    profile: LanguageProfile,
+    /// The concept, scopes and imports queries as one, walked once per file.
+    queries: FileQuery,
+    /// A structural hash per grammar symbol id, what every subtree hash starts from.
+    kind_hashes: Box<[u64]>,
+    /// The pattern-rule queries for the language, lowest priority first.
+    patterns: Vec<PatternQuery>,
+    queries_hash: blake3::Hash,
+}
+
+impl CompiledLanguage {
+    pub fn new(profile: LanguageProfile) -> Result<Self, QueryIndexError> {
+        let queries = FileQuery::new(
+            &profile.language,
+            &profile.query,
+            profile.scopes.as_deref(),
+            profile.imports.as_deref(),
+        )?;
+        Ok(Self {
+            kind_hashes: kind_hashes(&profile.language),
+            queries_hash: profile_queries_hash(&profile),
+            queries,
+            profile,
+            patterns: Vec::new(),
+        })
+    }
+
+    /// This language with `patterns` run over every file it digests for a scan.
+    #[must_use]
+    pub fn with_patterns(mut self, patterns: Vec<PatternQuery>) -> Self {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(profile_queries_hash(&self.profile).as_bytes());
+        for p in &patterns {
+            hasher.update(p.text_hash().as_bytes());
+        }
+        self.queries_hash = hasher.finalize();
+        self.patterns = patterns;
+        self
+    }
+
+    pub fn profile(&self) -> &LanguageProfile {
+        &self.profile
+    }
+
+    /// The pattern-rule queries the language runs, lowest priority first.
+    pub fn patterns(&self) -> &[PatternQuery] {
+        &self.patterns
+    }
+
+    /// The hash of every query text the language runs over a file: its concept, scopes and
+    /// imports queries, its dialect, and its pattern-rule queries in priority order.
+    pub fn queries_hash(&self) -> blake3::Hash {
+        self.queries_hash
+    }
+}
+
+fn profile_queries_hash(profile: &LanguageProfile) -> blake3::Hash {
+    let mut hasher = blake3::Hasher::new();
+    let parts = [
+        Some(&profile.query),
+        profile.scopes.as_ref(),
+        profile.imports.as_ref(),
+        profile.dialect.as_ref(),
+    ];
+    for part in parts {
+        match part {
+            Some(text) => {
+                hasher.update(&[1]);
+                hasher.update(&(text.len() as u64).to_le_bytes());
+                hasher.update(text.as_bytes());
+            }
+            None => {
+                hasher.update(&[0]);
+            }
+        }
+    }
+    hasher.finalize()
+}
+
+/// One file of the corpus, digested: its path, language, content hash, flat tree, concept
+/// index, source text, what its imports query declares, every named node's structural
+/// hash, the active rules' readings of it and its suppression directives. A digest is a
+/// shared handle, so a clone is cheap and a warm caller can hold one across scans.
+#[derive(Clone, Debug)]
+pub struct FileDigest(Arc<Digest>);
+
+#[derive(Debug)]
+struct Digest {
+    path: PathBuf,
+    key: DigestKey,
+    tree: FlatTree,
+    index: QueryIndex,
+    source: Arc<str>,
+    linkage: LinkageCaptures,
+    subtrees: SubtreeHashes,
+    measures: FileMeasures,
+    suppressions: Suppressions,
+}
+
+impl FileDigest {
+    /// The path as the scan collected it, which is the path its findings report.
+    pub fn path(&self) -> &Path {
+        &self.0.path
+    }
+
+    pub fn language(&self) -> &str {
+        &self.0.key.language
+    }
+
+    pub fn hash(&self) -> blake3::Hash {
+        self.0.key.content
+    }
+
+    pub fn key(&self) -> &DigestKey {
+        &self.0.key
+    }
+
+    pub fn tree(&self) -> &FlatTree {
+        &self.0.tree
+    }
+
+    pub fn index(&self) -> &QueryIndex {
+        &self.0.index
+    }
+
+    pub fn source(&self) -> &str {
+        &self.0.source
+    }
+
+    /// Whether the file's language ships a scopes query, read as the root scope it always
+    /// captures. A file without one binds nothing and resolves nothing across files.
+    pub fn has_scopes(&self) -> bool {
+        !self.0.index.scope_captures().scopes().is_empty()
+    }
+
+    /// What the file's imports query declares: namespace regions, exports, imports,
+    /// splice targets and registered definitions. Empty for a language with none.
+    pub fn linkage(&self) -> &LinkageCaptures {
+        &self.0.linkage
+    }
+
+    /// Every named node's structural hash and size, what clone detection compares.
+    pub fn subtrees(&self) -> &SubtreeHashes {
+        &self.0.subtrees
+    }
+
+    pub fn view(&self) -> FileView<'_> {
+        FileView::new(&self.0.tree, &self.0.index, &self.0.source)
+    }
+
+    /// Each active rule's reading, indexed as the rule set the digest was taken with.
+    pub fn measures(&self) -> &FileMeasures {
+        &self.0.measures
+    }
+
+    /// The file's `deadhead-ignore` directives, and a warning per metric name in them that
+    /// no active rule or corpus pass reports.
+    pub fn suppressions(&self) -> &Suppressions {
+        &self.0.suppressions
+    }
+}
+
+/// Parses `bytes` as `language`, flattens the tree, indexes it, measures every rule in
+/// `rules` over it and reads its directives, which may name a rule or one of the scripted
+/// corpus passes `passes` the scan's config declares. `path` is stored as given and names the file
+/// in directive warnings; `config` is the fingerprint of the config the scan resolved. The
+/// native tree is dropped before this returns.
+///
+/// Source need not be UTF-8: a byte sequence that is not valid UTF-8 reads as U+FFFD before
+/// parsing, so byte offsets and line numbers stay consistent with the stored text and a
+/// file in a legacy encoding is still analysed. The content hash covers the bytes as read.
+pub fn digest_file(
+    language: &CompiledLanguage,
+    rules: &[Arc<dyn Rule>],
+    passes: &[String],
+    path: &Path,
+    bytes: &[u8],
+    config: u64,
+) -> Result<FileDigest, DigestError> {
+    digest(language, rules, path, bytes, config, Reading::Scan(passes))
+}
+
+/// A library file digested for comparison only: parsed, indexed and hashed as
+/// [`digest_file`] does, but with no rule measured, no directive read and no reference
+/// resolved, since a file that is never scored needs none of them. Its definitions and
+/// declared linkage are kept, which is what its publicness is read from.
+pub fn digest_reference(
+    language: &CompiledLanguage,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<FileDigest, DigestError> {
+    digest(language, &[], path, bytes, 0, Reading::Reference)
+}
+
+/// Whether a digest is of a scanned file, under the scan's corpus pass names, or of a
+/// library's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading<'a> {
+    Scan(&'a [String]),
+    Reference,
+}
+
+fn digest(
+    language: &CompiledLanguage,
+    rules: &[Arc<dyn Rule>],
+    path: &Path,
+    bytes: &[u8],
+    config: u64,
+    reading: Reading<'_>,
+) -> Result<FileDigest, DigestError> {
+    let source = String::from_utf8_lossy(bytes);
+    let native =
+        info_span!("parse").in_scope(|| parse(&language.profile.language, &source, path))?;
+    let tree = info_span!("flatten").in_scope(|| FlatTree::from_tree(&native));
+    let read = info_span!("queries").in_scope(|| language.queries.run(&native, &tree, &source));
+    let bind = matches!(reading, Reading::Scan(_));
+    let mut index = QueryIndex::from_captures(&tree, read.concepts, read.scopes, bind, &source);
+    let linkage = read.linkage;
+    if matches!(reading, Reading::Scan(_)) && !language.patterns.is_empty() {
+        let _span = info_span!("patterns").entered();
+        let patterns = index_patterns(&native, &tree, Some(&index), &language.patterns, &source)
+            .map_err(|predicate| DigestError::Predicate {
+                path: path.to_owned(),
+                predicate,
+            })?;
+        index.set_patterns(patterns);
+    }
+    info_span!("drop_tree").in_scope(|| drop(native));
+    let subtrees = info_span!("subtrees")
+        .in_scope(|| SubtreeHashes::compute(&tree, &index, &language.kind_hashes));
+    let view = FileView::new(&tree, &index, &source);
+    let measures = info_span!("measure")
+        .in_scope(|| measure_file(&view, rules))
+        .map_err(|rule| DigestError::Rule {
+            path: path.to_owned(),
+            rule,
+        })?;
+    let suppressions = info_span!("suppressions").in_scope(|| match reading {
+        Reading::Scan(passes) => suppressions(&view, &path.to_string_lossy(), rules, passes),
+        Reading::Reference => Suppressions::default(),
+    });
+    Ok(FileDigest(Arc::new(Digest {
+        path: path.to_owned(),
+        key: digest_key(language, rules, config, blake3::hash(bytes)),
+        source: Arc::from(source),
+        tree,
+        index,
+        linkage,
+        subtrees,
+        measures,
+        suppressions,
+    })))
+}
+
+/// The native tree of `source` in `grammar`; `path` names the file in the error.
+fn parse(
+    grammar: &tree_sitter::Language,
+    source: &str,
+    path: &Path,
+) -> Result<tree_sitter::Tree, DigestError> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(grammar)
+        .map_err(|error| DigestError::Grammar {
+            path: path.to_owned(),
+            error,
+        })?;
+    parser
+        .parse(source.as_bytes(), None)
+        .ok_or_else(|| DigestError::Parse {
+            path: path.to_owned(),
+        })
+}
+
+/// Why stored bytes do not read back as a digest: they do not decode, or what they decode to
+/// does not fit the source they are read against.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum DigestDecodeError {
+    #[error("stored digest does not decode: {0}")]
+    Decode(String),
+    #[error("stored digest does not fit its source")]
+    Mismatch,
+}
+
+/// What a digest stores of itself: everything parsing, querying and measuring produced that
+/// cannot be rebuilt cheaply from the source. The subtree hashes, the concept bitsets and the
+/// tree's links and points can, so they are not written.
+#[derive(Serialize)]
+struct StoredRef<'a> {
+    tree: StoredTree,
+    index: &'a QueryIndex,
+    linkage: &'a LinkageCaptures,
+    measures: &'a FileMeasures,
+    suppressions: &'a Suppressions,
+}
+
+/// [`StoredRef`] read back, field for field.
+#[derive(Deserialize)]
+struct Stored {
+    tree: StoredTree,
+    index: QueryIndex,
+    linkage: LinkageCaptures,
+    measures: FileMeasures,
+    suppressions: Suppressions,
+}
+
+fn bincode_config() -> impl bincode::config::Config {
+    bincode::config::standard()
+}
+
+/// `digest` as bytes [`decode_digest`] reads back, for a cache that keeps digests between
+/// runs. The source is not included: the reader has it, having hashed it to find the entry.
+pub fn encode_digest(digest: &FileDigest) -> Vec<u8> {
+    let d = &digest.0;
+    let stored = StoredRef {
+        tree: d.tree.to_stored(),
+        index: &d.index,
+        linkage: &d.linkage,
+        measures: &d.measures,
+        suppressions: &d.suppressions,
+    };
+    bincode::serde::encode_to_vec(&stored, bincode_config())
+        .expect("a digest serialises: every map key is a plain value")
+}
+
+/// The digest [`encode_digest`] wrote, read against `source`, the bytes it was taken from,
+/// parsed by `language`, and carrying `key`. It is the digest of the file at `path`, which
+/// its directive warnings name, wherever the original was collected.
+pub fn decode_digest(
+    bytes: &[u8],
+    language: &CompiledLanguage,
+    path: &Path,
+    source: &[u8],
+    key: DigestKey,
+) -> Result<FileDigest, DigestDecodeError> {
+    let (stored, read): (Stored, usize) =
+        bincode::serde::decode_from_slice(bytes, bincode_config())
+            .map_err(|e| DigestDecodeError::Decode(e.to_string()))?;
+    if read != bytes.len() {
+        return Err(DigestDecodeError::Mismatch);
+    }
+    let Stored {
+        tree,
+        mut index,
+        linkage,
+        measures,
+        mut suppressions,
+    } = stored;
+    let text = String::from_utf8_lossy(source);
+    let tree = FlatTree::from_stored(language.profile.language.clone(), &tree, text.as_bytes())
+        .ok_or(DigestDecodeError::Mismatch)?;
+    if !index.restore(tree.node_count()) {
+        return Err(DigestDecodeError::Mismatch);
+    }
+    let file = path.to_string_lossy();
+    for warning in &mut suppressions.warnings {
+        warning.file = file.clone().into_owned();
+    }
+    let subtrees = SubtreeHashes::compute(&tree, &index, &language.kind_hashes);
+    Ok(FileDigest(Arc::new(Digest {
+        path: path.to_owned(),
+        key,
+        source: Arc::from(text),
+        tree,
+        index,
+        linkage,
+        subtrees,
+        measures,
+        suppressions,
+    })))
+}

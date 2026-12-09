@@ -1,0 +1,407 @@
+//! Resolving the corpus against itself. The per-file binding resolver leaves a reference
+//! unbound when its definition lives in another file. This builds the table those
+//! references resolve against, works out what each file can see across the boundary,
+//! matches every unbound reference to the definitions it names, and reads the two
+//! corpus-wide summaries the rules want off the result: who consumes each definition, and
+//! each file's public surface. [`crate::linkage`] holds the per-language rules.
+//!
+//! [`resolve_linkage`] is the entry point, and the one value it returns is what every pass
+//! past a single file takes, so a scan resolves its corpus once.
+//!
+//! Name-based and lexical, never typed: a reference matches the definition it lexically
+//! names, gated by declared visibility. A name matching several visible definitions keeps
+//! all of them, since picking one would need the dispatch resolution deadhead does not do.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
+
+use rayon::prelude::*;
+
+use crate::bindings::Namespace;
+use crate::digest::FileDigest;
+use crate::flat_tree::NodeId;
+use crate::graph_edges::UnitLookup;
+use crate::linkage::{
+    CorpusDef, CorpusPaths, LinkageModel, VisibilityIndex, Visible, file_symbols, linkage,
+    module_path_of, posix_dirname, reference_name,
+};
+use crate::union_find;
+
+/// Every top-level definition across the corpus. A cross-file reference resolves against
+/// it by name, gated by what its file can see. Each definition's `file` indexes the files
+/// the table was built from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SymbolTable {
+    pub defs: Vec<CorpusDef>,
+}
+
+impl SymbolTable {
+    /// Per file, the span of each definition that is a unit, with its index into `defs`, in
+    /// `defs` order. `files` are the files the table was built from.
+    pub(crate) fn unit_spans(&self, files: &[FileDigest]) -> Vec<Vec<(Range<usize>, usize)>> {
+        let mut spans = vec![Vec::new(); files.len()];
+        for (i, d) in self.defs.iter().enumerate() {
+            if let Some(u) = d.unit {
+                let view = files[d.file].view();
+                spans[d.file].push((view.unit_span(&view.units()[u]), i));
+            }
+        }
+        spans
+    }
+}
+
+/// The top-level definitions across `files`, each carrying its enclosing module path: the
+/// functions, types, macros and consts visible at module scope, in file order. Locals and
+/// languages with no scopes query contribute nothing.
+pub fn corpus_symbols(files: &[FileDigest]) -> SymbolTable {
+    let per_file: Vec<Vec<CorpusDef>> = files
+        .par_iter()
+        .enumerate()
+        .map(|(i, f)| file_symbols(i, f))
+        .collect();
+    SymbolTable {
+        defs: per_file.concat(),
+    }
+}
+
+/// A reference with no in-file definition: its node, the name it resolves under, the
+/// namespace it reads first, and the callable unit it sits in (`None` outside any).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnboundRef {
+    pub id: NodeId,
+    pub name: String,
+    pub namespace: Namespace,
+    pub unit: Option<usize>,
+}
+
+/// The references in `file` that resolve to no in-file definition, an import aside: a use
+/// bound only to an import, and the import's own name, both stay cross-file. A reference
+/// qualified by a namespace carries the qualified name ([`reference_name`]). A file whose
+/// language ships no scopes query yields none.
+pub fn unbound_references(file: &FileDigest) -> Vec<UnboundRef> {
+    if !file.has_scopes() {
+        return Vec::new();
+    }
+    let caps = file.index().scope_captures();
+    let flat = file.tree();
+    let source = file.source();
+    let access = linkage(file.language()).and_then(|l| l.access.as_ref());
+    let lookup = UnitLookup::new(file.view());
+    let mut out = Vec::new();
+    for r in caps.references() {
+        let id = r.node();
+        if caps.is_definition(id) && !caps.is_import(id) {
+            continue;
+        }
+        let range = r.byte_range();
+        let name = r.name(source);
+        if caps
+            .lookup_definition(range.clone(), name, r.namespace())
+            .is_some_and(|d| !caps.is_import(d))
+        {
+            continue;
+        }
+        out.push(UnboundRef {
+            id,
+            name: reference_name(flat, source, access, id, name),
+            namespace: r.namespace(),
+            unit: lookup.containing_callable(&range, None),
+        });
+    }
+    out
+}
+
+/// One cross-file reference the corpus resolved: the index of the file it sits in, the
+/// reference, and the `candidates`, indices into [`SymbolTable::defs`], its name reaches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CorpusReference {
+    pub file: usize,
+    pub reference: UnboundRef,
+    pub candidates: Vec<usize>,
+}
+
+impl CorpusReference {
+    /// The weight each candidate takes when the reference counts once in total: a name
+    /// matching several definitions splits evenly across them.
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a candidate count is far below 2^52"
+    )]
+    pub fn share(&self) -> f64 {
+        1.0 / self.candidates.len() as f64
+    }
+}
+
+/// Four readings of the corpus splice graph: the inclusion component each file belongs to
+/// (a root file index), the module path each file is spliced into, `None` for a file in an
+/// include cycle no root reaches, the files each file includes directly, and the files
+/// including each directly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SpliceGraph {
+    components: Vec<usize>,
+    namespaces: Vec<Option<Vec<String>>>,
+    includes: Vec<Vec<usize>>,
+    included_by: Vec<Vec<usize>>,
+}
+
+/// Follows every splice edge in the corpus. An include joins two files into one
+/// namespace, and the file it pulls in lands in the module enclosing the include.
+fn splice_graph(files: &[FileDigest], corpus: &CorpusPaths) -> SpliceGraph {
+    let n = files.len();
+    let mut edges: Vec<Vec<(usize, Vec<String>)>> = vec![Vec::new(); n];
+    let mut parent: Vec<usize> = (0..n).collect();
+    for (i, f) in files.iter().enumerate() {
+        let Some(link) = linkage(f.language()).filter(|l| l.model == LinkageModel::Splice) else {
+            continue;
+        };
+        let captures = f.linkage();
+        for target in captures.includes() {
+            for j in (link.resolve_target)(&target.path, corpus.path(i), corpus) {
+                edges[i].push((j, module_path_of(captures.regions(), &target.span)));
+                let (rj, ri) = (
+                    union_find::find(&mut parent, j),
+                    union_find::find(&mut parent, i),
+                );
+                parent[rj] = ri;
+            }
+        }
+    }
+    let components = (0..n).map(|i| union_find::find(&mut parent, i)).collect();
+    let includes: Vec<Vec<usize>> = edges
+        .iter()
+        .map(|out| out.iter().map(|(j, _)| *j).collect())
+        .collect();
+    let mut included_by = vec![Vec::new(); n];
+    for (i, out) in includes.iter().enumerate() {
+        for &j in out {
+            included_by[j].push(i);
+        }
+    }
+    SpliceGraph {
+        components,
+        namespaces: splice_namespaces(&edges, &included_by),
+        includes,
+        included_by,
+    }
+}
+
+/// The module path each file is spliced into, outermost first, accumulated breadth-first
+/// down the include chain from each splice root, a file nothing includes. The first path to
+/// reach a file wins.
+fn splice_namespaces(
+    edges: &[Vec<(usize, Vec<String>)>],
+    included_by: &[Vec<usize>],
+) -> Vec<Option<Vec<String>>> {
+    let mut paths: Vec<Option<Vec<String>>> = vec![None; edges.len()];
+    let mut queue = std::collections::VecDeque::new();
+    for i in 0..edges.len() {
+        if included_by[i].is_empty() {
+            paths[i] = Some(Vec::new());
+            queue.push_back(i);
+        }
+    }
+    while let Some(i) = queue.pop_front() {
+        for (j, site) in &edges[i] {
+            if paths[*j].is_some() {
+                continue;
+            }
+            let mut path = paths[i].clone().unwrap_or_default();
+            path.extend(site.iter().cloned());
+            paths[*j] = Some(path);
+            queue.push_back(*j);
+        }
+    }
+    paths
+}
+
+/// What the corpus declares about linkage, walked once per scan: the splice graph joining
+/// files into one namespace. Each file's export names ride on its digest.
+/// [`visible_defs`] and [`public_surface`] are two readings of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredLinkage {
+    splices: SpliceGraph,
+}
+
+impl DeclaredLinkage {
+    pub fn new(files: &[FileDigest], corpus: &CorpusPaths) -> Self {
+        Self {
+            splices: splice_graph(files, corpus),
+        }
+    }
+}
+
+/// For each file, indexed as `files`, the corpus definitions it can reference from another
+/// file, by name. The linkage model selects how: a splice shares every file-scope name in
+/// an inclusion component, or per translation unit what the file's includes reach and the
+/// names the linker joins, an import brings the named definitions of a resolved module, a
+/// directory shares a package's names, and a package adds the same-directory types an
+/// import model resolves without an import. A file's own definitions are excluded, and a
+/// file whose language has no linkage sees nothing across the boundary.
+pub fn visible_defs(
+    files: &[FileDigest],
+    table: &SymbolTable,
+    corpus: &CorpusPaths,
+    declared: &DeclaredLinkage,
+) -> Vec<Visible> {
+    let components = &declared.splices.components;
+    let mut by_component: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut by_file = vec![Vec::new(); files.len()];
+    let mut by_dir: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (di, d) in table.defs.iter().enumerate() {
+        by_component.entry(components[d.file]).or_default().push(di);
+        by_file[d.file].push(di);
+        by_dir
+            .entry(posix_dirname(corpus.path(d.file)))
+            .or_default()
+            .push(di);
+    }
+    let index = VisibilityIndex {
+        defs: &table.defs,
+        corpus,
+        components,
+        splices: &declared.splices.namespaces,
+        includes: &declared.splices.includes,
+        included_by: &declared.splices.included_by,
+        by_component,
+        by_file,
+        by_dir,
+        files,
+    };
+    (0..files.len())
+        .into_par_iter()
+        .map(|i| index.file_visible(i))
+        .collect()
+}
+
+/// Each file's cross-file candidates by name: [`visible_defs`] over the corpus `files`
+/// themselves form. A caller wanting the references or surface too resolves once through
+/// [`resolve_linkage`].
+pub fn corpus_visibility(files: &[FileDigest], table: &SymbolTable) -> Vec<Visible> {
+    let corpus = CorpusPaths::from_files(files);
+    visible_defs(files, table, &corpus, &DeclaredLinkage::new(files, &corpus))
+}
+
+/// Every cross-file reference in `files` its file's `visible` map admits, in file order,
+/// each with the candidates among `table`'s definitions its name reaches. A member, such as
+/// a Go method, is reached only by a member reference, as within a file. A reference in
+/// top-level code is kept: the reachability pass reads it as a root edge.
+pub fn corpus_references(
+    files: &[FileDigest],
+    visible: &[Visible],
+    table: &SymbolTable,
+) -> Vec<CorpusReference> {
+    let per_file: Vec<Vec<CorpusReference>> = files
+        .par_iter()
+        .enumerate()
+        .map(|(i, f)| {
+            unbound_references(f)
+                .into_iter()
+                .filter_map(|reference| {
+                    let candidates: Vec<usize> = visible[i]
+                        .get(&reference.name)?
+                        .iter()
+                        .copied()
+                        .filter(|&di| {
+                            table.defs[di].namespace != Namespace::Members
+                                || reference.namespace == Namespace::Members
+                        })
+                        .collect();
+                    if candidates.is_empty() {
+                        return None;
+                    }
+                    Some(CorpusReference {
+                        file: i,
+                        reference,
+                        candidates,
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    per_file.concat()
+}
+
+/// Per file, the definitions in it something else references and the files referencing
+/// each. A reference matching several definitions counts toward each, and one in top-level
+/// code counts like any other: the question is which file consumes a definition.
+pub fn consumer_sets(
+    references: &[CorpusReference],
+    table: &SymbolTable,
+    file_count: usize,
+) -> Vec<BTreeMap<usize, BTreeSet<usize>>> {
+    let mut out = vec![BTreeMap::<usize, BTreeSet<usize>>::new(); file_count];
+    for r in references {
+        for &di in &r.candidates {
+            out[table.defs[di].file]
+                .entry(di)
+                .or_default()
+                .insert(r.file);
+        }
+    }
+    out
+}
+
+/// The export names gating each file's public definitions: its own exports for an import
+/// model, the union across its inclusion component for a splice, so a Julia name exported
+/// from the module file is public for the spliced file defining it.
+pub fn public_surface(files: &[FileDigest], declared: &DeclaredLinkage) -> Vec<BTreeSet<String>> {
+    let components = &declared.splices.components;
+    let is_splice =
+        |f: &FileDigest| linkage(f.language()).is_some_and(|l| l.model == LinkageModel::Splice);
+    let mut by_component: HashMap<usize, BTreeSet<String>> = HashMap::new();
+    for (i, f) in files.iter().enumerate() {
+        if is_splice(f) {
+            by_component
+                .entry(components[i])
+                .or_default()
+                .extend(f.linkage().exports().iter().cloned());
+        }
+    }
+    files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            if is_splice(f) {
+                by_component
+                    .get(&components[i])
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                f.linkage().exports().clone()
+            }
+        })
+        .collect()
+}
+
+/// The corpus resolved against itself, the substrate every pass past a single file reads.
+/// Every per-file reading is indexed as the files it was resolved from. `corpus` is the
+/// path set, `visible` each file's cross-file candidates by name, `references` every
+/// cross-file reference they admit, `consumers` per file the files referencing each of its
+/// consumed definitions, and `surface` the export names gating each file's public ones.
+#[derive(Clone, Debug)]
+pub struct ResolvedLinkage {
+    pub corpus: CorpusPaths,
+    pub visible: Vec<Visible>,
+    pub references: Vec<CorpusReference>,
+    pub consumers: Vec<BTreeMap<usize, BTreeSet<usize>>>,
+    pub surface: Vec<BTreeSet<String>>,
+}
+
+/// Resolves `files` against `table` once: the path set, the visibility map, the
+/// references it admits, the consumer index and the public surface, all from one splice
+/// walk and one visibility pass.
+pub fn resolve_linkage(files: &[FileDigest], table: &SymbolTable) -> ResolvedLinkage {
+    let corpus = CorpusPaths::from_files(files);
+    let declared = DeclaredLinkage::new(files, &corpus);
+    let visible = visible_defs(files, table, &corpus, &declared);
+    let references = corpus_references(files, &visible, table);
+    let consumers = consumer_sets(&references, table, files.len());
+    let surface = public_surface(files, &declared);
+    ResolvedLinkage {
+        corpus,
+        visible,
+        references,
+        consumers,
+        surface,
+    }
+}

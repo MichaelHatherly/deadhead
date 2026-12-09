@@ -1,0 +1,11 @@
+---
+source: crates/deadhead-core/tests/it/render.rs
+expression: text_report(&sample())
+---
+src/a.jl:3  f  cyclomatic 14 (warn; p97)
+src/a.jl:9  empty_catch (high)
+src/b.jl:4  g  [pulled toward src/c.jl]  duplicate 2 (warn) across communities
+    also at src/c.jl:12  h
+    also at src/d.jl:7  [copy]
+1 finding(s) suppressed by directives
+warning: pattern rule(s) matched nothing: bare_print, no_eval

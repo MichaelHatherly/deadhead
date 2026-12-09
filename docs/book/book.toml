@@ -1,0 +1,12 @@
+[book]
+title = "deadhead"
+authors = ["Michael Hatherly"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "../../target/book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/MichaelHatherly/deadhead"

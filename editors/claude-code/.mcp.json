@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "deadhead": {
+      "command": "${DEADHEAD_BIN:-deadhead}",
+      "args": ["mcp"]
+    }
+  }
+}

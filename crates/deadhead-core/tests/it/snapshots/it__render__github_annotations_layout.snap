@@ -1,0 +1,8 @@
+---
+source: crates/deadhead-core/tests/it/render.rs
+expression: github_annotations(&sample())
+---
+::warning file=src/a.jl,line=3,title=deadhead%3A cyclomatic::f: cyclomatic 14 (warn; p97)
+::error file=src/a.jl,line=9,title=deadhead%3A empty_catch::empty_catch (high)
+::warning file=src/b.jl,line=4,title=deadhead%3A duplicate::g: duplicate 2 (warn)  [pulled toward src/c.jl]; also at src/c.jl:12; also at src/d.jl:7  [copy]
+::warning title=deadhead%3A unmatched pattern rule::pattern rule(s) matched nothing: bare_print, no_eval

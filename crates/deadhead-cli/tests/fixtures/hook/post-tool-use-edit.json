@@ -1,0 +1,21 @@
+{
+  "session_id": "5f0c2a9e-1b7d-4c3e-9a51-0e6f8d2b4c71",
+  "transcript_path": "/home/user/.claude/projects/p/5f0c2a9e.jsonl",
+  "cwd": "$ROOT",
+  "permission_mode": "default",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "$FILE",
+    "old_string": "return 0",
+    "new_string": "return 1",
+    "replace_all": false
+  },
+  "tool_response": {
+    "filePath": "$FILE",
+    "oldString": "return 0",
+    "newString": "return 1",
+    "userModified": false
+  },
+  "tool_use_id": "toolu_01AbCdEfGhIjKlMnOpQrStUv"
+}

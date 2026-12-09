@@ -1,0 +1,8 @@
+{
+  "name": "deadhead",
+  "version": "0.1.0",
+  "description": "deadhead's findings after every edit, a stop gate on new error findings, and the deadhead MCP tools",
+  "author": { "name": "Michael Hatherly" },
+  "repository": "https://github.com/MichaelHatherly/deadhead",
+  "license": "MIT"
+}

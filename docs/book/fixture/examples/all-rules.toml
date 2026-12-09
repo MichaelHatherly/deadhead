@@ -1,0 +1,14 @@
+[rules]
+return_count = true
+npath = true
+local_count = true
+fan_out = true
+trivial_wrapper = true
+unreachable_after_jump = true
+shadowed_variable = true
+reimplementation = true
+incoherent_package = true
+divisible_package = true
+distant_definition = true
+library_duplicate = true
+library_near_duplicate = true

@@ -1,0 +1,27 @@
+[package]
+name = "deadhead-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+crossbeam-channel = "0.5.17"
+deadhead-core.workspace = true
+deadhead-engine = { path = "../deadhead-engine" }
+deadhead-git.workspace = true
+deadhead-grammars.workspace = true
+deadhead-lua.workspace = true
+lsp-server = "0.10.0"
+lsp-types = "0.97.0"
+notify = "9.0.0"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

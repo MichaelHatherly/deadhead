@@ -1,0 +1,798 @@
+//! Cross-file resolution over the bundled grammars: the corpus symbol table, the references
+//! a file leaves unbound, what each linkage model makes visible, and the readings
+//! `resolve_linkage` takes off them. Ports Dendro.jl's `test/linkage.jl`.
+
+use crate::support::digests;
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use Visibility::{Private, Public, Unknown};
+use deadhead_core::{
+    CorpusPaths, DefKind, FileDigest, Visibility, corpus_symbols, corpus_visibility,
+    resolve_linkage, unbound_references,
+};
+use digests::digest;
+
+/// The names `files[at]` sees across the file boundary.
+fn visible_names(files: &[FileDigest], at: usize) -> BTreeSet<String> {
+    let visible = corpus_visibility(files, &corpus_symbols(files));
+    visible[at].keys().cloned().collect()
+}
+
+#[test]
+fn corpus_symbols_record_top_level_defs_with_their_module_path() {
+    let files = digest(&[
+        (
+            "julia",
+            "a.jl",
+            "module Outer\nconst TAU = 6.28\nf(x) = x\nmodule Inner\ng(y) = y\nend\nend\n",
+        ),
+        ("julia", "b.jl", "h(z) = z\n"),
+    ]);
+    let table = corpus_symbols(&files);
+    // Module names are namespaces, never symbols; `g` sits two modules deep, `h` at file
+    // scope.
+    let mut rows: Vec<_> = table
+        .defs
+        .iter()
+        .map(|d| (d.name.as_str(), d.kind, d.module_path.clone()))
+        .collect();
+    rows.sort();
+    let path = |p: &[&str]| p.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        [
+            ("TAU", DefKind::Const, path(&["Outer"])),
+            ("f", DefKind::Function, path(&["Outer"])),
+            ("g", DefKind::Function, path(&["Outer", "Inner"])),
+            ("h", DefKind::Function, path(&[])),
+        ]
+    );
+}
+
+#[test]
+fn corpus_symbols_ignore_locals_inside_a_function_body() {
+    let files = digest(&[(
+        "julia",
+        "f.jl",
+        "function f(x)\n    tmp = x + 1\n    tmp\nend\n",
+    )]);
+    let names: Vec<_> = corpus_symbols(&files)
+        .defs
+        .iter()
+        .map(|d| d.name.clone())
+        .collect();
+    assert_eq!(names, ["f"]);
+}
+
+#[test]
+fn corpus_symbols_skip_python_class_methods() {
+    let src = "def top():\n    return 1\nclass C:\n    def method(self):\n        return 2\n";
+    let files = digest(&[("python", "m.py", src)]);
+    let mut names: Vec<_> = corpus_symbols(&files)
+        .defs
+        .iter()
+        .map(|d| d.name.clone())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["C", "top"]);
+}
+
+#[test]
+fn corpus_symbols_carry_file_unit_and_line() {
+    let files = digest(&[
+        ("julia", "a.jl", "x = 1\n"),
+        ("julia", "b.jl", "const K = 1\n\nf() = K\n"),
+    ]);
+    let table = corpus_symbols(&files);
+    let f = table.defs.iter().find(|d| d.name == "f").unwrap();
+    assert_eq!((f.file, f.line), (1, 3));
+    let unit = &files[1].index().units()[f.unit.unwrap()];
+    assert_eq!(unit.firstline(), 3);
+    // A const outside any callable belongs to no unit.
+    let k = table.defs.iter().find(|d| d.name == "K").unwrap();
+    assert_eq!((k.file, k.line, k.unit), (1, 1, None));
+}
+
+#[test]
+fn unbound_references_carry_cross_file_names_and_their_unit() {
+    let files = digest(&[(
+        "julia",
+        "f.jl",
+        "helper(x) = x\nf(a) = helper(push!(a, 1))\n",
+    )]);
+    let refs = unbound_references(&files[0]);
+    // `helper` binds in-file; `push!` is the cross-file reference, inside `f` on line 2.
+    assert!(refs.iter().all(|r| r.name != "helper"));
+    let push = refs.iter().find(|r| r.name == "push!").unwrap();
+    assert_eq!(files[0].index().units()[push.unit.unwrap()].firstline(), 2);
+}
+
+#[test]
+fn unbound_references_keep_an_imported_type() {
+    // The type import binds `Row` in the file, but its definition lives in `rows.ts`, so
+    // each use stays a cross-file reference, the import's own name included.
+    let files = digest(&[(
+        "typescript",
+        "f.ts",
+        "import type { Row } from './rows';\nexport function f(r: Row) { return r; }\n",
+    )]);
+    let mut units: Vec<_> = unbound_references(&files[0])
+        .into_iter()
+        .filter(|r| r.name == "Row")
+        .map(|r| r.unit)
+        .collect();
+    units.sort();
+    assert_eq!(units, [None, Some(0)]);
+}
+
+#[test]
+fn unbound_references_carry_the_namespace_a_reference_qualifies() {
+    // Only the name side is qualified, by the namespace directly above it.
+    let files = digest(&[("julia", "f.jl", "f() = A.callee() + Outer.Inner.deep()\n")]);
+    let names: BTreeSet<_> = unbound_references(&files[0])
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
+    assert!(names.contains("A.callee"));
+    assert!(names.contains("Inner.deep"));
+    assert!(names.contains("A"));
+    assert!(!names.contains("callee"));
+}
+
+#[test]
+fn a_module_nested_definition_is_visible_under_its_qualified_name() {
+    let files = digest(&[
+        ("julia", "mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
+        (
+            "julia",
+            "a.jl",
+            "spliced() = 1\nmodule A\nnested() = 2\nend\n",
+        ),
+        ("julia", "b.jl", "f() = 1\n"),
+    ]);
+    let names = visible_names(&files, 2);
+    assert!(names.contains("spliced"));
+    assert!(names.contains("A.nested"));
+    assert!(!names.contains("nested"));
+}
+
+#[test]
+fn a_spliced_definition_is_visible_under_the_module_it_splices_into() {
+    let files = digest(&[
+        (
+            "julia",
+            "mod.jl",
+            "module M\ninclude(\"a.jl\")\ninclude(\"b.jl\")\nend\n",
+        ),
+        ("julia", "a.jl", "helper() = 1\n"),
+        ("julia", "b.jl", "f() = 1\n"),
+    ]);
+    let names = visible_names(&files, 2);
+    assert!(names.contains("helper"));
+    assert!(names.contains("M.helper"));
+}
+
+#[test]
+fn a_module_body_definition_is_visible_bare_to_the_files_it_splices_in() {
+    let files = digest(&[
+        (
+            "julia",
+            "mod.jl",
+            "module M\nhelper() = 1\nmodule A\nnested() = 2\nend\ninclude(\"b.jl\")\nend\n",
+        ),
+        ("julia", "b.jl", "f() = 1\n"),
+    ]);
+    let names = visible_names(&files, 1);
+    assert!(names.contains("helper"));
+    assert!(names.contains("M.helper"));
+    assert!(!names.contains("nested"));
+    assert!(names.contains("A.nested"));
+}
+
+#[test]
+fn a_splice_inside_a_submodule_qualifies_under_that_submodule() {
+    let files = digest(&[
+        (
+            "julia",
+            "mod.jl",
+            "module M\ninclude(\"x.jl\")\ninclude(\"b.jl\")\nend\n",
+        ),
+        ("julia", "x.jl", "module X\ninclude(\"y.jl\")\nend\n"),
+        ("julia", "y.jl", "deep() = 1\n"),
+        ("julia", "b.jl", "f() = 1\n"),
+    ]);
+    let names = visible_names(&files, 3);
+    assert!(names.contains("X.deep"));
+    assert!(!names.contains("M.deep"));
+}
+
+#[test]
+fn a_splice_language_that_reaches_no_namespace_keeps_bare_names() {
+    let files = digest(&[
+        ("c", "main.c", "#include \"a.c\"\n#include \"b.c\"\n"),
+        ("c", "a.c", "int helper(void) { return 1; }\n"),
+        ("c", "b.c", "int other(void) { return 2; }\n"),
+    ]);
+    let names = visible_names(&files, 2);
+    assert!(names.contains("helper"));
+    assert!(names.iter().all(|n| !n.contains('.')));
+}
+
+// Two translation units sharing a header: the linker joins their external functions, but a
+// `static` function or a struct stays in the unit defining it.
+#[test]
+fn a_c_static_stays_in_its_translation_unit() {
+    let files = digest(&[
+        ("c", "uv.h", "int api(void);\n"),
+        (
+            "c",
+            "src/timer.c",
+            "#include \"../uv.h\"\nint start(int cb) { return cb; }\n",
+        ),
+        (
+            "c",
+            "test/loop.c",
+            "#include \"../uv.h\"\nstatic void cb(void) {}\nstruct ctx { int n; };\nint api(void) { return 1; }\n",
+        ),
+    ]);
+    let names = visible_names(&files, 1);
+    assert!(names.contains("api"), "{names:?}");
+    assert!(!names.contains("cb"), "{names:?}");
+    assert!(!names.contains("ctx"), "{names:?}");
+}
+
+// Inclusion reaches every definition of the files a unit includes, transitively, a `static
+// inline` and a struct among them; the included header sees nothing of its includer.
+#[test]
+fn a_c_header_static_reaches_every_file_including_it() {
+    let files = digest(&[
+        (
+            "c",
+            "inner.h",
+            "static inline int deep(void) { return 0; }\nstruct node { int v; };\n",
+        ),
+        (
+            "c",
+            "outer.h",
+            "#include \"inner.h\"\nstatic inline int near(void) { return deep(); }\n",
+        ),
+        (
+            "c",
+            "main.c",
+            "#include \"outer.h\"\nstatic int own(void) { return near(); }\nstruct mine { int v; };\n",
+        ),
+    ]);
+    let main = visible_names(&files, 2);
+    for name in ["deep", "near", "node"] {
+        assert!(main.contains(name), "{name} in {main:?}");
+    }
+    let header = visible_names(&files, 1);
+    assert!(header.contains("deep"), "{header:?}");
+    assert!(!header.contains("own"), "{header:?}");
+    assert!(!header.contains("mine"), "{header:?}");
+}
+
+// A header compiles inside every file including it, so it sees what that file includes
+// before it: `api.h` relies on `main.c` having included `types.h`.
+#[test]
+fn a_c_header_sees_what_its_includers_reach() {
+    let files = digest(&[
+        (
+            "c",
+            "types.h",
+            "static inline int one(void) { return 1; }\n",
+        ),
+        (
+            "c",
+            "api.h",
+            "static inline int two(void) { return one() + 1; }\n",
+        ),
+        (
+            "c",
+            "main.c",
+            "#include \"types.h\"\n#include \"api.h\"\nstatic int own(void) { return 0; }\nint main(void) { return two(); }\n",
+        ),
+        (
+            "c",
+            "other.c",
+            "#include \"types.h\"\nstatic int theirs(void) { return 0; }\n",
+        ),
+    ]);
+    let header = visible_names(&files, 1);
+    assert!(header.contains("one"), "{header:?}");
+    assert!(!header.contains("own"), "{header:?}");
+    assert!(!header.contains("theirs"), "{header:?}");
+    let types = visible_names(&files, 0);
+    assert!(types.contains("two"), "{types:?}");
+}
+
+// A compiler finds `"common.h"` on an include path deadhead never sees, so a quoted include
+// absent beside its file resolves to any corpus file ending in that path, as libuv's
+// `src/unix/internal.h` reaches `src/uv-common.h` under `-Isrc`.
+#[test]
+fn a_c_include_off_the_relative_path_resolves_by_suffix() {
+    let files = digest(&[
+        (
+            "c",
+            "src/common.h",
+            "static inline int shared(void) { return 0; }\n",
+        ),
+        ("c", "src/unix/internal.h", "#include \"common.h\"\n"),
+        ("c", "src/unix/core.c", "#include \"internal.h\"\n"),
+    ]);
+    let names = visible_names(&files, 2);
+    assert!(names.contains("shared"), "{names:?}");
+}
+
+// `struct loop *l` names a struct and `struct loop;` declares one; only a body defines it,
+// so a file mentioning a type never competes with the file defining it.
+#[test]
+fn a_c_struct_without_a_body_defines_nothing() {
+    let files = digest(&[
+        (
+            "c",
+            "a.c",
+            "struct fwd;\nint f(struct loop *l) { return 0; }\nstruct node { int v; };\n",
+        ),
+        (
+            "cpp",
+            "a.cpp",
+            "class Fwd;\nstruct Ref;\nint g(Ref *r);\nclass Body { int v; };\n",
+        ),
+    ]);
+    let mut names: Vec<_> = corpus_symbols(&files)
+        .defs
+        .iter()
+        .filter(|d| d.kind != DefKind::Function)
+        .map(|d| d.name.clone())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["Body", "node"]);
+}
+
+#[test]
+fn a_ruby_module_body_stays_invisible_across_a_require() {
+    let files = digest(&[
+        (
+            "ruby",
+            "main.rb",
+            "require_relative 'a'\nrequire_relative 'b'\n",
+        ),
+        (
+            "ruby",
+            "a.rb",
+            "def spliced\n  1\nend\nmodule A\n  def nested\n    2\n  end\nend\n",
+        ),
+        ("ruby", "b.rb", "def f\n  1\nend\n"),
+    ]);
+    let names = visible_names(&files, 2);
+    assert!(names.contains("spliced"));
+    assert!(!names.contains("nested"));
+    assert!(!names.contains("A.nested"));
+}
+
+#[test]
+fn a_directory_model_language_keeps_bare_names() {
+    let files = digest(&[
+        (
+            "go",
+            "p/a.go",
+            "package p\n\nfunc Helper() int { return 1 }\n",
+        ),
+        ("go", "p/b.go", "package p\n\nfunc F() int { return 2 }\n"),
+        (
+            "go",
+            "q/c.go",
+            "package q\n\nfunc Other() int { return 3 }\n",
+        ),
+    ]);
+    let names = visible_names(&files, 1);
+    assert!(names.contains("Helper"));
+    assert!(!names.contains("Other"));
+    assert!(names.iter().all(|n| !n.contains('.')));
+}
+
+#[test]
+fn a_typescript_import_resolves_a_js_specifier_to_its_source_file() {
+    let files = digest(&[
+        (
+            "typescript",
+            "a.ts",
+            "export function helper(): number {\n  return 1;\n}\n",
+        ),
+        (
+            "typescript",
+            "b.ts",
+            "import { helper } from './a.js';\nexport function f(): number {\n  return helper();\n}\n",
+        ),
+    ]);
+    assert!(visible_names(&files, 1).contains("helper"));
+}
+
+#[test]
+fn a_javascript_import_still_resolves_a_bare_relative_specifier() {
+    let files = digest(&[
+        (
+            "javascript",
+            "a.js",
+            "export function helper() {\n  return 1;\n}\n",
+        ),
+        (
+            "javascript",
+            "b.js",
+            "import { helper } from './a';\nexport function f() {\n  return helper();\n}\n",
+        ),
+    ]);
+    assert!(visible_names(&files, 1).contains("helper"));
+}
+
+#[test]
+fn an_import_sees_only_the_names_it_brings_in_and_the_module_exports() {
+    let files = digest(&[
+        (
+            "typescript",
+            "a.ts",
+            "export function shown() { return 1; }\nexport function other() { return 2; }\nfunction hidden() { return 3; }\n",
+        ),
+        (
+            "typescript",
+            "b.ts",
+            "import { shown, hidden } from './a';\nexport function f() { return shown() + hidden(); }\n",
+        ),
+    ]);
+    assert_eq!(
+        visible_names(&files, 1),
+        BTreeSet::from(["shown".to_owned()])
+    );
+}
+
+#[test]
+fn an_exported_generator_declaration_is_visible_to_an_importer_ecmascript() {
+    for (lang, ext) in [("javascript", "js"), ("typescript", "ts")] {
+        let files = digest(&[
+            (
+                lang,
+                &format!("a.{ext}"),
+                "export function* gen() {\n  yield 1;\n}\n",
+            ),
+            (
+                lang,
+                &format!("b.{ext}"),
+                "import { gen } from './a';\nexport function f() {\n  return gen();\n}\n",
+            ),
+        ]);
+        assert!(visible_names(&files, 1).contains("gen"), "{lang}");
+    }
+}
+
+#[test]
+fn a_python_relative_import_resolves_against_the_importing_package() {
+    let files = digest(&[
+        ("python", "pkg/util.py", "def helper():\n    return 1\n"),
+        (
+            "python",
+            "pkg/__init__.py",
+            "def init_helper():\n    return 2\n",
+        ),
+        (
+            "python",
+            "pkg/sub/mod.py",
+            "from ..util import helper\nfrom .. import init_helper\n\ndef f():\n    return helper() + init_helper()\n",
+        ),
+    ]);
+    let names = visible_names(&files, 2);
+    assert!(names.contains("helper"));
+    assert!(names.contains("init_helper"));
+}
+
+#[test]
+fn a_rust_use_resolves_its_module_path_by_suffix() {
+    let files = digest(&[
+        (
+            "rust",
+            "src/a/b.rs",
+            "pub fn item() {}\npub fn other() {}\n",
+        ),
+        ("rust", "src/c/mod.rs", "pub fn star() {}\n"),
+        (
+            "rust",
+            "src/main.rs",
+            "use crate::a::b::item;\nuse crate::c::*;\nfn main() { item(); star(); }\n",
+        ),
+    ]);
+    let names = visible_names(&files, 2);
+    assert!(names.contains("item"));
+    assert!(names.contains("star"));
+    assert!(!names.contains("other"));
+}
+
+#[test]
+fn a_java_file_sees_its_package_types_and_its_imports() {
+    let files = digest(&[
+        (
+            "java",
+            "com/a/Same.java",
+            "package com.a;\npublic class Same { void m() {} }\n",
+        ),
+        (
+            "java",
+            "com/b/Other.java",
+            "package com.b;\npublic class Other {}\n",
+        ),
+        (
+            "java",
+            "com/a/User.java",
+            "package com.a;\nimport com.b.Other;\npublic class User { Same s; Other o; }\n",
+        ),
+    ]);
+    let names = visible_names(&files, 2);
+    assert!(names.contains("Same"));
+    assert!(names.contains("Other"));
+    // A method is reached through a receiver, never a bare same-package name.
+    assert!(!names.contains("m"));
+}
+
+#[test]
+fn visibility_reads_each_languages_declared_modifier() {
+    let files = digest(&[
+        ("rust", "a.rs", "pub fn open() {}\nfn closed() {}\n"),
+        (
+            "c",
+            "a.c",
+            "static int closed(void) { return 1; }\nint open(void) { return 2; }\n",
+        ),
+        (
+            "ruby",
+            "a.rb",
+            "class K\n  def open\n  end\n  private\n  def closed\n  end\nend\n",
+        ),
+        (
+            "java",
+            "A.java",
+            "public class A {\n  private void closed() {}\n  void open() {}\n}\nclass B {}\n",
+        ),
+        (
+            "php",
+            "a.php",
+            "<?php\nclass K {\n  private function closed() {}\n  public function open() {}\n}\n",
+        ),
+        ("python", "a.py", "def f():\n    return 1\n"),
+    ]);
+    let table = corpus_symbols(&files);
+    let mut rows: Vec<_> = table
+        .defs
+        .iter()
+        .map(|d| (d.file, d.name.as_str(), d.visibility))
+        .collect();
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            (0, "closed", Private),
+            (0, "open", Public),
+            (1, "closed", Private),
+            (1, "open", Public),
+            (2, "K", Public),
+            (2, "closed", Private),
+            (2, "open", Public),
+            (3, "A", Public),
+            (3, "B", Private),
+            (3, "closed", Private),
+            (3, "open", Public),
+            (4, "K", Public),
+            (4, "closed", Private),
+            (4, "open", Public),
+            (5, "f", Unknown),
+        ]
+    );
+}
+
+#[test]
+fn external_roots_come_from_the_query_and_the_julia_hook() {
+    let files = digest(&[
+        (
+            "julia",
+            "a.jl",
+            "@GET function h(req)\n  1\nend\n@inline g() = 1\nfunction __init__()\nend\nplain() = 1\n",
+        ),
+        (
+            "python",
+            "a.py",
+            "@app.route('/')\ndef index():\n    return 1\n\n@property\ndef p():\n    return 2\n",
+        ),
+    ]);
+    let table = corpus_symbols(&files);
+    let mut roots: Vec<_> = table
+        .defs
+        .iter()
+        .filter(|d| d.external_root)
+        .map(|d| d.name.as_str())
+        .collect();
+    roots.sort_unstable();
+    assert_eq!(roots, ["__init__", "h", "index"]);
+}
+
+#[test]
+fn a_method_carries_the_base_its_class_extends() {
+    let files = digest(&[(
+        "ruby",
+        "a.rb",
+        "class K < Base\n  def m\n  end\nend\nclass L\n  def n\n  end\nend\n",
+    )]);
+    let table = corpus_symbols(&files);
+    let base = |name: &str| {
+        table
+            .defs
+            .iter()
+            .find(|d| d.name == name)
+            .unwrap()
+            .base
+            .clone()
+    };
+    assert_eq!(base("m"), "Base");
+    assert_eq!(base("n"), "");
+}
+
+#[test]
+fn references_carry_every_candidate_a_name_reaches() {
+    // Two spliced files both define `helper`; a call names both, since picking one would
+    // need dispatch.
+    let files = digest(&[
+        (
+            "julia",
+            "mod.jl",
+            "include(\"a.jl\")\ninclude(\"b.jl\")\ninclude(\"c.jl\")\n",
+        ),
+        ("julia", "a.jl", "helper(x::Int) = 1\n"),
+        ("julia", "b.jl", "helper(x::String) = 2\n"),
+        ("julia", "c.jl", "use() = helper(1)\n"),
+    ]);
+    let table = corpus_symbols(&files);
+    let linkage = resolve_linkage(&files, &table);
+    let r = linkage
+        .references
+        .iter()
+        .find(|r| r.file == 3 && r.reference.name == "helper")
+        .unwrap();
+    let owners: Vec<_> = r.candidates.iter().map(|&di| table.defs[di].file).collect();
+    assert_eq!(owners, [1, 2]);
+    assert!((r.share() - 0.5).abs() < f64::EPSILON);
+}
+
+#[test]
+fn a_bare_name_never_reaches_a_method_in_another_file() {
+    // The parameter `run` names no method, though `a.go` and `b.go` each declare one; the
+    // selector in `c.go` reaches both.
+    let files = digest(&[
+        (
+            "go",
+            "p/a.go",
+            "package p\n\ntype S struct{}\n\nfunc (s *S) run() int { return 1 }\n\n\
+             func use(run func() int) int { return run() }\n",
+        ),
+        (
+            "go",
+            "p/b.go",
+            "package p\n\ntype T struct{}\n\nfunc (t *T) run() int { return 2 }\n",
+        ),
+        (
+            "go",
+            "p/c.go",
+            "package p\n\nfunc call(s *S) int { return s.run() }\n",
+        ),
+    ]);
+    let table = corpus_symbols(&files);
+    let linkage = resolve_linkage(&files, &table);
+    let files_reaching_run: Vec<_> = linkage
+        .references
+        .iter()
+        .filter(|r| r.reference.name == "run")
+        .map(|r| (r.file, r.candidates.len()))
+        .collect();
+    assert_eq!(files_reaching_run, [(2, 2)]);
+}
+
+#[test]
+fn consumers_name_the_files_referencing_each_definition() {
+    let files = digest(&[
+        (
+            "julia",
+            "mod.jl",
+            "include(\"f.jl\")\ninclude(\"x.jl\")\ninclude(\"y.jl\")\n",
+        ),
+        ("julia", "f.jl", "fa() = 1\nfb() = 2\n"),
+        ("julia", "x.jl", "x1() = fa() + fb()\n"),
+        ("julia", "y.jl", "y1() = fa()\n"),
+    ]);
+    let table = corpus_symbols(&files);
+    let consumers = &resolve_linkage(&files, &table).consumers[1];
+    let by_name: Vec<_> = consumers
+        .iter()
+        .map(|(&di, users)| {
+            (
+                table.defs[di].name.as_str(),
+                users.iter().copied().collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(by_name, [("fa", vec![2, 3]), ("fb", vec![2])]);
+}
+
+#[test]
+fn the_public_surface_of_a_splice_is_its_components_exports() {
+    let files = digest(&[
+        (
+            "julia",
+            "mod.jl",
+            "module M\nexport fa\ninclude(\"f.jl\")\nend\n",
+        ),
+        ("julia", "f.jl", "fa() = 1\nfb() = 2\n"),
+        ("typescript", "t.ts", "export function t() { return 1; }\n"),
+        ("julia", "lone.jl", "z() = 1\n"),
+    ]);
+    let surface = resolve_linkage(&files, &corpus_symbols(&files)).surface;
+    let names = |i: usize| surface[i].iter().cloned().collect::<Vec<_>>();
+    assert_eq!(names(0), ["fa"]);
+    assert_eq!(names(1), ["fa"]);
+    assert_eq!(names(2), ["t"]);
+    assert!(surface[3].is_empty());
+}
+
+#[test]
+fn resolved_targets_map_each_declared_statement_to_corpus_paths() {
+    let files = digest(&[
+        ("python", "pkg/a.py", "def helper():\n    return 1\n"),
+        (
+            "python",
+            "pkg/b.py",
+            "import os\nfrom .a import helper\nfrom missing import x\n",
+        ),
+    ]);
+    let corpus = CorpusPaths::from_files(&files);
+    let targets: Vec<_> = deadhead_core::resolved_targets(&files[1], &corpus)
+        .into_iter()
+        .map(|(i, line)| (corpus.path(i).to_owned(), line))
+        .collect();
+    assert_eq!(targets, [("pkg/a.py".to_owned(), 2)]);
+}
+
+#[test]
+fn resolution_is_identical_at_any_thread_count() {
+    let mut sources = Vec::new();
+    let mut includes = String::new();
+    for i in 0..24 {
+        let next = (i + 1) % 24;
+        sources.push((
+            format!("f{i}.jl"),
+            format!("a{i}(x) = b{next}(x)\nb{i}(x) = x\n"),
+        ));
+        writeln!(includes, "include(\"f{i}.jl\")").unwrap();
+    }
+    let mut spec: Vec<(&str, &str, &str)> = vec![("julia", "mod.jl", &includes)];
+    spec.extend(
+        sources
+            .iter()
+            .map(|(p, s)| ("julia", p.as_str(), s.as_str())),
+    );
+    let files = digest(&spec);
+    let run = |threads| {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            let table = corpus_symbols(&files);
+            let l = resolve_linkage(&files, &table);
+            format!(
+                "{:?}|{:?}|{:?}|{:?}",
+                l.visible, l.references, l.consumers, l.surface
+            )
+        })
+    };
+    let one = run(1);
+    for threads in [2, 4, 8] {
+        assert_eq!(run(threads), one);
+    }
+}

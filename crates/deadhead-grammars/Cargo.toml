@@ -1,0 +1,37 @@
+[package]
+name = "deadhead-grammars"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+deadhead-core.workspace = true
+tree-sitter.workspace = true
+tree-sitter-bash.workspace = true
+tree-sitter-c.workspace = true
+tree-sitter-cpp.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-java.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-julia.workspace = true
+tree-sitter-php.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-ruby.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-typescript.workspace = true
+
+[dev-dependencies]
+deadhead-lua.workspace = true
+criterion.workspace = true
+rayon.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+
+[[bench]]
+name = "flatten"
+harness = false
+
+[lints]
+workspace = true

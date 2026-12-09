@@ -1,0 +1,1 @@
+doc-valid-idents = ["LuaJIT", "NPath", "McCabe", "SonarSource", "NiCad", "DECKARD", "AllPairs", ".."]

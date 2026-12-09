@@ -1,0 +1,13 @@
+# Four tests at a time keeps a developer machine responsive while the suite runs. Each test
+# is its own process, so this one setting caps the suite's CPU.
+[profile.default]
+test-threads = 4
+slow-timeout = { period = "60s" }
+
+[profile.ci]
+fail-fast = false
+
+# Runs the book's pages four at a time itself, so it holds four slots.
+[[profile.default.overrides]]
+filter = 'package(deadhead) and test(=docs::book_commands_run)'
+threads-required = 4

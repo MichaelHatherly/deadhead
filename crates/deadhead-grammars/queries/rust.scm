@@ -1,0 +1,78 @@
+; Rust node identification. Rust has no finally construct, so that concept has no
+; pattern. A bare trailing expression is the idiomatic return and has no node, so
+; @return tags only an explicit `return`.
+
+(function_item) @function
+
+[(if_expression) (while_expression) (for_expression) (loop_expression)] @decision
+
+; An unguarded `_` arm is the default branch, and no decision; a guarded one still is.
+((match_arm) @decision (#not-match? @decision "^_\\s*=>"))
+
+; Cognitive complexity charges a multi-way branch once, at its @multiway construct,
+; and nothing at the @arm cases cyclomatic counts as @decision paths.
+(match_arm) @arm
+(match_expression) @multiway
+
+[(if_expression) (while_expression) (for_expression) (loop_expression)
+ (match_expression)] @nesting
+
+; An `else if` is an `if` inside the `else`, continuing the chain rather than nesting in it.
+(else_clause (if_expression) @continuation)
+
+["&&" "||"] @short_circuit
+
+; Only a function's own list is its signature: an `Fn(..)` bound in its generics carries a
+; list of its own ahead of it.
+(function_item parameters: (parameters) @parameter)
+
+; A method's receiver, `&self` or `self: Box<Self>`, is bound by the call.
+(function_item parameters: (parameters . [(self_parameter) (parameter pattern: (self))] @receiver))
+
+; A parameter's name identifier. `self` and destructuring patterns introduce no
+; simple name and are not tagged; closure parameters belong to no unit. Only a
+; function's own list is read: a function pointer type names nothing the code binds.
+; An `#[allow(..unused..)]` or `#[expect(..unused..)]` attribute declares a parameter
+; unused on purpose; it sits beside the parameter in the list, so the name is tagged
+; when the parameter comes first or follows anything else.
+(function_item parameters: (parameters . (parameter pattern: (identifier) @parameter_name)))
+(function_item parameters: (parameters (_) @_previous . (parameter pattern: (identifier) @parameter_name))
+  (#not-match? @_previous "^#\\[\\s*(allow|expect)\\s*\\([^\\]]*unused"))
+
+(block) @body
+
+[(line_comment) (block_comment)] @comment
+
+(identifier) @name
+
+(return_expression) @return
+
+(call_expression) @call
+
+; A call's target name: the called identifier, a method call's field name, or a
+; path call's final name (`a::b::h` counts as `h`).
+(call_expression function: (identifier) @callee)
+(call_expression function: (field_expression field: (field_identifier) @callee))
+(call_expression function: (scoped_identifier name: (identifier) @callee))
+
+(binary_expression) @binary_expr
+
+[(if_expression) (match_expression)] @conditional
+
+; NPath construct families. Rust has no ternary (an `if` expression fills that role)
+; or try construct; a match arm is its case body.
+[(while_expression) (for_expression) (loop_expression)] @loop
+(match_expression) @switch
+(match_arm) @case
+
+[(return_expression) (break_expression) (continue_expression)] @terminal
+; A jump written as a statement sits in an expression statement, the block's child.
+(expression_statement [(return_expression) (break_expression) (continue_expression)]) @terminal
+; A panicking macro never returns, and a program cannot rebind one without notice.
+((expression_statement (macro_invocation macro: (identifier) @_macro)) @terminal
+  (#any-of? @_macro "panic" "unreachable" "todo" "unimplemented"))
+
+; `#[cfg(...)]` compiles the statement after it in or out, so a jump after one ends nothing
+; for certain.
+((attribute_item) @conditional_attribute
+  (#match? @conditional_attribute "^#\\[cfg\\("))

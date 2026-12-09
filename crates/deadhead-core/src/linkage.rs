@@ -1,0 +1,1552 @@
+//! How a language lets one file see another's names. This is the registry side of
+//! cross-file resolution: the readings of a language's imports query, taken once at digest
+//! time; one independent resolver, export rule and visibility rule per language in
+//! [`LINKAGES`]; and what each linkage model makes visible for one file. What resolves a
+//! whole corpus against this is [`crate::resolution`].
+//!
+//! Name-based and lexical, never typed: a rule here records what a name is declared as and
+//! where a declared target points, not what a call dispatches to.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
+
+use serde::{Deserialize, Serialize};
+use tree_sitter::QueryCapture;
+
+use crate::bindings::{DefKind, Namespace, name_text};
+use crate::digest::FileDigest;
+use crate::flat_tree::{FlatTree, NodeId};
+use crate::graph_edges::UnitLookup;
+use crate::suppress::line_of;
+
+/// A namespace region: its byte span and name, a Julia `module`, a Rust `mod`, a C++
+/// `namespace`. A class region also carries the name of the class it extends, empty when it
+/// extends nothing or the language tags no base.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleRegion {
+    pub span: Range<usize>,
+    pub name: String,
+    pub base: String,
+}
+
+/// One import statement: the module string its `@import.from` names, the names it brings
+/// into scope (empty for a whole-module import), and the 1-based line it sits on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportStatement {
+    pub module_name: String,
+    pub names: BTreeSet<String>,
+    pub line: usize,
+}
+
+/// One splice target an imports query tagged (`@include.path`): the path text as written,
+/// quotes and all, its byte span, which locates the namespace the splice lands in, and the
+/// 1-based line of the call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpliceTarget {
+    pub path: String,
+    pub span: Range<usize>,
+    pub line: usize,
+}
+
+/// How an imports query capture is read.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Role {
+    Module,
+    ModuleName,
+    ModuleBase,
+    Export,
+    ExternalRoot,
+    Import,
+    ImportFrom,
+    ImportName,
+    IncludePath,
+    /// A predicate helper (`@_x`) or an `@import.*` capture nothing reads.
+    Ignored,
+}
+
+impl Role {
+    pub(crate) fn from_capture(name: &str) -> Option<Self> {
+        Some(match name {
+            "module" => Self::Module,
+            "module.name" => Self::ModuleName,
+            "module.base" => Self::ModuleBase,
+            "export" => Self::Export,
+            "external_root" => Self::ExternalRoot,
+            "import" => Self::Import,
+            "import.from" => Self::ImportFrom,
+            "import.name" => Self::ImportName,
+            "include.path" => Self::IncludePath,
+            _ if name.starts_with('_') || name.starts_with("import.") => Self::Ignored,
+            _ => return None,
+        })
+    }
+}
+
+/// What a file's imports query declares, read once at digest time so no corpus stage
+/// re-walks a tree: its namespace regions, the definitions handed to outside machinery, the
+/// names it exports, its import statements and its splice targets. Empty for a language
+/// with no imports query.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkageCaptures {
+    regions: Vec<ModuleRegion>,
+    /// Sorted.
+    external_roots: Vec<NodeId>,
+    exports: BTreeSet<String>,
+    imports: Vec<ImportStatement>,
+    includes: Vec<SpliceTarget>,
+}
+
+/// The captures one match-ordered walk of an imports query collects, before pairing.
+#[derive(Default)]
+struct RawCaptures {
+    modules: Vec<NodeId>,
+    module_names: Vec<NodeId>,
+    module_bases: Vec<NodeId>,
+    imports: Vec<NodeId>,
+    froms: Vec<NodeId>,
+    names: Vec<NodeId>,
+}
+
+/// What an imports query's matches captured, gathered match by match, before any name is
+/// paired with its region or statement.
+#[derive(Default)]
+pub(crate) struct LinkageCollector {
+    raw: RawCaptures,
+    out: LinkageCaptures,
+}
+
+impl LinkageCollector {
+    /// Reads one match's `captures` by the role `roles` gives each capture index.
+    pub(crate) fn add(
+        &mut self,
+        captures: &[QueryCapture<'_>],
+        roles: &[Role],
+        flat: &FlatTree,
+        source: &str,
+    ) {
+        let Self { raw, out } = self;
+        for cap in captures {
+            let node = flat.id_of(cap.node);
+            match roles[cap.index as usize] {
+                Role::Module => raw.modules.push(node),
+                Role::ModuleName => raw.module_names.push(node),
+                Role::ModuleBase => raw.module_bases.push(node),
+                Role::Export => {
+                    out.exports.insert(name_text(flat, node, source).to_owned());
+                }
+                Role::ExternalRoot => out.external_roots.push(node),
+                Role::Import => raw.imports.push(node),
+                Role::ImportFrom => raw.froms.push(node),
+                Role::ImportName => raw.names.push(node),
+                Role::IncludePath => out.includes.push(SpliceTarget {
+                    path: flat.text(node, source).to_owned(),
+                    span: flat.byte_range(node),
+                    line: line_of(flat, node),
+                }),
+                Role::Ignored => {}
+            }
+        }
+    }
+
+    /// The captures gathered, each name, base, module string and imported name paired with
+    /// the region or statement whose span contains it.
+    pub(crate) fn finish(self, flat: &FlatTree, source: &str) -> LinkageCaptures {
+        let Self { raw, mut out } = self;
+        out.external_roots.sort_unstable();
+        out.external_roots.dedup();
+        let spans: Vec<_> = raw.modules.iter().map(|&n| flat.byte_range(n)).collect();
+        let names = region_labels(&spans, &raw.module_names, flat, source);
+        let bases = region_labels(&spans, &raw.module_bases, flat, source);
+        out.regions = spans
+            .into_iter()
+            .zip(names)
+            .zip(bases)
+            .map(|((span, name), base)| ModuleRegion { span, name, base })
+            .collect();
+        out.imports = import_statements(&raw, flat, source);
+        out
+    }
+}
+
+impl LinkageCaptures {
+    pub fn regions(&self) -> &[ModuleRegion] {
+        &self.regions
+    }
+
+    /// Whether the query tagged `n` `@external_root`: a definition a decorator, annotation
+    /// or attribute hands to machinery outside the corpus.
+    pub fn is_external_root(&self, n: NodeId) -> bool {
+        self.external_roots.binary_search(&n).is_ok()
+    }
+
+    /// The names the file marks for export. Empty for a language with no export marker.
+    pub fn exports(&self) -> &BTreeSet<String> {
+        &self.exports
+    }
+
+    /// The import statements naming a module, in match order.
+    pub fn imports(&self) -> &[ImportStatement] {
+        &self.imports
+    }
+
+    /// The splice targets, in match order.
+    pub fn includes(&self) -> &[SpliceTarget] {
+        &self.includes
+    }
+
+    /// Every linkage target the file declares, each as the string its language's resolver
+    /// maps to corpus paths and the 1-based line of its statement: the splice targets, then
+    /// the import statements' modules.
+    pub fn declared_targets(&self) -> Vec<(&str, usize)> {
+        self.includes
+            .iter()
+            .map(|t| (t.path.as_str(), t.line))
+            .chain(
+                self.imports
+                    .iter()
+                    .map(|s| (s.module_name.as_str(), s.line)),
+            )
+            .collect()
+    }
+}
+
+fn contains(outer: &Range<usize>, inner: &Range<usize>) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
+/// One label per span: the text of the first node whose innermost containing span it is,
+/// or "".
+fn region_labels(
+    spans: &[Range<usize>],
+    nodes: &[NodeId],
+    flat: &FlatTree,
+    source: &str,
+) -> Vec<String> {
+    let mut labels = vec![String::new(); spans.len()];
+    for &n in nodes {
+        let range = flat.byte_range(n);
+        let mut best: Option<usize> = None;
+        for (k, s) in spans.iter().enumerate() {
+            if contains(s, &range) && best.is_none_or(|b| s.len() < spans[b].len()) {
+                best = Some(k);
+            }
+        }
+        if let Some(b) = best
+            && labels[b].is_empty()
+        {
+            name_text(flat, n, source).clone_into(&mut labels[b]);
+        }
+    }
+    labels
+}
+
+/// Each `@import` statement paired with the first `@import.from` inside it and every
+/// `@import.name` inside it. A statement naming no module declares nothing and is dropped.
+fn import_statements(raw: &RawCaptures, flat: &FlatTree, source: &str) -> Vec<ImportStatement> {
+    let mut out = Vec::new();
+    for &statement in &raw.imports {
+        let span = flat.byte_range(statement);
+        let inside = |&n: &NodeId| contains(&span, &flat.byte_range(n));
+        let module_name = raw
+            .froms
+            .iter()
+            .find(|n| inside(n))
+            .map_or("", |&n| name_text(flat, n, source));
+        if module_name.is_empty() {
+            continue;
+        }
+        let names = raw
+            .names
+            .iter()
+            .filter(|n| inside(n))
+            .map(|&n| name_text(flat, n, source).to_owned())
+            .collect();
+        out.push(ImportStatement {
+            module_name: module_name.to_owned(),
+            names,
+            line: line_of(flat, statement),
+        });
+    }
+    out
+}
+
+/// The base the innermost region containing `range` extends, or "" outside any region.
+fn region_base<'r>(regions: &'r [ModuleRegion], range: &Range<usize>) -> &'r str {
+    let mut base = "";
+    let mut best = usize::MAX;
+    for r in regions {
+        if contains(&r.span, range) && r.span.len() < best {
+            base = &r.base;
+            best = r.span.len();
+        }
+    }
+    base
+}
+
+/// The names of every region containing `range`, outermost (largest span) first. Empty at
+/// file scope.
+pub fn module_path_of(regions: &[ModuleRegion], range: &Range<usize>) -> Vec<String> {
+    let mut containing: Vec<&ModuleRegion> = regions
+        .iter()
+        .filter(|r| contains(&r.span, range))
+        .collect();
+    containing.sort_by_key(|r| std::cmp::Reverse(r.span.len()));
+    containing.into_iter().map(|r| r.name.clone()).collect()
+}
+
+/// A definition's declared visibility: public, private, or unknown where the language
+/// marks nothing per definition. Unknown reads as public, the safe direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Visibility {
+    Public,
+    Private,
+    Unknown,
+}
+
+/// A top-level definition somewhere in the corpus: the index of the file it lives in, its
+/// node, the bound name, kind and namespace, the enclosing module path (outermost first),
+/// the callable unit it belongs to, its 1-based line, its declared visibility, whether it is
+/// an external-entry root, and the class its innermost enclosing region extends ("" for
+/// none).
+///
+/// An external root is a definition a construct the analyzer cannot expand consumes (a
+/// macro, decorator, annotation, attribute) or the runtime calls by name, so reachability
+/// roots from it rather than judging it dead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CorpusDef {
+    pub file: usize,
+    pub id: NodeId,
+    pub name: String,
+    pub kind: DefKind,
+    pub namespace: Namespace,
+    pub module_path: Vec<String>,
+    pub unit: Option<usize>,
+    pub line: usize,
+    pub visibility: Visibility,
+    pub external_root: bool,
+    pub base: String,
+}
+
+/// Definition kinds that name a top-level, corpus-visible symbol. Locals bind inside a
+/// function scope and never reach another file.
+pub fn is_symbol_kind(kind: DefKind) -> bool {
+    matches!(
+        kind,
+        DefKind::Function | DefKind::Struct | DefKind::Macro | DefKind::Class | DefKind::Const
+    )
+}
+
+/// Definition kinds that name a type, the symbols a same-package reference resolves to.
+pub fn is_type_kind(kind: DefKind) -> bool {
+    matches!(kind, DefKind::Struct | DefKind::Class)
+}
+
+/// The top-level definitions of `file`, the `at`-th of its corpus. A definition is
+/// top-level when its owning scope, hoisted for functions and types, is a namespace: the
+/// file root or a module region. That excludes a helper defined inside another function.
+pub fn file_symbols(at: usize, file: &FileDigest) -> Vec<CorpusDef> {
+    let caps = file.index().scope_captures();
+    let scopes = caps.scopes();
+    let Some(root) = scopes
+        .iter()
+        .enumerate()
+        .max_by(|(i, a), (j, b)| {
+            a.byte_range()
+                .len()
+                .cmp(&b.byte_range().len())
+                .then(j.cmp(i))
+        })
+        .map(|(_, s)| s.byte_range())
+    else {
+        return Vec::new();
+    };
+    let flat = file.tree();
+    let source = file.source();
+    let captures = file.linkage();
+    let regions = captures.regions();
+    let link = linkage(file.language());
+    let lookup = UnitLookup::new(file.view());
+    let mut out = Vec::new();
+    for d in caps.definitions() {
+        if !is_symbol_kind(d.kind()) {
+            continue;
+        }
+        let range = flat.byte_range(d.node());
+        let Some(owner) = caps.definition_scope(d, range.clone()) else {
+            continue;
+        };
+        let owner = scopes[owner].byte_range();
+        if owner != root && !regions.iter().any(|r| r.span == owner) {
+            continue;
+        }
+        let external = captures.is_external_root(d.node())
+            || link.is_some_and(|l| (l.external_root)(flat, source, d.node()));
+        out.push(CorpusDef {
+            file: at,
+            id: d.node(),
+            name: name_text(flat, d.node(), source).to_owned(),
+            kind: d.kind(),
+            namespace: d.namespace(),
+            module_path: module_path_of(regions, &range),
+            unit: lookup.containing_callable(&range, None),
+            line: line_of(flat, d.node()),
+            visibility: link.map_or(Visibility::Unknown, |l| {
+                (l.visibility)(flat, source, d.node())
+            }),
+            external_root: external,
+            base: region_base(regions, &range).to_owned(),
+        });
+    }
+    out
+}
+
+/// No per-definition marker: every symbol is unknown, read as public.
+fn no_visibility(_: &FlatTree, _: &str, _: NodeId) -> Visibility {
+    Visibility::Unknown
+}
+
+/// Java: a class is public only when marked `public`, since the package linkage resolves
+/// its same-package references; a method is private only when marked `private`, since a
+/// package-private one is reached through a receiver the resolver does not follow.
+fn java_visibility(flat: &FlatTree, _: &str, def: NodeId) -> Visibility {
+    let Some(decl) = flat.parent(def) else {
+        return Visibility::Unknown;
+    };
+    match flat.kind_name(decl) {
+        "class_declaration" if has_modifier(flat, decl, "public") => Visibility::Public,
+        "class_declaration" => Visibility::Private,
+        "method_declaration" if has_modifier(flat, decl, "private") => Visibility::Private,
+        _ => Visibility::Public,
+    }
+}
+
+/// Whether a declaration's `modifiers` child holds a keyword node of kind `keyword`.
+fn has_modifier(flat: &FlatTree, decl: NodeId, keyword: &str) -> bool {
+    flat.children(decl)
+        .filter(|&c| flat.kind_name(c) == "modifiers")
+        .any(|c| flat.children(c).any(|m| flat.kind_name(m) == keyword))
+}
+
+/// PHP: only a method marked `private` is private.
+fn php_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
+    let Some(decl) = flat.parent(def) else {
+        return Visibility::Unknown;
+    };
+    if flat.kind_name(decl) != "method_declaration" {
+        return Visibility::Public;
+    }
+    match flat
+        .children(decl)
+        .find(|&c| flat.kind_name(c) == "visibility_modifier")
+    {
+        Some(m) if flat.text(m, source).contains("private") => Visibility::Private,
+        _ => Visibility::Public,
+    }
+}
+
+/// Rust: a `visibility_modifier` on the declaration is public, its absence module-private.
+fn rust_visibility(flat: &FlatTree, _: &str, def: NodeId) -> Visibility {
+    let Some(decl) = flat.parent(def) else {
+        return Visibility::Unknown;
+    };
+    if flat
+        .children(decl)
+        .any(|c| flat.kind_name(c) == "visibility_modifier")
+    {
+        Visibility::Public
+    } else {
+        Visibility::Private
+    }
+}
+
+/// C and C++: a `static` free function has internal linkage, visible only in its file.
+fn static_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
+    let Some(fdef) = flat
+        .ancestors(def)
+        .find(|&a| flat.kind_name(a) == "function_definition")
+    else {
+        return Visibility::Public;
+    };
+    let is_static = flat.children(fdef).any(|c| {
+        flat.kind_name(c) == "storage_class_specifier" && flat.text(c, source).contains("static")
+    });
+    if is_static {
+        Visibility::Private
+    } else {
+        Visibility::Public
+    }
+}
+
+/// Ruby: methods are public until a bare `private` or `protected` statement in the class
+/// body toggles the ones after it; `public` toggles back. A bare identifier statement, not
+/// a `private :sym` call, which parses as a call.
+fn ruby_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
+    let Some(method) = flat.parent(def) else {
+        return Visibility::Unknown;
+    };
+    let Some(body) = flat
+        .parent(method)
+        .filter(|&b| flat.kind_name(b) == "body_statement")
+    else {
+        return Visibility::Public;
+    };
+    let mut current = Visibility::Public;
+    for c in flat.children(body) {
+        if flat.kind_name(c) == "identifier" {
+            match name_text(flat, c, source) {
+                "private" | "protected" => current = Visibility::Private,
+                "public" => current = Visibility::Public,
+                _ => {}
+            }
+        } else if c == method {
+            return current;
+        }
+    }
+    current
+}
+
+/// A language with no wrapping construct or runtime hook that consumes a definition.
+fn no_external_root(_: &FlatTree, _: &str, _: NodeId) -> bool {
+    false
+}
+
+/// Base and stdlib macros that wrap an ordinary definition without handing it to external
+/// machinery, so they do not root. Any other macro is assumed to consume what it wraps.
+const JULIA_TRANSPARENT_MACROS: [&str; 10] = [
+    "@inline",
+    "@noinline",
+    "@generated",
+    "@propagate_inbounds",
+    "@assume_effects",
+    "@doc",
+    "@eval",
+    "@static",
+    "@kwdef",
+    "@enum",
+];
+
+/// Julia: the runtime calls a module's `__init__`, and a macro consumes a definition when
+/// walking out from the name reaches a `macrocall_expression` before a body scope, so
+/// `@GET function h(req) ... end` roots `h` while a helper inside `@testitem begin ... end`
+/// does not.
+fn julia_external_root(flat: &FlatTree, source: &str, def: NodeId) -> bool {
+    if name_text(flat, def, source) == "__init__" {
+        return true;
+    }
+    for n in flat.ancestors(def) {
+        match flat.kind_name(n) {
+            "block" | "compound_statement" => return false,
+            "macrocall_expression" => {
+                let name = flat
+                    .first_child(n)
+                    .map_or("", |c| name_text(flat, c, source));
+                return !JULIA_TRANSPARENT_MACROS.contains(&name);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// How a language writes a reference into a namespace, for the languages whose splice
+/// carries namespaces. A definition inside a Julia `module` never joins the includer's
+/// namespace, so a caller writes `Mod.name`. `access` is the node kind of a qualified
+/// access, `separator` what joins the namespace to the name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModuleAccess {
+    pub access: &'static str,
+    pub separator: &'static str,
+}
+
+/// The namespace a qualified access names directly: the innermost component of its
+/// qualifier, `Inner` in `Outer.Inner.f`. Only the innermost is read, since a definition's
+/// module path is per file and the outer modules can be declared in another.
+fn namespace_node(flat: &FlatTree, access_node: NodeId, access: &ModuleAccess) -> Option<NodeId> {
+    let qualifier = flat.first_child(access_node)?;
+    if flat.kind_name(qualifier) != access.access {
+        return Some(qualifier);
+    }
+    flat.children(qualifier).last()
+}
+
+/// The name `node` resolves under across the file boundary. A reference qualified by a
+/// namespace (`Mod.f`) resolves under the qualified form; a bare one under its own name.
+/// This also keeps a field read (`row.total`) from resolving as a bare `total`: the two are
+/// the same syntax, and a value's field matches no namespace.
+pub fn reference_name(
+    flat: &FlatTree,
+    source: &str,
+    access: Option<&ModuleAccess>,
+    node: NodeId,
+    name: &str,
+) -> String {
+    let qualified = access.and_then(|access| {
+        let parent = flat.parent(node)?;
+        if flat.kind_name(parent) != access.access {
+            return None;
+        }
+        // Only the name side takes the qualified form; the qualifier left of the separator
+        // stays bare, or `Mod` in `Mod.f` would resolve under `Mod.f` too.
+        let kids: Vec<NodeId> = flat.children(parent).collect();
+        if kids.len() < 2 || kids.last() != Some(&node) {
+            return None;
+        }
+        let ns = namespace_node(flat, parent, access)?;
+        Some(format!(
+            "{}{}{name}",
+            name_text(flat, ns, source),
+            access.separator
+        ))
+    });
+    qualified.unwrap_or_else(|| name.to_owned())
+}
+
+/// How a linkage model lets one file see another's names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkageModel {
+    /// Included files join one namespace (Julia `include`, C `#include`).
+    Splice,
+    /// Named or whole-module names come in by import (Python, JS).
+    Import,
+    /// A package directory shares its names (Go).
+    Directory,
+    /// An import model plus the same-directory types resolved without an import (Java).
+    Package,
+}
+
+/// A language's linkage. `resolve_target` maps a declared include or import string to the
+/// corpus files it names; `is_exported` decides whether a definition is visible outside its
+/// file; `is_public` whether it is part of the corpus's public API, the surface
+/// reachability roots from; `visibility` reads a definition's declared modifier;
+/// `external_root` whether something the source never shows calling consumes it; `access`
+/// how a reference qualifies a namespace, where the language reaches one that way.
+///
+/// `external_linkage`, where set, makes a splice a translation unit. A definition is then
+/// visible from the files that reach its own along include edges, in the include direction,
+/// and across the rest of the inclusion component only when the linker joins it. Unset, a
+/// splice shares every file-scope name across its component.
+///
+/// Visible to another file and public are different questions: a Julia name is visible
+/// across an `include` splice without being exported.
+///
+/// `roots_namesake_dir` marks a language where `a/b.rs` is the module whose submodules sit
+/// in `a/b/`, so the file belongs with that directory.
+#[derive(Clone, Copy)]
+pub struct Linkage {
+    pub model: LinkageModel,
+    pub resolve_target: fn(&str, &str, &CorpusPaths) -> Vec<usize>,
+    pub is_exported: fn(&CorpusDef, &BTreeSet<String>) -> bool,
+    pub is_public: fn(&CorpusDef, &BTreeSet<String>) -> bool,
+    pub visibility: fn(&FlatTree, &str, NodeId) -> Visibility,
+    pub external_root: fn(&FlatTree, &str, NodeId) -> bool,
+    pub access: Option<ModuleAccess>,
+    pub external_linkage: Option<fn(&CorpusDef) -> bool>,
+    pub roots_namesake_dir: bool,
+}
+
+impl std::fmt::Debug for Linkage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Linkage")
+            .field("model", &self.model)
+            .field("access", &self.access)
+            .finish_non_exhaustive()
+    }
+}
+
+const fn link(
+    model: LinkageModel,
+    resolve_target: fn(&str, &str, &CorpusPaths) -> Vec<usize>,
+    is_exported: fn(&CorpusDef, &BTreeSet<String>) -> bool,
+    is_public: fn(&CorpusDef, &BTreeSet<String>) -> bool,
+    visibility: fn(&FlatTree, &str, NodeId) -> Visibility,
+) -> Linkage {
+    Linkage {
+        model,
+        resolve_target,
+        is_exported,
+        is_public,
+        visibility,
+        external_root: no_external_root,
+        access: None,
+        external_linkage: None,
+        roots_namesake_dir: false,
+    }
+}
+
+/// Every language with a linkage, by name. A language missing here sees nothing across
+/// the file boundary.
+pub static LINKAGES: [(&str, Linkage); 11] = {
+    use LinkageModel::{Directory, Import, Package, Splice};
+    [
+        (
+            "julia",
+            Linkage {
+                external_root: julia_external_root,
+                access: Some(ModuleAccess {
+                    access: "field_expression",
+                    separator: ".",
+                }),
+                ..link(
+                    Splice,
+                    splice_resolve,
+                    splice_exported,
+                    in_export_list,
+                    no_visibility,
+                )
+            },
+        ),
+        (
+            "c",
+            Linkage {
+                external_linkage: Some(links_function),
+                ..link(
+                    Splice,
+                    include_resolve,
+                    splice_exported,
+                    modifier_public,
+                    static_visibility,
+                )
+            },
+        ),
+        (
+            "cpp",
+            Linkage {
+                external_linkage: Some(links_function),
+                ..link(
+                    Splice,
+                    include_resolve,
+                    splice_exported,
+                    modifier_public,
+                    static_visibility,
+                )
+            },
+        ),
+        (
+            "ruby",
+            link(
+                Splice,
+                ruby_resolve,
+                splice_exported,
+                modifier_public,
+                ruby_visibility,
+            ),
+        ),
+        (
+            "go",
+            link(
+                Directory,
+                no_resolve,
+                import_exported,
+                capitalized_public,
+                no_visibility,
+            ),
+        ),
+        (
+            "python",
+            link(
+                Import,
+                python_resolve,
+                import_exported,
+                underscore_public,
+                no_visibility,
+            ),
+        ),
+        (
+            "javascript",
+            link(
+                Import,
+                js_resolve,
+                in_export_list,
+                in_export_list,
+                no_visibility,
+            ),
+        ),
+        (
+            "typescript",
+            link(
+                Import,
+                js_resolve,
+                in_export_list,
+                in_export_list,
+                no_visibility,
+            ),
+        ),
+        (
+            "rust",
+            Linkage {
+                roots_namesake_dir: true,
+                ..link(
+                    Import,
+                    rust_resolve,
+                    import_exported,
+                    modifier_public,
+                    rust_visibility,
+                )
+            },
+        ),
+        (
+            "java",
+            link(
+                Package,
+                java_resolve,
+                import_exported,
+                modifier_public,
+                java_visibility,
+            ),
+        ),
+        (
+            "php",
+            link(
+                Import,
+                php_resolve,
+                import_exported,
+                modifier_public,
+                php_visibility,
+            ),
+        ),
+    ]
+};
+
+/// The linkage of the language named `language`.
+pub fn linkage(language: &str) -> Option<&'static Linkage> {
+    LINKAGES
+        .iter()
+        .find(|(name, _)| *name == language)
+        .map(|(_, l)| l)
+}
+
+/// A spliced file's top-level names join the includer's namespace; a name inside a nested
+/// module does not.
+fn splice_exported(def: &CorpusDef, _: &BTreeSet<String>) -> bool {
+    def.module_path.is_empty()
+}
+
+/// C and C++: the linker joins a function that is not `static` across translation units.
+/// Every other definition, a type or a `static` function, reaches only the files including
+/// its own.
+fn links_function(def: &CorpusDef) -> bool {
+    def.kind == DefKind::Function && def.visibility != Visibility::Private
+}
+
+/// No export marker: an imported top-level name is visible, the import list gates it.
+fn import_exported(_: &CorpusDef, _: &BTreeSet<String>) -> bool {
+    true
+}
+
+/// Named by the export list (Julia `export`/`public`, JS/TS `export`), which makes a name
+/// public, and in JavaScript also the only names visible to an importer. The export set is
+/// the inclusion component's for a splice, so a name exported from the module file is
+/// public for the spliced file defining it.
+fn in_export_list(def: &CorpusDef, exports: &BTreeSet<String>) -> bool {
+    exports.contains(&def.name)
+}
+
+/// Python: public unless the name leads with an underscore.
+fn underscore_public(def: &CorpusDef, _: &BTreeSet<String>) -> bool {
+    !def.name.starts_with('_')
+}
+
+/// Go: exported, and so public, when the name starts with an uppercase letter.
+fn capitalized_public(def: &CorpusDef, _: &BTreeSet<String>) -> bool {
+    def.name.chars().next().is_some_and(char::is_uppercase)
+}
+
+/// Public unless the declared visibility marks it private; unknown reads as public, so
+/// `:unreferenced` never fires on a guess.
+fn modifier_public(def: &CorpusDef, _: &BTreeSet<String>) -> bool {
+    def.visibility != Visibility::Private
+}
+
+/// The corpus file paths, `/`-separated, with a basename index. The splice and
+/// relative-path resolvers test membership directly; the absolute-path resolvers (Rust,
+/// Java, PHP) match a path suffix, which the index turns from a full scan into a lookup
+/// keyed by the last component. A path's index is its file's index in the corpus.
+#[derive(Clone, Debug, Default)]
+pub struct CorpusPaths {
+    paths: Vec<String>,
+    index: HashMap<String, usize>,
+    by_basename: HashMap<String, Vec<usize>>,
+}
+
+impl CorpusPaths {
+    /// The corpus `paths` form, each converted to `/` separators and normalised as the
+    /// resolvers' joins are, so a root given as `.` or `./src` still matches, in the order
+    /// given.
+    pub fn new<S: AsRef<str>>(paths: impl IntoIterator<Item = S>) -> Self {
+        let mut out = Self::default();
+        for p in paths {
+            let p = normpath(&to_posix(p.as_ref()));
+            let i = out.paths.len();
+            out.by_basename
+                .entry(posix_basename(&p).to_owned())
+                .or_default()
+                .push(i);
+            out.index.entry(p.clone()).or_insert(i);
+            out.paths.push(p);
+        }
+        out
+    }
+
+    /// The corpus `files` form, indexed as `files`.
+    pub fn from_files(files: &[FileDigest]) -> Self {
+        Self::new(files.iter().map(|f| f.path().to_string_lossy()))
+    }
+
+    /// The `/`-separated path of the `i`-th file.
+    pub fn path(&self, i: usize) -> &str {
+        &self.paths[i]
+    }
+
+    pub fn len(&self) -> usize {
+        self.paths.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+
+    /// The index of the file at `path`, `/`-separated.
+    pub fn index_of(&self, path: &str) -> Option<usize> {
+        self.index.get(path).copied()
+    }
+
+    /// The files whose path is one of `options` or ends in `/` and one of them, each once,
+    /// in option order.
+    fn suffix_match(&self, options: &[String]) -> Vec<usize> {
+        let mut found = Vec::new();
+        for option in options {
+            let Some(cands) = self.by_basename.get(posix_basename(option)) else {
+                continue;
+            };
+            for &i in cands {
+                let p = &self.paths[i];
+                let suffix = p.len() > option.len()
+                    && p.ends_with(option.as_str())
+                    && p.as_bytes()[p.len() - option.len() - 1] == b'/';
+                if p == option || suffix {
+                    push_unique(&mut found, i);
+                }
+            }
+        }
+        found
+    }
+
+    fn push_if_present(&self, found: &mut Vec<usize>, path: &str) {
+        if let Some(i) = self.index_of(path) {
+            push_unique(found, i);
+        }
+    }
+}
+
+fn push_unique(found: &mut Vec<usize>, i: usize) {
+    if !found.contains(&i) {
+        found.push(i);
+    }
+}
+
+/// `path` with `\` separators turned into `/`, the space resolution compares paths in.
+pub fn to_posix(path: &str) -> String {
+    path.replace('\\', "/")
+}
+
+/// The final `/`-separated component.
+fn posix_basename(path: &str) -> &str {
+    path.rfind('/').map_or(path, |i| &path[i + 1..])
+}
+
+/// Everything before the final `/`-separated component, without trailing separators: ""
+/// for a bare name, "/" for a file at the root.
+pub fn posix_dirname(path: &str) -> &str {
+    let Some(i) = path.rfind('/') else {
+        return "";
+    };
+    let dir = path[..i].trim_end_matches('/');
+    if dir.is_empty() && path.starts_with('/') {
+        "/"
+    } else {
+        dir
+    }
+}
+
+/// `dir` joined to `rel` and normalised, `.` and `..` folded, as a `/`-separated path. An
+/// absolute `rel` replaces `dir`.
+fn corpus_join(dir: &str, rel: &str) -> String {
+    let joined = if dir.is_empty() || rel.starts_with('/') {
+        rel.to_owned()
+    } else if dir.ends_with('/') {
+        format!("{dir}{rel}")
+    } else {
+        format!("{dir}/{rel}")
+    };
+    normpath(&joined)
+}
+
+/// `path` with empty and `.` components dropped and each `..` folded into the component
+/// before it. A `..` with nothing to fold stays, except at the root of an absolute path.
+fn normpath(path: &str) -> String {
+    let absolute = path.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|&p| p != "..") => {
+                parts.pop();
+            }
+            ".." if absolute => {}
+            _ => parts.push(part),
+        }
+    }
+    let body = parts.join("/");
+    match (absolute, body.is_empty()) {
+        (true, _) => format!("/{body}"),
+        (false, true) => ".".to_owned(),
+        (false, false) => body,
+    }
+}
+
+fn strip_quotes<'a>(s: &'a str, quotes: &[char]) -> &'a str {
+    s.trim_matches(|c| quotes.contains(&c))
+}
+
+/// A splice target (`include("path")`) is relative to the including file's directory.
+fn splice_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    let rel = strip_quotes(target, &['"', '\'']);
+    let mut found = Vec::new();
+    corpus.push_if_present(&mut found, &corpus_join(posix_dirname(from), rel));
+    found
+}
+
+/// A quoted C or C++ `#include`: beside the including file first, as a compiler searches,
+/// else the corpus file whose path ends in the target, since the include path (`-I`) the
+/// build passes is outside what deadhead reads. A build picks one header where several end in
+/// the target, so the one closest to the includer wins: the most leading directories
+/// shared, then the most trailing ones. A tie resolves to nothing, since joining two
+/// unrelated translation units costs more than one missing edge.
+fn include_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    let found = splice_resolve(target, from, corpus);
+    if !found.is_empty() {
+        return found;
+    }
+    let candidates = corpus.suffix_match(&[strip_quotes(target, &['"']).to_owned()]);
+    let here: Vec<&str> = dir_parts(from);
+    let closeness = |i: &usize| {
+        let there = dir_parts(corpus.path(*i));
+        let leading = here.iter().zip(&there).take_while(|(a, b)| a == b).count();
+        let trailing = here
+            .iter()
+            .rev()
+            .zip(there.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        (leading, trailing)
+    };
+    let best = candidates.iter().map(closeness).max();
+    let mut closest = candidates
+        .into_iter()
+        .filter(|i| Some(closeness(i)) == best);
+    match (closest.next(), closest.next()) {
+        (Some(only), None) => vec![only],
+        _ => Vec::new(),
+    }
+}
+
+/// The directory components of a `/`-separated path.
+fn dir_parts(path: &str) -> Vec<&str> {
+    posix_dirname(path)
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// A Python module: a relative import (`.util`, `..pkg.mod`) resolves against the
+/// importing file's directory, one level up per dot past the first; an absolute one
+/// (`a.b`) matches any corpus path ending in that module path. Each names a module file or
+/// a package's `__init__.py`.
+fn python_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    let level = target.chars().take_while(|&c| c == '.').count();
+    let rel = target[level..]
+        .split('.')
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("/");
+    if level == 0 {
+        return corpus.suffix_match(&[format!("{rel}.py"), format!("{rel}/__init__.py")]);
+    }
+    let mut base = posix_dirname(from);
+    for _ in 1..level {
+        base = posix_dirname(base);
+    }
+    let init = if rel.is_empty() {
+        "__init__.py".to_owned()
+    } else {
+        format!("{rel}/__init__.py")
+    };
+    let mut found = Vec::new();
+    for suffix in [format!("{rel}.py"), init] {
+        corpus.push_if_present(&mut found, &corpus_join(base, &suffix));
+    }
+    found
+}
+
+/// The extensions an ECMAScript corpus file carries, the forms a module path is tried under.
+const JS_SOURCE_EXTENSIONS: [&str; 6] = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"];
+
+/// The extensions a specifier names a compiled module under. TypeScript's ESM convention
+/// names the emitted `.js` while the source is `.ts`, so such a specifier is also tried
+/// with the extension dropped.
+const JS_OUTPUT_EXTENSIONS: [&str; 4] = [".js", ".jsx", ".mjs", ".cjs"];
+
+/// A JavaScript or TypeScript module specifier. Only a relative one names a corpus file; it
+/// is tried as written, under each source extension, as a directory's `index`, and with a
+/// compiled extension dropped. A specifier matching under several forms resolves to each.
+fn js_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    let spec = strip_quotes(target, &['"', '\'', '`']);
+    if !spec.starts_with('.') {
+        return Vec::new();
+    }
+    let base = corpus_join(posix_dirname(from), spec);
+    let mut found = Vec::new();
+    corpus.push_if_present(&mut found, &base);
+    js_candidates(&mut found, &base, corpus);
+    if let Some(stem) = JS_OUTPUT_EXTENSIONS
+        .iter()
+        .find_map(|ext| base.strip_suffix(ext))
+    {
+        js_candidates(&mut found, stem, corpus);
+    }
+    found
+}
+
+fn js_candidates(found: &mut Vec<usize>, base: &str, corpus: &CorpusPaths) {
+    for ext in JS_SOURCE_EXTENSIONS {
+        corpus.push_if_present(found, &format!("{base}{ext}"));
+        corpus.push_if_present(found, &corpus_join(base, &format!("index{ext}")));
+    }
+}
+
+/// Ruby `require_relative` names a file relative to the requiring one, `.rb` optional.
+#[allow(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "Ruby appends `.rb` unless the name already ends in exactly that"
+)]
+fn ruby_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    let rel = strip_quotes(target, &['"', '\'']);
+    let rel = if rel.ends_with(".rb") {
+        rel.to_owned()
+    } else {
+        format!("{rel}.rb")
+    };
+    let mut found = Vec::new();
+    corpus.push_if_present(&mut found, &corpus_join(posix_dirname(from), &rel));
+    found
+}
+
+/// Rust `use a::b::c` puts module `a::b` in `@import.from`, so drop only the path roots and
+/// resolve `a/b.rs` or `a/b/mod.rs` by suffix.
+fn rust_resolve(target: &str, _: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    let parts: Vec<&str> = target
+        .split("::")
+        .filter(|p| !p.is_empty() && !matches!(*p, "crate" | "self" | "super"))
+        .collect();
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    let rel = parts.join("/");
+    corpus.suffix_match(&[format!("{rel}.rs"), format!("{rel}/mod.rs")])
+}
+
+/// Java `import com.foo.Bar` names file `com/foo/Bar.java`, one public class per file.
+fn java_resolve(target: &str, _: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    corpus.suffix_match(&[format!("{}.java", target.replace('.', "/"))])
+}
+
+/// PHP `use App\Foo` names file `App/Foo.php`, the PSR-4 convention.
+fn php_resolve(target: &str, _: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    let rel = target.trim_matches('\\').replace('\\', "/");
+    corpus.suffix_match(&[format!("{rel}.php")])
+}
+
+/// Package-by-directory models resolve no target string.
+fn no_resolve(_: &str, _: &str, _: &CorpusPaths) -> Vec<usize> {
+    Vec::new()
+}
+
+/// Every corpus file `file`'s declared targets name, each with the 1-based line of the
+/// statement naming it. A file whose language has no linkage declares nothing this way.
+pub fn resolved_targets(file: &FileDigest, corpus: &CorpusPaths) -> Vec<(usize, usize)> {
+    let Some(link) = linkage(file.language()) else {
+        return Vec::new();
+    };
+    let from = to_posix(&file.path().to_string_lossy());
+    file.linkage()
+        .declared_targets()
+        .into_iter()
+        .flat_map(|(target, line)| {
+            (link.resolve_target)(target, &from, corpus)
+                .into_iter()
+                .map(move |path| (path, line))
+        })
+        .collect()
+}
+
+/// The files reached from `starts` along `edges`, one step or more.
+fn closure(edges: &[Vec<usize>], starts: impl IntoIterator<Item = usize>) -> BTreeSet<usize> {
+    let mut seen = BTreeSet::new();
+    let mut stack: Vec<usize> = starts.into_iter().collect();
+    while let Some(i) = stack.pop() {
+        for &j in &edges[i] {
+            if seen.insert(j) {
+                stack.push(j);
+            }
+        }
+    }
+    seen
+}
+
+/// A file's cross-file candidates: per name, indices into the symbol table's definitions.
+pub type Visible = BTreeMap<String, Vec<usize>>;
+
+/// Records that `name` reaches definition `di`.
+fn see(names: &mut Visible, name: String, di: usize) {
+    names.entry(name).or_default().push(di);
+}
+
+/// The corpus-wide lookups the per-file visibility readings share: the symbol table and
+/// path set, each file's inclusion component and splice namespace, the definitions per
+/// component, file and directory, and each file's exports. All indexed by file.
+pub(crate) struct VisibilityIndex<'a> {
+    pub defs: &'a [CorpusDef],
+    pub corpus: &'a CorpusPaths,
+    pub components: &'a [usize],
+    /// The module path each file is spliced into; `None` for a file no splice root reaches.
+    pub splices: &'a [Option<Vec<String>>],
+    /// The files each file includes directly.
+    pub includes: &'a [Vec<usize>],
+    /// The files including each file directly.
+    pub included_by: &'a [Vec<usize>],
+    pub by_component: HashMap<usize, Vec<usize>>,
+    pub by_file: Vec<Vec<usize>>,
+    pub by_dir: HashMap<&'a str, Vec<usize>>,
+    pub files: &'a [FileDigest],
+}
+
+impl VisibilityIndex<'_> {
+    fn splice(&self, file: usize) -> &[String] {
+        self.splices[file].as_deref().unwrap_or_default()
+    }
+
+    /// The name a definition is visible under from a file sharing its namespace, qualified
+    /// by the module enclosing it directly: the innermost of its own module path or, at file
+    /// scope, of the path its file was spliced into.
+    fn qualified_name(&self, d: &CorpusDef, access: Option<&ModuleAccess>) -> Option<String> {
+        let access = access?;
+        let module = d
+            .module_path
+            .last()
+            .or_else(|| self.splice(d.file).last())?;
+        Some(format!("{module}{}{}", access.separator, d.name))
+    }
+
+    /// Whether `d` sits in exactly the namespace `here`: its file's splice path, then the
+    /// regions enclosing it.
+    fn in_namespace(&self, d: &CorpusDef, here: &[String]) -> bool {
+        let splice = self.splice(d.file);
+        here.len() == splice.len() + d.module_path.len()
+            && here[..splice.len()] == *splice
+            && here[splice.len()..] == *d.module_path
+    }
+
+    /// The corpus definitions file `at` can reference across the boundary, by name.
+    pub fn file_visible(&self, at: usize) -> Visible {
+        let Some(link) = linkage(self.files[at].language()) else {
+            return Visible::new();
+        };
+        let dir = || {
+            self.by_dir
+                .get(posix_dirname(self.corpus.path(at)))
+                .map_or(&[][..], Vec::as_slice)
+        };
+        match link.model {
+            LinkageModel::Splice => {
+                let members = self
+                    .by_component
+                    .get(&self.components[at])
+                    .map_or(&[][..], Vec::as_slice);
+                self.member_visible(at, link, members)
+            }
+            LinkageModel::Directory => self.member_visible(at, link, dir()),
+            LinkageModel::Package => merge_visible(
+                self.import_visible(at, link),
+                self.package_visible(at, dir()),
+            ),
+            LinkageModel::Import => self.import_visible(at, link),
+        }
+    }
+
+    /// The cross-file names a file sees from a splice component or package directory. A
+    /// member is named bare when the language exports it across the boundary or it shares
+    /// the namespace the file was spliced into; where the language qualifies namespaces it
+    /// also answers to its qualified name.
+    fn member_visible(&self, at: usize, link: &Linkage, members: &[usize]) -> Visible {
+        let mut names = Visible::new();
+        let here = self.splice(at);
+        let none = BTreeSet::new();
+        let unit = link.external_linkage.map(|linked| (linked, self.reach(at)));
+        for &di in members {
+            let d = &self.defs[di];
+            if d.file == at
+                || unit
+                    .as_ref()
+                    .is_some_and(|(linked, reach)| !linked(d) && !reach.contains(&d.file))
+            {
+                continue;
+            }
+            if (link.is_exported)(d, &none) || self.in_namespace(d, here) {
+                see(&mut names, d.name.clone(), di);
+            }
+            if let Some(key) = self.qualified_name(d, link.access.as_ref()) {
+                see(&mut names, key, di);
+            }
+        }
+        names
+    }
+
+    /// The files `at` compiles alongside: whatever `at`, and every file including it directly
+    /// or through another include, includes. A header compiles inside each of its includers,
+    /// so it sees what they included before it; an includer's own definitions stay out.
+    fn reach(&self, at: usize) -> BTreeSet<usize> {
+        let units = closure(self.included_by, [at]);
+        closure(self.includes, units.iter().copied().chain([at]))
+    }
+
+    /// The cross-file names an importing file sees: per import statement, the definitions
+    /// of each resolved module file the statement names and the module exports.
+    fn import_visible(&self, at: usize, link: &Linkage) -> Visible {
+        let mut names = Visible::new();
+        let from = self.corpus.path(at);
+        for statement in self.files[at].linkage().imports() {
+            for path in (link.resolve_target)(&statement.module_name, from, self.corpus) {
+                for &di in &self.by_file[path] {
+                    let d = &self.defs[di];
+                    let exports = self.files[path].linkage().exports();
+                    if d.file == at || !(link.is_exported)(d, exports) {
+                        continue;
+                    }
+                    if statement.names.is_empty() || statement.names.contains(&d.name) {
+                        see(&mut names, d.name.clone(), di);
+                    }
+                }
+            }
+        }
+        names
+    }
+
+    /// The same-package type names a file sees: the top-level types its sibling files
+    /// declare, which a package-scoped language resolves without an import. Only types: a
+    /// method is reached through a receiver.
+    fn package_visible(&self, at: usize, members: &[usize]) -> Visible {
+        let mut names = Visible::new();
+        for &di in members {
+            let d = &self.defs[di];
+            if d.file != at && is_type_kind(d.kind) {
+                see(&mut names, d.name.clone(), di);
+            }
+        }
+        names
+    }
+}
+
+/// Two visibility maps unioned, each name's candidates concatenated and deduplicated in
+/// first-seen order, so a name seen through both an import and the package keeps both.
+fn merge_visible(a: Visible, b: Visible) -> Visible {
+    let mut out = a;
+    for (name, dis) in b {
+        out.entry(name).or_default().extend(dis);
+    }
+    for dis in out.values_mut() {
+        let mut seen = BTreeSet::new();
+        dis.retain(|&di| seen.insert(di));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn corpus(paths: &[&str]) -> CorpusPaths {
+        CorpusPaths::new(paths)
+    }
+
+    fn resolved(
+        resolve: fn(&str, &str, &CorpusPaths) -> Vec<usize>,
+        target: &str,
+        from: &str,
+        c: &CorpusPaths,
+    ) -> Vec<String> {
+        resolve(target, from, c)
+            .into_iter()
+            .map(|i| c.path(i).to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn normpath_folds_dots_like_julia() {
+        assert_eq!(normpath("a/./b/../c"), "a/c");
+        assert_eq!(normpath("../x"), "../x");
+        assert_eq!(normpath("a/.."), ".");
+        assert_eq!(normpath("/../x"), "/x");
+        assert_eq!(corpus_join("", "a.jl"), "a.jl");
+        assert_eq!(corpus_join("src", "../lib/a.jl"), "lib/a.jl");
+        assert_eq!(corpus_join("src", "/abs/a.jl"), "/abs/a.jl");
+    }
+
+    #[test]
+    fn dirname_and_basename_split_on_the_last_separator() {
+        assert_eq!(posix_dirname("a.jl"), "");
+        assert_eq!(posix_dirname("p/a.go"), "p");
+        assert_eq!(posix_dirname("/a.jl"), "/");
+        assert_eq!(posix_basename("p/q/a.go"), "a.go");
+        assert_eq!(to_posix(r"p\a.go"), "p/a.go");
+    }
+
+    #[test]
+    fn splice_resolves_relative_to_the_including_file() {
+        let c = corpus(&["src/a.jl", "src/sub/b.jl", "c.jl"]);
+        assert_eq!(
+            resolved(splice_resolve, "\"sub/b.jl\"", "src/a.jl", &c),
+            ["src/sub/b.jl"]
+        );
+        assert_eq!(
+            resolved(splice_resolve, "\"../c.jl\"", "src/a.jl", &c),
+            ["c.jl"]
+        );
+        assert!(resolved(splice_resolve, "\"gone.jl\"", "src/a.jl", &c).is_empty());
+    }
+
+    #[test]
+    fn an_include_off_the_relative_path_resolves_to_the_closest_candidate() {
+        let c = corpus(&[
+            "src/util.h",
+            "tests/util.h",
+            "lib/x86/arch.h",
+            "lib/arm/arch.h",
+            "only/once.h",
+        ]);
+        assert_eq!(
+            resolved(include_resolve, "\"util.h\"", "src/a/x.c", &c),
+            ["src/util.h"]
+        );
+        assert_eq!(
+            resolved(include_resolve, "\"arch.h\"", "sysdeps/x86/y.c", &c),
+            ["lib/x86/arch.h"]
+        );
+        assert_eq!(
+            resolved(include_resolve, "\"once.h\"", "tools/x.c", &c),
+            ["only/once.h"]
+        );
+        assert!(resolved(include_resolve, "\"util.h\"", "tools/x.c", &c).is_empty());
+    }
+
+    #[test]
+    fn a_root_spelled_with_a_dot_still_resolves() {
+        let c = corpus(&["./src/a.jl", "./src/sub/b.jl", "./src/c.ts", "./src/d.ts"]);
+        assert_eq!(
+            resolved(splice_resolve, "\"sub/b.jl\"", "./src/a.jl", &c),
+            ["src/sub/b.jl"]
+        );
+        assert_eq!(
+            resolved(js_resolve, "\"./d\"", "./src/c.ts", &c),
+            ["src/d.ts"]
+        );
+    }
+
+    #[test]
+    fn python_resolves_absolute_by_suffix_and_relative_by_level() {
+        let c = corpus(&["src/pkg/mod.py", "src/pkg/__init__.py", "src/pkg/sub/x.py"]);
+        assert_eq!(
+            resolved(python_resolve, "pkg.mod", "src/main.py", &c),
+            ["src/pkg/mod.py"]
+        );
+        assert_eq!(
+            resolved(python_resolve, "pkg", "src/main.py", &c),
+            ["src/pkg/__init__.py"]
+        );
+        assert_eq!(
+            resolved(python_resolve, ".mod", "src/pkg/y.py", &c),
+            ["src/pkg/mod.py"]
+        );
+        assert_eq!(
+            resolved(python_resolve, "..", "src/pkg/sub/x.py", &c),
+            ["src/pkg/__init__.py"]
+        );
+    }
+
+    #[test]
+    fn js_tries_extensions_indexes_and_a_dropped_output_extension() {
+        let c = corpus(&["src/a.ts", "src/lib/index.js", "src/b.js"]);
+        assert_eq!(resolved(js_resolve, "'./a'", "src/m.ts", &c), ["src/a.ts"]);
+        assert_eq!(
+            resolved(js_resolve, "'./a.js'", "src/m.ts", &c),
+            ["src/a.ts"]
+        );
+        assert_eq!(
+            resolved(js_resolve, "\"./lib\"", "src/m.ts", &c),
+            ["src/lib/index.js"]
+        );
+        assert_eq!(
+            resolved(js_resolve, "'./b.js'", "src/m.ts", &c),
+            ["src/b.js"]
+        );
+        assert!(resolved(js_resolve, "'react'", "src/m.ts", &c).is_empty());
+    }
+
+    #[test]
+    fn ruby_adds_the_extension() {
+        let c = corpus(&["lib/a.rb"]);
+        assert_eq!(resolved(ruby_resolve, "a", "lib/main.rb", &c), ["lib/a.rb"]);
+        assert_eq!(
+            resolved(ruby_resolve, "a.rb", "lib/main.rb", &c),
+            ["lib/a.rb"]
+        );
+    }
+
+    #[test]
+    fn rust_java_and_php_match_a_path_suffix() {
+        let c = corpus(&[
+            "src/a/b.rs",
+            "src/c/mod.rs",
+            "xa/b.rs",
+            "java/com/foo/Bar.java",
+            "app/App/Foo.php",
+        ]);
+        // `xa/b.rs` ends in `a/b.rs` but not at a component boundary.
+        assert_eq!(
+            resolved(rust_resolve, "crate::a::b", "src/main.rs", &c),
+            ["src/a/b.rs"]
+        );
+        assert_eq!(
+            resolved(rust_resolve, "self::c", "src/main.rs", &c),
+            ["src/c/mod.rs"]
+        );
+        assert!(resolved(rust_resolve, "crate", "src/main.rs", &c).is_empty());
+        assert_eq!(
+            resolved(java_resolve, "com.foo.Bar", "x.java", &c),
+            ["java/com/foo/Bar.java"]
+        );
+        assert_eq!(
+            resolved(php_resolve, "\\App\\Foo", "x.php", &c),
+            ["app/App/Foo.php"]
+        );
+    }
+
+    #[test]
+    fn every_linkage_language_is_listed_once() {
+        let mut names: Vec<_> = LINKAGES.iter().map(|(n, _)| *n).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), LINKAGES.len());
+        assert_eq!(linkage("go").unwrap().model, LinkageModel::Directory);
+        assert!(linkage("bash").is_none());
+    }
+}

@@ -1,0 +1,1043 @@
+//! Exact clone detection end to end. Ports the exact-clone items of Dendro.jl's
+//! `test/clones.jl` and the duplicate items of `test/corpus.jl`, `test/config.jl` and
+//! `test/ignore.jl`.
+
+use deadhead_lua::LuaHost;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::support::{self, digests};
+
+use deadhead_core::{
+    AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, CorpusCx, CorpusPass,
+    DEFAULT_MIN_SIZE, DEFAULT_THRESHOLD, ExactClones, Finding, FindingKind, Findings,
+    GrammarSource, LineRange, Overrides, PairCache, analyze, clone_similarity, clone_units,
+    cluster_duplicates, cluster_near_duplicates, digest_file, errors, pair_similarity,
+};
+use deadhead_grammars::Registry;
+use tempfile::TempDir;
+
+fn write(path: &Path, text: &str) -> String {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// A function whose body is `n` chained assignments. Two with different names are renamed
+/// clones; each statement adds 7 named nodes.
+fn chain(name: &str, n: usize) -> String {
+    let mut s = format!("function {name}({name}0)\n");
+    for i in 1..=n {
+        let _ = writeln!(s, "    {name}{i} = {name}{} + {i}", i - 1);
+    }
+    let _ = write!(s, "    return {name}{n}\nend\n");
+    s
+}
+
+fn request(roots: &[&Path], overrides: Overrides) -> AnalyzeRequest<'static> {
+    AnalyzeRequest {
+        config: ConfigChoice::Given(Config::default()),
+        overrides,
+        ..AnalyzeRequest {
+            scripts: Some(LuaHost::builtin()),
+            ..AnalyzeRequest::new(roots.iter().map(|r| r.to_path_buf()).collect())
+        }
+    }
+}
+
+fn scan_with(roots: &[&Path], overrides: Overrides) -> Findings {
+    analyze(&request(roots, overrides), &Registry::new())
+        .unwrap()
+        .findings
+}
+
+fn scan(root: &Path) -> Findings {
+    scan_with(&[root], Overrides::default())
+}
+
+/// A scan with the clone floor at one named node, so a small fixture duplicates.
+fn scan_small(roots: &[&Path]) -> Findings {
+    scan_with(
+        roots,
+        Overrides {
+            min_size: Some(1),
+            ..Overrides::default()
+        },
+    )
+}
+
+fn duplicates(findings: &Findings) -> Vec<Finding> {
+    findings
+        .iter()
+        .filter(|f| f.metric == "duplicate")
+        .cloned()
+        .collect()
+}
+
+fn only(found: Vec<Finding>) -> Finding {
+    assert_eq!(found.len(), 1, "{found:?}");
+    found.into_iter().next().unwrap()
+}
+
+fn units(f: &Finding) -> Vec<&str> {
+    let mut out: Vec<_> = f.locations.iter().map(|l| l.unit.as_str()).collect();
+    out.sort_unstable();
+    out
+}
+
+fn files(f: &Finding) -> Vec<&str> {
+    let mut out: Vec<_> = f.locations.iter().map(|l| l.file.as_str()).collect();
+    out.sort_unstable();
+    out
+}
+
+const F: &str = "function f(x)\n    y = x + 1\n    return y * 2\nend\n";
+const G: &str = "function g(total)\n    acc = total + 99\n    return acc * 7\nend\n";
+const H: &str = "function h(n)\n    m = n + 5\n    return m * 3\nend\n";
+
+#[test]
+fn analyze_clusters_duplicates_across_files() {
+    let dir = TempDir::new().unwrap();
+    let a = write(&dir.path().join("a.jl"), F);
+    let b = write(&dir.path().join("b.jl"), G);
+    write(
+        &dir.path().join("c.jl"),
+        "function busy(a, b, c, d, e, f)\n    1\nend\n",
+    );
+    let found = scan_small(&[dir.path()]);
+    // The clone pass and the per-function metrics report from one scan.
+    assert!(found.iter().any(|f| f.metric == "parameter_count"));
+    let hit = only(duplicates(&found));
+    assert_eq!(hit.metric, "duplicate");
+    assert_eq!(hit.kind, FindingKind::Flag);
+    assert_eq!(hit.value, Some(2));
+    assert_eq!(files(&hit), [a.as_str(), b.as_str()]);
+    assert_eq!(units(&hit), ["f", "g"]);
+    assert!(hit.locations.iter().all(|l| l.line == 1));
+}
+
+#[test]
+fn analyze_scans_multiple_roots_as_one_corpus() {
+    let (r1, r2) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let a = write(&r1.path().join("a.jl"), F);
+    let b = write(&r2.path().join("b.jl"), G);
+    let hit = only(duplicates(&scan_small(&[r1.path(), r2.path()])));
+    assert_eq!(hit.value, Some(2));
+    let mut expected = [a, b];
+    expected.sort();
+    assert_eq!(files(&hit), expected);
+    assert_eq!(units(&hit), ["f", "g"]);
+}
+
+#[test]
+fn analyze_clusters_more_than_two_duplicates() {
+    let dir = TempDir::new().unwrap();
+    let a = write(&dir.path().join("a.jl"), F);
+    let b = write(&dir.path().join("b.jl"), G);
+    let c = write(&dir.path().join("c.jl"), H);
+    let hit = only(duplicates(&scan_small(&[dir.path()])));
+    assert_eq!(hit.value, Some(3));
+    assert_eq!(files(&hit), [a.as_str(), b.as_str(), c.as_str()]);
+}
+
+#[test]
+fn analyze_size_gate() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("a.jl"), "function getx()\n    x\nend\n");
+    write(&dir.path().join("b.jl"), "function getx()\n    x\nend\n");
+    assert!(duplicates(&scan(dir.path())).is_empty());
+    assert_eq!(duplicates(&scan_small(&[dir.path()])).len(), 1);
+}
+
+#[test]
+fn analyze_ignores_lone_functions() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("a.jl"), F);
+    write(
+        &dir.path().join("b.jl"),
+        "function g(p, q)\n    while p > q\n        p -= 1\n    end\n    return p\nend\n",
+    );
+    assert!(duplicates(&scan_small(&[dir.path()])).is_empty());
+}
+
+// Each language has its own pair; the (language, hash) key keeps them from merging into
+// one cross-language cluster.
+#[test]
+fn analyze_does_not_cluster_across_languages() {
+    let dir = TempDir::new().unwrap();
+    write(
+        &dir.path().join("a.jl"),
+        "function f(x)\n    y = x + 1\n    return y * 2\nend\nfunction f2(x)\n    y = x + 1\n    return y * 2\nend\n",
+    );
+    write(
+        &dir.path().join("a.py"),
+        "def f(x):\n    y = x + 1\n    return y * 2\ndef f2(x):\n    y = x + 1\n    return y * 2\n",
+    );
+    let found = duplicates(&scan_small(&[dir.path()]));
+    assert_eq!(found.len(), 2);
+    for f in &found {
+        let ext = |l: &deadhead_core::Location| Path::new(&l.file).extension().map(PathBuf::from);
+        assert!(f.locations.iter().all(|l| ext(l) == ext(&f.locations[0])));
+    }
+}
+
+#[test]
+fn analyze_detects_duplicates_within_one_file() {
+    let dir = TempDir::new().unwrap();
+    let file = write(
+        &dir.path().join("a.jl"),
+        "function f(x)\n    y = x + 1\n    return y * 2\nend\nfunction g(t)\n    z = t + 9\n    return z * 7\nend\n",
+    );
+    let hit = only(duplicates(&scan_small(&[Path::new(&file)])));
+    assert_eq!(hit.value, Some(2));
+    assert!(hit.locations.iter().all(|l| l.file == file));
+    assert_eq!(units(&hit), ["f", "g"]);
+}
+
+#[test]
+fn analyze_respects_deadhead_ignore_duplicate() {
+    let dir = TempDir::new().unwrap();
+    write(
+        &dir.path().join("a.jl"),
+        &format!("# deadhead-ignore: duplicate\n{F}"),
+    );
+    write(
+        &dir.path().join("b.jl"),
+        &format!("# deadhead-ignore: duplicate\n{G}"),
+    );
+    let found = scan_small(&[dir.path()]);
+    assert!(
+        found
+            .iter()
+            .any(|f| f.metric == "duplicate" && f.suppressed)
+    );
+    assert!(duplicates(&found.active()).is_empty());
+}
+
+// Each copy is a separate edit, so a directive accepts only the sites present when it was
+// written: a copy without one keeps the cluster reported, and the report names it.
+#[test]
+fn a_duplicate_needs_a_directive_at_every_copy() {
+    let dir = TempDir::new().unwrap();
+    write(
+        &dir.path().join("a.jl"),
+        &format!("# deadhead-ignore: duplicate\n{F}"),
+    );
+    write(&dir.path().join("b.jl"), G);
+    let found = scan_small(&[dir.path()]);
+    let hit = only(duplicates(&found.active()));
+    let accepted: Vec<(bool, bool)> = hit
+        .locations
+        .iter()
+        .map(|l| (l.file.ends_with("a.jl"), l.accepted))
+        .collect();
+    assert_eq!(accepted, [(true, true), (false, false)]);
+}
+
+// alpha and beta are not whole-function clones: beta has an extra call and a different
+// return. Only the while-loop body is shared, an identical block.
+#[test]
+fn analyze_detects_a_duplicated_block_across_functions() {
+    let dir = TempDir::new().unwrap();
+    let a = write(
+        &dir.path().join("a.jl"),
+        "function alpha(x)\n    seen = 0\n    while x > 0\n        seen += x\n        seen *= 2\n        x -= 1\n    end\n    return seen\nend\n",
+    );
+    let b = write(
+        &dir.path().join("b.jl"),
+        "function beta(p, q)\n    acc = 1\n    helper(q)\n    while p > 0\n        acc += p\n        acc *= 2\n        p -= 1\n    end\n    return acc + q\nend\n",
+    );
+    let hit = only(duplicates(&scan_small(&[dir.path()])));
+    assert_eq!(hit.value, Some(2));
+    assert_eq!(units(&hit), ["alpha", "beta"]);
+    assert_eq!(files(&hit), [a.as_str(), b.as_str()]);
+}
+
+// The function, its body and the if-body all duplicate; only the maximal one, the
+// function, is reported.
+#[test]
+fn maximality_reports_the_function_not_its_blocks() {
+    let dir = TempDir::new().unwrap();
+    let src = "function f(x)\n    if x > 0\n        y = x + 1\n        z = y * 2\n        return z\n    end\n    return 0\nend\n";
+    write(&dir.path().join("a.jl"), src);
+    write(&dir.path().join("b.jl"), &src.replace("f(x)", "g(w)"));
+    let hit = only(duplicates(&scan_small(&[dir.path()])));
+    assert_eq!(hit.value, Some(2));
+    assert!(hit.locations.iter().all(|l| l.line == 1));
+}
+
+// The blocks maximality hides are kept beside the analysis, so a gate reading a base
+// revision knows a block its cover hid there.
+#[test]
+fn maximality_keeps_the_blocks_it_hides_as_covered() {
+    let dir = TempDir::new().unwrap();
+    let src = "function f(x)\n    if x > 0\n        y = x + 1\n        z = y * 2\n        return z\n    end\n    return 0\nend\n";
+    write(&dir.path().join("a.jl"), src);
+    write(&dir.path().join("b.jl"), &src.replace("f(x)", "g(w)"));
+    let overrides = Overrides {
+        min_size: Some(1),
+        ..Overrides::default()
+    };
+    let analysis = analyze(&request(&[dir.path()], overrides), &Registry::new()).unwrap();
+    assert_eq!(duplicates(&analysis.findings).len(), 1);
+    assert!(!analysis.covered.is_empty());
+    for hidden in &analysis.covered {
+        assert_eq!(hidden.metric, "duplicate");
+        assert_eq!(units(hidden), ["f", "g"]);
+        assert!(hidden.locations.iter().all(|l| l.line > 1), "{hidden:?}");
+    }
+}
+
+// An enclosing function's hash leaves its nested callables out, so `outer`'s copy in
+// b.py says nothing about `inner`: `inner` and `lone` are still a clone pair.
+#[test]
+fn a_nested_callable_is_not_covered_by_its_enclosing_functions_clone() {
+    let dir = TempDir::new().unwrap();
+    let tail = "    total = 0\n    for x in xs:\n        if x > 0:\n            total += x\n    return total\n";
+    let a = write(
+        &dir.path().join("a.py"),
+        &format!(
+            "def outer(xs):\n    def inner(rows):\n        for r in rows:\n            if r.kind == 1:\n                r.value = r.base * 2\n            elif r.kind == 2:\n                r.value = r.base * 3\n        return rows\n{tail}"
+        ),
+    );
+    write(
+        &dir.path().join("b.py"),
+        &format!("def outer2(xs):\n    def helper(q):\n        return q\n{tail}"),
+    );
+    let c = write(
+        &dir.path().join("c.py"),
+        "def lone(cols):\n    for c in cols:\n        if c.kind == 1:\n            c.value = c.base * 2\n        elif c.kind == 2:\n            c.value = c.base * 3\n    return cols\n",
+    );
+    let found = duplicates(&scan(dir.path()));
+    let nested = found
+        .iter()
+        .find(|f| f.locations.iter().any(|l| l.unit == "inner"))
+        .unwrap_or_else(|| panic!("inner is not reported: {found:?}"));
+    assert_eq!(units(nested), ["inner", "lone"]);
+    assert_eq!(files(nested), [a.as_str(), c.as_str()]);
+}
+
+// When each copy of a nested callable sits inside a copy of one enclosing clone, the
+// enclosing clone already says it: one finding, not one per nesting level.
+#[test]
+fn a_nested_callable_inside_each_enclosing_copy_is_not_reported_again() {
+    let dir = TempDir::new().unwrap();
+    let src = "def outer(xs):\n    def inner(rows):\n        for r in rows:\n            if r.kind == 1:\n                r.value = r.base * 2\n            elif r.kind == 2:\n                r.value = r.base * 3\n        return rows\n    total = 0\n    for x in xs:\n        if x > 0:\n            total += x\n    return total\n";
+    write(&dir.path().join("a.py"), src);
+    write(&dir.path().join("b.py"), &src.replace("outer", "outer2"));
+    let hit = only(duplicates(&scan(dir.path())));
+    assert_eq!(units(&hit), ["outer", "outer2"]);
+}
+
+// Two unrelated symbol-coercion stubs, 10 named nodes each, control-free: the shape
+// coincides across unrelated code, so it anchors at the block floor.
+#[test]
+fn trivial_one_line_functions_of_the_same_shape_are_not_duplicates() {
+    let dir = TempDir::new().unwrap();
+    write(
+        &dir.path().join("a.jl"),
+        "_normalize_syms(x::Symbol) = [x]\n",
+    );
+    write(&dir.path().join("b.jl"), "_flatten_cols(c::Symbol) = [c]\n");
+    assert!(duplicates(&scan(dir.path())).is_empty());
+}
+
+// A comprehension's `for` is a clause, not a loop, so these are control-free at 16 named
+// nodes: a shape, not logic.
+#[test]
+fn trivial_comprehension_wrappers_are_not_duplicates() {
+    let dir = TempDir::new().unwrap();
+    write(
+        &dir.path().join("a.jl"),
+        "_as_pairs(v) = [_as_pair(p) for p in v]\n",
+    );
+    write(
+        &dir.path().join("b.jl"),
+        "_truthy_vec(col) = [_truthy_one(v) for v in col]\n",
+    );
+    assert!(duplicates(&scan(dir.path())).is_empty());
+}
+
+// Control-free, with a body of three statements that clears the block floor on its own.
+// Triviality raises a floor; it never exempts.
+#[test]
+fn a_control_free_function_above_the_block_floor_still_duplicates() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("a.jl"), &chain("f", 3));
+    write(&dir.path().join("b.jl"), &chain("g", 3));
+    let hit = only(duplicates(&scan(dir.path())));
+    assert_eq!(units(&hit), ["f", "g"]);
+}
+
+/// A Rust accessor whose body is one call: a typed signature, a lone expression.
+fn rust_accessor(ty: &str, field: &str, method: &str) -> String {
+    format!(
+        "pub struct {ty} {{ {field}: Vec<usize> }}\nimpl {ty} {{\n    pub fn {method}(&self, n: usize) -> Option<&usize> {{\n        self.{field}.get(n)\n    }}\n}}\n"
+    )
+}
+
+// Each accessor is over 20 named nodes, most of them its signature; the body is one call.
+// A control-free function clears the block floor on its body, so the signature's types do
+// not make two unrelated getters a clone.
+#[test]
+fn a_one_line_rust_accessor_does_not_clear_the_floor_on_its_signature() {
+    let dir = TempDir::new().unwrap();
+    write(
+        &dir.path().join("a.rs"),
+        &rust_accessor("A", "ids", "id_at"),
+    );
+    write(
+        &dir.path().join("b.rs"),
+        &rust_accessor("B", "names", "name_at"),
+    );
+    assert!(duplicates(&scan(dir.path())).is_empty());
+    let files = digests::digest(&[("rust", "a.rs", &rust_accessor("A", "ids", "id_at"))]);
+    assert!(clone_units(&files, DEFAULT_MIN_SIZE, "near_duplicate").is_empty());
+}
+
+// 16 named nodes each, the comprehension pair's size, but the ternary is control flow.
+#[test]
+fn a_small_control_bearing_function_still_duplicates() {
+    let dir = TempDir::new().unwrap();
+    write(
+        &dir.path().join("a.jl"),
+        "guard_a(v) = v > 0 ? v : zero(v)\n",
+    );
+    write(
+        &dir.path().join("b.jl"),
+        "guard_b(w) = w > 0 ? w : zero(w)\n",
+    );
+    let hit = only(duplicates(&scan(dir.path())));
+    assert_eq!(units(&hit), ["guard_a", "guard_b"]);
+}
+
+// The `if` body is 29 named nodes and identical in both; everything around it differs.
+#[test]
+fn a_duplicated_block_inside_different_functions_still_anchors() {
+    let dir = TempDir::new().unwrap();
+    let body = "    if t > 0\n        t = t + 1\n        t = t * 2\n        t = t - 3\n        t = t + 4\n    end\n";
+    write(
+        &dir.path().join("a.jl"),
+        &format!("function alpha(a)\n    t = a\n{body}    return t\nend\n"),
+    );
+    write(
+        &dir.path().join("b.jl"),
+        &format!(
+            "function beta(b, c, d)\n    t = b * c * d\n{body}    q = t - b\n    return q\nend\n"
+        ),
+    );
+    let hit = only(duplicates(&scan(dir.path())));
+    assert_eq!(hit.locations.len(), 2);
+    // Line 4 is the first statement of the shared block, not the enclosing function.
+    assert!(hit.locations.iter().all(|l| l.line == 4));
+    assert_eq!(units(&hit), ["alpha", "beta"]);
+}
+
+// 18 named nodes each, control-free, on a second grammar.
+#[test]
+fn trivial_python_methods_of_the_same_shape_are_not_duplicates() {
+    let dir = TempDir::new().unwrap();
+    write(
+        &dir.path().join("a.py"),
+        "class A:\n    def __repr__(self):\n        return \"A(%r, %r)\" % (self.x, self.y)\n",
+    );
+    write(
+        &dir.path().join("b.py"),
+        "class B:\n    def __repr__(self):\n        return \"B(%r, %r)\" % (self.u, self.v)\n",
+    );
+    assert!(duplicates(&scan(dir.path())).is_empty());
+}
+
+// The `if` keeps the pair above the control-free floor, so this exercises the config knob.
+#[test]
+fn config_sets_clone_detection_thresholds() {
+    let dir = TempDir::new().unwrap();
+    write(
+        &dir.path().join("a.jl"),
+        "function f(x)\n    y = x + 1\n    if y > 0\n        y = y * 2\n    end\n    return y\nend\n",
+    );
+    write(
+        &dir.path().join("b.jl"),
+        "function g(total)\n    acc = total + 99\n    if acc > 0\n        acc = acc * 7\n    end\n    return acc\nend\n",
+    );
+    let configured = || {
+        let req = AnalyzeRequest {
+            config: ConfigChoice::Discover(ConfigSources {
+                explicit: Some(dir.path().join(".deadhead.toml")),
+                ..ConfigSources::default()
+            }),
+            ..AnalyzeRequest {
+                scripts: Some(LuaHost::builtin()),
+                ..AnalyzeRequest::new(vec![dir.path().to_owned()])
+            }
+        };
+        analyze(&req, &Registry::new()).unwrap().findings
+    };
+    write(&dir.path().join(".deadhead.toml"), "");
+    assert!(!duplicates(&configured()).is_empty());
+    write(
+        &dir.path().join(".deadhead.toml"),
+        "[clones]\nmin_size = 1000\n",
+    );
+    assert!(duplicates(&configured()).is_empty());
+}
+
+// The duplicate exists only between the vendored file and the source file, so ignoring
+// vendor leaves the source function unique.
+#[test]
+fn ignore_removes_files_from_the_corpus_not_just_the_findings() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("vendor/v.jl"), F);
+    write(&dir.path().join("s.jl"), G);
+    assert!(!duplicates(&scan_small(&[dir.path()])).is_empty());
+    let ignoring = Overrides {
+        min_size: Some(1),
+        ignore: vec!["vendor/".to_owned()],
+        ..Overrides::default()
+    };
+    assert!(duplicates(&scan_with(&[dir.path()], ignoring)).is_empty());
+}
+
+/// The clone pass's own output over inline sources, ranked as `analyze` ranks it before
+/// the report sorts it.
+fn ranked(spec: &[(&str, &str, &str)]) -> Vec<Finding> {
+    let files = digests::digest(spec);
+    let config = Config::default();
+    ExactClones.run(&CorpusCx::new(&files, &config, &[]))
+}
+
+// Two directories referencing nothing of each other's, so the module graph leaves each its
+// own community. The pair duplicated across them spans that boundary; the triple sits in
+// one file. Distance decides between them, ahead of cluster size.
+#[test]
+fn clone_clusters_rank_by_module_distance() {
+    let z = chain("r", 11) + &chain("s", 11) + &chain("t", 11);
+    let dups = ranked(&[
+        ("julia", "a/x.jl", &chain("p", 6)),
+        ("julia", "b/y.jl", &chain("q", 6)),
+        ("julia", "a/z.jl", &z),
+    ]);
+    assert_eq!(dups.len(), 2, "{dups:?}");
+    assert_eq!(units(&dups[0]), ["p", "q"]);
+    assert_eq!(dups[1].locations.len(), 3);
+}
+
+// The same corpus through `analyze`: the report carries each cluster's spread and lists the
+// widest first, so the ranking reaches the reader past the canonical sort.
+#[test]
+fn the_report_lists_clone_clusters_widest_spread_first() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("a/x.jl"), &chain("p", 6));
+    write(&dir.path().join("b/y.jl"), &chain("q", 6));
+    write(
+        &dir.path().join("a/z.jl"),
+        &(chain("r", 11) + &chain("s", 11) + &chain("t", 11)),
+    );
+    let dups = duplicates(&scan(dir.path()));
+    let spread: Vec<_> = dups
+        .iter()
+        .map(|f| (f.locations.len(), f.distance))
+        .collect();
+    assert_eq!(spread, [(2, Some(3)), (3, Some(0))]);
+}
+
+/// A clone finding's metric, sorted `(file, unit)` sites, value and band.
+type CloneKey = (String, Vec<(String, String)>, Option<i64>, Band);
+
+/// A clone finding keyed as the ratchet keys it, with the two fields a re-rank must never
+/// touch alongside, sites relative to `root`.
+fn clone_keys(found: &[Finding], root: &Path) -> Vec<CloneKey> {
+    let mut keys: Vec<_> = found
+        .iter()
+        .filter(|f| ["duplicate", "near_duplicate"].contains(&f.metric.as_str()) && !f.suppressed)
+        .map(|f| {
+            let mut sites: Vec<_> = f
+                .locations
+                .iter()
+                .map(|l| {
+                    let rel = Path::new(&l.file).strip_prefix(root).unwrap();
+                    (rel.to_string_lossy().into_owned(), l.unit.clone())
+                })
+                .collect();
+            sites.sort();
+            (f.metric.clone(), sites, f.value, f.absolute)
+        })
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// Every source file under `dir` the registry parses, digested, in path order.
+fn digest_tree(dir: &Path) -> Vec<deadhead_core::FileDigest> {
+    let registry = Registry::new();
+    let mut paths = Vec::new();
+    let mut stack = vec![dir.to_owned()];
+    while let Some(d) = stack.pop() {
+        for e in fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if registry.for_path(&p).is_some() {
+                paths.push(p);
+            }
+        }
+    }
+    paths.sort();
+    paths
+        .iter()
+        .map(|p| {
+            let lang = support::queries::compiled(registry.for_path(p).unwrap().clone());
+            digest_file(lang, &[], &[], p, &fs::read(p).unwrap(), 0).unwrap()
+        })
+        .collect()
+}
+
+/// The unranked pass output's floor against the floor `errors` returns, over `dir`, and the
+/// findings `errors` returned.
+fn floors(dir: &Path) -> (Vec<CloneKey>, Vec<CloneKey>, Findings) {
+    let config = Config::default();
+    let files = digest_tree(dir);
+    let c = config.clones();
+    let mut before = cluster_duplicates(&files, c.min_size);
+    before.extend(cluster_near_duplicates(
+        &files,
+        c.min_size,
+        c.threshold,
+        c.radius_factor,
+        None,
+    ));
+    let req = AnalyzeRequest {
+        config: ConfigChoice::Given(config),
+        ..AnalyzeRequest {
+            scripts: Some(LuaHost::builtin()),
+            ..AnalyzeRequest::new(vec![dir.to_owned()])
+        }
+    };
+    let after = errors(&req, &Registry::new(), None).unwrap().findings;
+    (
+        clone_keys(&before, dir),
+        clone_keys(after.items(), dir),
+        after,
+    )
+}
+
+// `:duplicate` sits at the high band inside the floor `errors` returns, and the ratchet keys
+// a finding by its metric and sites, so the re-rank must leave both untouched.
+#[test]
+fn the_clone_re_rank_leaves_the_error_floor_unchanged() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("a/x.jl"), &chain("p", 6));
+    write(&dir.path().join("b/y.jl"), &chain("q", 6));
+    write(&dir.path().join("b/w.jl"), &chain("u", 7));
+    write(
+        &dir.path().join("a/z.jl"),
+        &(chain("r", 11) + &chain("s", 11)),
+    );
+    let (before, after, floor) = floors(dir.path());
+    // The corpus is built to clone, so two empty floors would prove nothing.
+    assert!(!before.is_empty());
+    assert_eq!(before, after);
+    // And the floor's clones are the ranked ones, every distance set.
+    let distances: Vec<_> = floor
+        .iter()
+        .filter(|f| f.metric == "duplicate")
+        .map(|f| f.distance)
+        .collect();
+    assert!(!distances.is_empty() && distances.iter().all(Option::is_some));
+}
+
+// The same over deadhead's own source, the corpus the dogfood floor gates on. It scans all of
+// deadhead-core, so it runs beside the dogfood gate rather than in every suite run.
+#[test]
+#[ignore = "scans deadhead-core's source; run with --ignored"]
+fn the_clone_re_rank_leaves_deadheads_own_error_floor_unchanged() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../deadhead-core/src");
+    let src = fs::canonicalize(src).unwrap();
+    let (before, after, _) = floors(&src);
+    assert_eq!(before, after);
+}
+
+// Near-miss clones: the near items of Dendro.jl's `test/clones.jl`.
+
+fn near_duplicates(findings: &Findings) -> Vec<Finding> {
+    findings
+        .iter()
+        .filter(|f| f.metric == "near_duplicate")
+        .cloned()
+        .collect()
+}
+
+/// A Python function whose body is `n` chained assignments.
+fn pychain(name: &str, n: usize) -> String {
+    let mut s = format!("def {name}({name}0):\n");
+    for i in 1..=n {
+        let _ = writeln!(s, "    {name}{i} = {name}{} + {i}", i - 1);
+    }
+    let _ = writeln!(s, "    return {name}{n}");
+    s
+}
+
+#[test]
+fn analyze_clusters_near_misses_across_files() {
+    let dir = TempDir::new().unwrap();
+    let a = write(&dir.path().join("a.jl"), &chain("f", 11));
+    let b = write(&dir.path().join("b.jl"), &chain("g", 12));
+    let hit = only(near_duplicates(&scan(dir.path())));
+    assert_eq!(hit.kind, FindingKind::Flag);
+    assert_eq!(units(&hit), ["f", "g"]);
+    assert_eq!(files(&hit), [a.as_str(), b.as_str()]);
+    // The weakest pairwise similarity as a percent, at or above the cutoff.
+    let v = hit.value.unwrap();
+    assert!((85..100).contains(&v), "{v}");
+}
+
+// The cache changes no result. A rescan of the same units queries none of them and measures
+// no LCS, and after an edit to one unit only that unit is queried and only its pairs are
+// measured.
+#[test]
+fn the_pair_cache_queries_only_changed_units_and_changes_no_result() {
+    let spec = [
+        ("julia", "a.jl", chain("f", 11)),
+        ("julia", "b.jl", chain("g", 12)),
+        ("julia", "c.jl", chain("h", 13)),
+    ];
+    let files = chains(&spec);
+    let mut pairs = PairCache::new();
+    assert_eq!(near(&files, Some(&pairs)), near(&files, None));
+    let (measured, queried) = (pairs.evaluations(), pairs.queries());
+    assert!(measured > 0);
+    assert_eq!(queried, 3);
+    pairs.rotate();
+    assert_eq!(near(&files, Some(&pairs)), near(&files, None));
+    assert_eq!(pairs.evaluations(), measured);
+    assert_eq!(pairs.queries(), queried);
+
+    pairs.rotate();
+    let mut edited = spec.clone();
+    edited[2].2 = chain("h", 14);
+    let files = chains(&edited);
+    assert_eq!(near(&files, Some(&pairs)), near(&files, None));
+    // Only pairs with `h` in them are measured again, and at most both of them.
+    let again = pairs.evaluations() - measured;
+    assert!((1..=2).contains(&again), "{again}");
+    assert_eq!(pairs.queries() - queried, 1);
+}
+
+// A unit edited from a near miss of its neighbours to a size band away and back breaks its
+// pairs and makes them again; at every step the cached scan equals a cold one. At 17
+// statements `h` (128 nodes) has just crossed into the band above `p` (16, 121 nodes), so
+// only a query reaching the band below finds that pair.
+#[test]
+fn the_pair_cache_follows_a_unit_across_size_bands() {
+    let mut spec = vec![
+        ("julia", "a.jl", chain("f", 11)),
+        ("julia", "b.jl", chain("g", 12)),
+        ("julia", "c.jl", chain("h", 13)),
+        ("julia", "d.jl", chain("k", 24)),
+        ("julia", "e.jl", chain("m", 26)),
+        ("julia", "f.jl", chain("p", 16)),
+    ];
+    let mut pairs = PairCache::new();
+    let mut bands = Vec::new();
+    let mut clusters = Vec::new();
+    for n in [13, 17, 18, 20, 25, 40, 12, 13] {
+        spec[2].2 = chain("h", n);
+        let files = chains(&spec);
+        let cold = near(&files, None);
+        assert_eq!(near(&files, Some(&pairs)), cold, "h has {n} statements");
+        pairs.rotate();
+        let units = clone_units(&files, 10, "near_duplicate");
+        let h = units.iter().find(|u| u.location.unit == "h").unwrap();
+        bands.push(h.size.ilog2());
+        clusters.push(cold.iter().map(|f| f.locations.len()).collect::<Vec<_>>());
+    }
+    bands.dedup();
+    assert!(bands.len() >= 3, "{bands:?}");
+    // `h` leaves the small cluster for `p`, joins the large one, and returns.
+    assert_eq!(clusters[0], [3, 2]);
+    assert_eq!(clusters[1], [2, 2, 2]);
+    assert_eq!(clusters[4], [3, 2]);
+    assert_eq!(clusters[5], [2, 2]);
+    assert_eq!(clusters[7], [3, 2]);
+}
+
+fn chains(spec: &[(&str, &str, String)]) -> Vec<deadhead_core::FileDigest> {
+    let spec: Vec<_> = spec.iter().map(|(l, p, s)| (*l, *p, s.as_str())).collect();
+    digests::digest(&spec)
+}
+
+fn near(files: &[deadhead_core::FileDigest], pairs: Option<&PairCache>) -> Vec<Finding> {
+    cluster_near_duplicates(files, 10, 0.85, 0.5, pairs)
+}
+
+#[test]
+fn exact_clones_are_reported_as_duplicate_not_near_duplicate() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("a.jl"), &chain("f", 5));
+    write(&dir.path().join("b.jl"), &chain("g", 5));
+    let found = scan(dir.path());
+    assert!(!duplicates(&found).is_empty());
+    assert!(near_duplicates(&found).is_empty());
+}
+
+#[test]
+fn analyze_does_not_cluster_dissimilar_functions() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("a.jl"), &chain("f", 5));
+    write(
+        &dir.path().join("b.jl"),
+        "function g(x)\n    while x > 0\n        x -= 1\n        x *= 2\n        x += 3\n    end\n    return x\nend\n",
+    );
+    assert!(near_duplicates(&scan(dir.path())).is_empty());
+}
+
+// 58 named nodes (band 5) and 65 (band 6) straddle the power-of-two boundary; the query
+// searches each band against the next, so the pair is still proposed.
+#[test]
+fn analyze_finds_near_misses_across_a_size_band_boundary() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("a.jl"), &chain("f", 7));
+    write(&dir.path().join("b.jl"), &chain("g", 8));
+    assert_eq!(near_duplicates(&scan(dir.path())).len(), 1);
+}
+
+#[test]
+fn analyze_detects_near_misses_within_one_file() {
+    let dir = TempDir::new().unwrap();
+    let file = write(
+        &dir.path().join("a.jl"),
+        &(chain("f", 11) + &chain("g", 12)),
+    );
+    let hit = only(near_duplicates(&scan(dir.path())));
+    assert_eq!(files(&hit), [file.as_str(), file.as_str()]);
+    assert_eq!(units(&hit), ["f", "g"]);
+}
+
+#[test]
+fn analyze_does_not_cluster_near_misses_across_languages() {
+    let dir = TempDir::new().unwrap();
+    write(
+        &dir.path().join("a.jl"),
+        &(chain("f", 11) + &chain("g", 12)),
+    );
+    write(
+        &dir.path().join("a.py"),
+        &(pychain("f", 11) + &pychain("g", 12)),
+    );
+    let found = near_duplicates(&scan(dir.path()));
+    assert_eq!(found.len(), 2, "{found:?}");
+    for f in &found {
+        let exts: std::collections::BTreeSet<_> = f
+            .locations
+            .iter()
+            .map(|l| Path::new(&l.file).extension().unwrap().to_owned())
+            .collect();
+        assert_eq!(exts.len(), 1);
+    }
+}
+
+// The `[clones]` table tunes the near pass: a cutoff above the pair's similarity, or a
+// radius too small for the candidate query to propose it, each silence the pair. A
+// threshold override does the same without a config file.
+#[test]
+fn config_sets_near_miss_thresholds() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("a.jl"), &chain("f", 11));
+    write(&dir.path().join("b.jl"), &chain("g", 12));
+    let configured = |toml: &str| {
+        write(&dir.path().join(".deadhead.toml"), toml);
+        let req = AnalyzeRequest {
+            config: ConfigChoice::Discover(ConfigSources {
+                explicit: Some(dir.path().join(".deadhead.toml")),
+                ..ConfigSources::default()
+            }),
+            ..AnalyzeRequest {
+                scripts: Some(LuaHost::builtin()),
+                ..AnalyzeRequest::new(vec![dir.path().to_owned()])
+            }
+        };
+        near_duplicates(&analyze(&req, &Registry::new()).unwrap().findings)
+    };
+    assert_eq!(configured("").len(), 1);
+    assert!(configured("[clones]\nthreshold = 0.95\n").is_empty());
+    assert!(configured("[clones]\nradius_factor = 0.01\n").is_empty());
+    let strict = Overrides {
+        threshold: Some(0.95),
+        ..Overrides::default()
+    };
+    assert!(near_duplicates(&scan_with(&[dir.path()], strict)).is_empty());
+}
+
+#[test]
+fn analyze_respects_deadhead_ignore_near_duplicate() {
+    let dir = TempDir::new().unwrap();
+    let accepted = |src: String| format!("# deadhead-ignore: near_duplicate\n{src}");
+    write(&dir.path().join("a.jl"), &accepted(chain("f", 11)));
+    write(&dir.path().join("b.jl"), &accepted(chain("g", 12)));
+    let found = scan(dir.path());
+    assert!(near_duplicates(&found).iter().any(|f| f.suppressed));
+    assert!(near_duplicates(&found.active()).is_empty());
+
+    write(&dir.path().join("b.jl"), &chain("g", 12));
+    let found = scan(dir.path());
+    let hit = only(near_duplicates(&found.active()));
+    let accepted: Vec<bool> = hit.locations.iter().map(|l| l.accepted).collect();
+    assert_eq!(accepted, [true, false]);
+}
+
+// `High` is what puts an exact or near clone inside the floor `errors` gates on, so a
+// package gating its own tests on deadhead depends on this literal.
+#[test]
+fn clone_findings_are_emitted_at_the_high_band() {
+    let dir = TempDir::new().unwrap();
+    write(&dir.path().join("a.jl"), &chain("f", 11));
+    write(&dir.path().join("b.jl"), &chain("g", 11));
+    write(&dir.path().join("c.jl"), &chain("h", 12));
+    let found = scan(dir.path());
+    let dup = only(duplicates(&found));
+    assert_eq!((dup.absolute, dup.value), (Band::High, Some(2)));
+    let near = only(near_duplicates(&found));
+    assert_eq!(near.absolute, Band::High);
+    let v = near.value.unwrap();
+    assert!((85..100).contains(&v), "{v}");
+}
+
+// The size ratio and the multiset bound sit before the DP, so a genuine near-miss has to
+// survive both to be scored at all.
+#[test]
+#[allow(clippy::float_cmp)] // the scores are exact ratios of small counts
+fn the_near_miss_prefilter_keeps_the_pairs_the_lcs_confirms() {
+    let files = digests::digest(&[
+        ("julia", "a.jl", &chain("f", 11)),
+        ("julia", "b.jl", &chain("g", 12)),
+    ]);
+    let units = clone_units(&files, DEFAULT_MIN_SIZE, "near_duplicate");
+    assert_eq!(units.len(), 2);
+    let scored = pair_similarity(&units[0], &units[1], DEFAULT_THRESHOLD);
+    assert!(scored >= DEFAULT_THRESHOLD);
+    assert_eq!(
+        scored,
+        clone_similarity(&units[0].sequence, &units[1].sequence)
+    );
+}
+
+// Go's `statement_list` is a body inside the block body, the same block read one level
+// down; anchoring both would report one copied block twice.
+#[test]
+fn a_body_directly_inside_a_body_does_not_anchor_again() {
+    use crate::support::indexer::Indexer;
+    use deadhead_core::{ConceptName, FileView, anchor_floor};
+
+    let src = "package p\nfunc f(x int) int {\n\tx = x + 1\n\treturn x\n}\n";
+    let (flat, index) = Indexer::new(Registry::new().language("go").unwrap()).index(src);
+    let view = FileView::new(&flat, &index, src);
+    let kinds: Vec<_> = index[ConceptName::Body]
+        .nodes()
+        .iter()
+        .map(|&n| (flat.kind_name(n), anchor_floor(&view, n, 10)))
+        .collect();
+    assert_eq!(kinds, [("block", Some(20)), ("statement_list", None)]);
+
+    // A bare block beside other statements is a block of its own.
+    let src = "int f(int x) { x = 1; { x = x + 1; } return x; }";
+    let (flat, index) = Indexer::new(Registry::new().language("c").unwrap()).index(src);
+    let view = FileView::new(&flat, &index, src);
+    let floors: Vec<_> = index[ConceptName::Body]
+        .nodes()
+        .iter()
+        .map(|&n| anchor_floor(&view, n, 10))
+        .collect();
+    assert_eq!(floors, [Some(20), Some(20)]);
+}
+
+/// Two functions that differ in one call, sharing a loop `copies` times each.
+fn near_pair_sharing_a_loop(dir: &Path, copies: usize) {
+    let body = "    for x in xs\n        if x > limit\n            push!(out, x * 2)\n        else\n            push!(out, x + 1)\n        end\n    end\n";
+    let near = |name: &str, log: &str| {
+        format!(
+            "function {name}(xs, limit)\n    out = []\n{}    {log}\n    return sort(out)\nend\n",
+            body.repeat(copies)
+        )
+    };
+    write(&dir.join("a.jl"), &near("near_one", "log(out)"));
+    write(&dir.join("b.jl"), &near("near_two", "log(out, limit)"));
+}
+
+// The near pair already names both functions, so the identical loop inside them is the same
+// redundancy reported a second time: the block yields to the pair.
+#[test]
+fn an_exact_block_inside_a_near_pair_is_reported_once() {
+    let dir = TempDir::new().unwrap();
+    near_pair_sharing_a_loop(dir.path(), 1);
+    let found = scan(dir.path());
+    assert_eq!(near_duplicates(&found).len(), 1, "{found:?}");
+    assert!(duplicates(&found).is_empty(), "{found:?}");
+}
+
+// A block repeated inside each member says something the pair does not, that it repeats
+// within one function, so it still reports.
+#[test]
+fn a_block_repeated_inside_each_near_member_still_reports() {
+    let dir = TempDir::new().unwrap();
+    near_pair_sharing_a_loop(dir.path(), 2);
+    let found = scan(dir.path());
+    assert_eq!(near_duplicates(&found).len(), 1, "{found:?}");
+    let blocks = duplicates(&found);
+    assert_eq!(blocks.len(), 1, "{found:?}");
+    assert_eq!(blocks[0].value, Some(4));
+}
+
+/// A scan of `root` diff-scoped to `ranges`, root-relative.
+fn scan_scoped(root: &Path, overrides: Overrides, ranges: &[(&str, LineRange)]) -> Findings {
+    let repo = support::scoped::StubRepository::new(root, ranges);
+    let req = AnalyzeRequest {
+        base: Some("HEAD".into()),
+        repository: Some(&repo),
+        ..request(&[root], overrides)
+    };
+    analyze(&req, &Registry::new()).unwrap().findings
+}
+
+// An edit inside both functions of a near pair that leaves their first lines alone scopes
+// the pair out. The block it covered then has nothing to yield to, so it reports; yielding
+// first left the edit reporting nothing at all.
+#[test]
+fn a_block_inside_a_near_pair_reports_when_the_scope_drops_the_pair() {
+    let dir = TempDir::new().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    near_pair_sharing_a_loop(&root, 1);
+    let found = scan_scoped(
+        &root,
+        Overrides::default(),
+        &[("a.jl", 3..=9), ("b.jl", 3..=9)],
+    );
+    assert!(near_duplicates(&found).is_empty(), "{found:?}");
+    let block = only(duplicates(&found));
+    assert!(block.locations.iter().all(|l| l.line == 4), "{block:?}");
+    // A scope touching the pair keeps the yield.
+    let found = scan_scoped(&root, Overrides::default(), &[("a.jl", 1..=9)]);
+    assert_eq!(near_duplicates(&found).len(), 1, "{found:?}");
+    assert!(duplicates(&found).is_empty(), "{found:?}");
+}
+
+// The same ordering for maximality: a block yields to its enclosing clone only when that
+// clone survives the scope, so the outermost clone the edit touches reports.
+#[test]
+fn maximality_yields_only_to_a_clone_the_scope_keeps() {
+    let dir = TempDir::new().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let src = "function f(x)\n    if x > 0\n        y = x + 1\n        z = y * 2\n        return z\n    end\n    return 0\nend\n";
+    write(&root.join("a.jl"), src);
+    write(&root.join("b.jl"), &src.replace("f(x)", "g(w)"));
+    let small = || Overrides {
+        min_size: Some(1),
+        ..Overrides::default()
+    };
+    let found = scan_scoped(&root, small(), &[("a.jl", 3..=5), ("b.jl", 3..=5)]);
+    let hit = only(duplicates(&found));
+    assert!(hit.locations.iter().all(|l| l.line > 1), "{hit:?}");
+    let found = scan_scoped(&root, small(), &[("a.jl", 1..=1)]);
+    let hit = only(duplicates(&found));
+    assert!(hit.locations.iter().all(|l| l.line == 1), "{hit:?}");
+}
