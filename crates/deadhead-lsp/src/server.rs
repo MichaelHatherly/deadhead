@@ -2,7 +2,6 @@
 //! batches for the analysis thread.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -315,12 +314,12 @@ fn workspace_roots(params: &InitializeParams) -> Vec<PathBuf> {
 /// `path` with its links and `..` resolved, or for a path that no longer exists its parent
 /// resolved, so a client's spelling and a watcher's meet the scan's.
 fn canonical(path: &Path) -> PathBuf {
-    if let Ok(p) = fs::canonicalize(path) {
+    if let Ok(p) = dunce::canonicalize(path) {
         return p;
     }
     match (path.parent(), path.file_name()) {
         (Some(dir), Some(name)) => {
-            fs::canonicalize(dir).map_or_else(|_| path.to_owned(), |d| d.join(name))
+            dunce::canonicalize(dir).map_or_else(|_| path.to_owned(), |d| d.join(name))
         }
         _ => path.to_owned(),
     }

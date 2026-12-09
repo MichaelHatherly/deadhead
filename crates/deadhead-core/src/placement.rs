@@ -6,7 +6,7 @@
 //! percentile, fired when either trips.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 use rayon::prelude::*;
 
@@ -198,22 +198,19 @@ pub(crate) fn community_plurality<'k>(
 
 /// The path of `target` as a label in `from`'s file reads it: relative to that file's
 /// directory, so a label names a neighbour rather than repeating the corpus root. Read
-/// lexically over the two paths, which share the form the scan collected them in.
+/// lexically over the two paths, which share the form the scan collected them in, and
+/// `/`-separated as the paths findings report are.
 pub(crate) fn label_path(target: &str, from: &str) -> String {
     let to = parts(Path::new(target));
     let dir = parts(Path::new(from).parent().unwrap_or(Path::new("")));
     let common = to.iter().zip(&dir).take_while(|(a, b)| a == b).count();
-    let mut out = PathBuf::new();
-    for _ in common..dir.len() {
-        out.push("..");
-    }
-    for c in &to[common..] {
-        out.push(c);
-    }
-    if out.as_os_str().is_empty() {
+    let up = (common..dir.len()).map(|_| "..".into());
+    let down = to[common..].iter().map(|c| c.as_os_str().to_string_lossy());
+    let out: Vec<_> = up.chain(down).collect();
+    if out.is_empty() {
         ".".to_owned()
     } else {
-        out.to_string_lossy().into_owned()
+        out.join("/")
     }
 }
 
@@ -268,14 +265,8 @@ mod tests {
     fn label_path_reads_the_target_from_the_source_directory() {
         assert_eq!(label_path("a.jl", "foo.jl"), "a.jl");
         assert_eq!(label_path("src/a.jl", "src/foo.jl"), "a.jl");
-        assert_eq!(
-            label_path("src/x/a.jl", "src/y/foo.jl"),
-            Path::new("..").join("x").join("a.jl").to_string_lossy()
-        );
-        assert_eq!(
-            label_path("/r/a.jl", "/r/src/foo.jl"),
-            Path::new("..").join("a.jl").to_string_lossy()
-        );
+        assert_eq!(label_path("src/x/a.jl", "src/y/foo.jl"), "../x/a.jl");
+        assert_eq!(label_path("/r/a.jl", "/r/src/foo.jl"), "../a.jl");
     }
 
     #[test]

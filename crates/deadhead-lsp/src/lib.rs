@@ -20,3 +20,4 @@ pub use diagnostics::Shown;
 pub use message::{diagnostic_message, flag_subject};
 pub use server::{LspError, run, serve_stdio};
 pub use text::{DiagnosticLine, diagnostic_lines};
+pub use uri::path_to_uri;

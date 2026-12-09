@@ -1,0 +1,30 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "deadhead"
+description = "A cheap, automatic review gate for generated code: flags the functions worth a second look across a dozen languages"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.8"
+keywords = ["code-quality", "static-analysis", "tree-sitter", "lint", "duplicates"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/MichaelHatherly/deadhead"
+Changelog = "https://github.com/MichaelHatherly/deadhead/blob/main/CHANGELOG.md"
+
+[tool.maturin]
+bindings = "bin"
+manifest-path = "crates/deadhead-cli/Cargo.toml"
+# The sdist builds with the toolchain the repository pins.
+include = [{ path = "rust-toolchain.toml", format = "sdist" }]

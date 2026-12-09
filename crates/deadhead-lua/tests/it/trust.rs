@@ -143,7 +143,7 @@ fn the_engine_skips_an_untrusted_repo_script_and_warns() {
     assert_eq!(todo_findings(&analysis), 0);
     let warned = skipped_warnings(&analysis);
     assert_eq!(warned.len(), 1, "{:?}", analysis.warnings);
-    let root = fs::canonicalize(world.repo()).unwrap();
+    let root = dunce::canonicalize(world.repo()).unwrap();
     let command = format!("deadhead trust {}", root.display());
     assert_contains(
         &warned[0],
@@ -263,7 +263,7 @@ fn the_store_round_trips_and_replaces_a_roots_entries() {
     let world = World::new(TODO_TOML, None);
     world.trust_repo();
     let mut store = TrustStore::load(&world.store_path()).unwrap();
-    let root = fs::canonicalize(world.repo()).unwrap();
+    let root = dunce::canonicalize(world.repo()).unwrap();
     let entries: Vec<_> = store
         .roots()
         .map(|(r, scripts)| (r.to_owned(), scripts.keys().cloned().collect::<Vec<_>>()))
@@ -272,7 +272,7 @@ fn the_store_round_trips_and_replaces_a_roots_entries() {
 
     let other = World::new(TODO_TOML, None);
     let recorded = store.trust(other.config().scripts()).unwrap();
-    assert_eq!(recorded, [fs::canonicalize(other.repo()).unwrap()]);
+    assert_eq!(recorded, [dunce::canonicalize(other.repo()).unwrap()]);
     assert_eq!(store.roots().count(), 2);
     assert!(store.untrust(&root));
     assert!(!store.untrust(&root));

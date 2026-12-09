@@ -84,7 +84,7 @@ impl World {
     }
 
     fn root(&self) -> PathBuf {
-        self.tmp.path().canonicalize().unwrap()
+        dunce::canonicalize(self.tmp.path()).unwrap()
     }
 
     fn write(&self, rel: &str, text: &str) {

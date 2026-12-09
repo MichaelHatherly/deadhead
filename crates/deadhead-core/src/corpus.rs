@@ -95,7 +95,33 @@ pub fn collect_corpus<P: AsRef<Path>>(
     dedup(&mut corpus.skipped);
     corpus.skipped_files.sort();
     corpus.skipped_files.dedup_by(|a, b| a.path == b.path);
+    for path in corpus.files.iter_mut().chain(&mut corpus.skipped) {
+        *path = slash_separated(path);
+    }
+    for skipped in &mut corpus.skipped_files {
+        skipped.path = slash_separated(&skipped.path);
+    }
     Ok(corpus)
+}
+
+/// `path` relative to `root` when under it, else as given, in the `/`-separated spelling
+/// findings report.
+pub fn relative_slashed(path: &Path, root: &Path) -> String {
+    slash_separated(path.strip_prefix(root).unwrap_or(path))
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// `path` with `/` separators, the spelling findings report a file in on every platform, so
+/// a baseline or directive written on one platform matches on another. A verbatim
+/// (`\\?\`) Windows path reads `/` as part of a name, so it keeps its separators.
+pub(crate) fn slash_separated(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if cfg!(windows) && !text.starts_with(r"\\?\") {
+        PathBuf::from(text.replace('\\', "/"))
+    } else {
+        path.to_owned()
+    }
 }
 
 /// Adds each of `files` to `out`, as a file to parse or, when [`screen`] withholds it, as a
@@ -336,7 +362,7 @@ fn drop_aliases(paths: &mut Vec<PathBuf>) {
     let mut seen: std::collections::HashSet<PathBuf> = paths
         .iter()
         .filter(|p| !is_link(p))
-        .filter_map(|p| fs::canonicalize(p).ok())
+        .filter_map(|p| dunce::canonicalize(p).ok())
         .collect();
-    paths.retain(|p| !is_link(p) || fs::canonicalize(p).map_or(true, |c| seen.insert(c)));
+    paths.retain(|p| !is_link(p) || dunce::canonicalize(p).map_or(true, |c| seen.insert(c)));
 }

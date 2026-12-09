@@ -88,7 +88,7 @@ pub use config::{
     RelationalBands, TOGGLEABLE_RELATIONAL, discover_config, global_config_path, resolve_profiles,
     resolve_rules, xdg_config_path,
 };
-pub use corpus::{Corpus, CorpusError, LeftOut, collect_corpus, left_out};
+pub use corpus::{Corpus, CorpusError, LeftOut, collect_corpus, left_out, relative_slashed};
 pub use corpus_cx::{CorpusCache, CorpusCx, CorpusPass};
 pub use corpus_graph::{
     Adjacency, CORPUS_UBIQUITY, CORPUS_UBIQUITY_FLOOR, CorpusGraph, CorpusUnit, build_corpus_graph,

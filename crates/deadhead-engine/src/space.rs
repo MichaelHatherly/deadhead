@@ -14,7 +14,8 @@ use deadhead_core::{
     DEFAULT_CUT, DigestCache, Finding, Findings, Focus, GrammarSource, Granularity, GraphKind,
     IgnoreSet, LeftOut, Location, MIN_PASS_READINGS, MIN_RANK_SAMPLES, Repository, RuleKind,
     ScriptStage, SkippedFile, SourceLimits, Withheld, cognitive_complexity_lines, collect_corpus,
-    deepest_nesting_line, directive_example, left_out, metric_doc, rank_floor, resolve_profiles,
+    deepest_nesting_line, directive_example, left_out, metric_doc, rank_floor, relative_slashed,
+    resolve_profiles,
 };
 use deadhead_git::GitRepository;
 use deadhead_grammars::Registry;
@@ -187,7 +188,7 @@ impl Space<'_> {
         paths
             .iter()
             .map(|p| {
-                let resolved = root.join(p).canonicalize().map_err(|_| {
+                let resolved = dunce::canonicalize(root.join(p)).map_err(|_| {
                     format!(
                         "no file or directory `{p}` under the root {}",
                         root.display()
@@ -302,7 +303,7 @@ impl Space<'_> {
 
     /// `p` named relative to the root when under it.
     fn relative_path(&self, p: &Path) -> PathBuf {
-        p.strip_prefix(&self.root).unwrap_or(p).to_owned()
+        PathBuf::from(relative_slashed(p, &self.root))
     }
 
     /// `f` with every location under the root named relative to it.
@@ -317,9 +318,7 @@ impl Space<'_> {
     /// `l` named relative to the root when under it.
     fn relative_location(&self, l: &Location) -> Location {
         let mut l = l.clone();
-        if let Ok(rel) = Path::new(&l.file).strip_prefix(&self.root) {
-            l.file = rel.display().to_string();
-        }
+        l.file = relative_slashed(Path::new(&l.file), &self.root);
         l
     }
 

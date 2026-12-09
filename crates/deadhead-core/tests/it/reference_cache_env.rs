@@ -17,8 +17,13 @@ fn the_default_reference_cache_honours_deadhead_cache_dir_then_the_user_cache() 
     unsafe { std::env::remove_var("DEADHEAD_CACHE_DIR") };
     let dir = ReferenceCache::Default.dir().unwrap();
     assert!(dir.ends_with("deadhead/references"), "{}", dir.display());
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
-    assert!(dir.starts_with(home), "{}", dir.display());
+    let user = if cfg!(windows) {
+        "LOCALAPPDATA"
+    } else {
+        "HOME"
+    };
+    let user = PathBuf::from(std::env::var_os(user).unwrap());
+    assert!(dir.starts_with(user), "{}", dir.display());
 
     assert_eq!(
         ReferenceCache::At(PathBuf::from("/x")).dir(),

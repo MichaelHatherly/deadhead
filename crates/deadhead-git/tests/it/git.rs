@@ -33,7 +33,7 @@ fn open(path: &Path) -> GitRepository {
 #[test]
 fn toplevel_finds_the_root() {
     let (_dir, root, src) = gitrepo();
-    assert_eq!(open(&src).toplevel(), fs::canonicalize(&root).unwrap());
+    assert_eq!(open(&src).toplevel(), dunce::canonicalize(&root).unwrap());
 }
 
 // A path below the root resolves to the root, not itself: a subdirectory scan must agree
@@ -45,7 +45,7 @@ fn toplevel_resolves_from_a_subdirectory() {
     fs::create_dir(&nested).unwrap();
     let file = nested.join("a.jl");
     fs::write(&file, "f() = 1\n").unwrap();
-    let expected = fs::canonicalize(&root).unwrap();
+    let expected = dunce::canonicalize(&root).unwrap();
     assert_eq!(open(&nested).toplevel(), expected);
     assert_eq!(open(&file).toplevel(), expected);
 }
@@ -68,7 +68,7 @@ fn base_corpus_materialises_a_ref() {
     fs::write(src.join("a.jl"), "f() = 2\n").unwrap();
 
     let base = open(&root).base_corpus("HEAD", &[src], "base").unwrap();
-    assert_eq!(base.root(), fs::canonicalize(base.root()).unwrap());
+    assert_eq!(base.root(), dunce::canonicalize(base.root()).unwrap());
     assert_eq!(base.paths(), [base.root().join("src")]);
     let got = fs::read_to_string(base.paths()[0].join("a.jl")).unwrap();
     assert_eq!(got, "f() = 1\n");

@@ -393,7 +393,7 @@ pub fn reference_indices(
     }
     let exclude: HashSet<PathBuf> = corpus
         .iter()
-        .filter_map(|p| fs::canonicalize(p).ok())
+        .filter_map(|p| dunce::canonicalize(p).ok())
         .collect();
     let dir = cache.dir();
     let options = IndexOptions {
@@ -449,7 +449,7 @@ fn library_paths(
     let ignore = IgnoreSet::new(library.ignore())?;
     let limits = SourceLimits::default();
     let mut paths = collect_corpus(library.roots(), &ignore, &limits, profiles, None, None)?.files;
-    paths.retain(|p| fs::canonicalize(p).map_or(true, |real| !exclude.contains(&real)));
+    paths.retain(|p| dunce::canonicalize(p).map_or(true, |real| !exclude.contains(&real)));
     Ok(paths)
 }
 

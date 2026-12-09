@@ -107,7 +107,7 @@ impl Server {
     /// A server over the directory `root`, its analysis thread started and idle until the
     /// first call.
     pub fn new(root: &Path, env: Environment) -> Result<Self, McpError> {
-        let root = root.canonicalize().map_err(|error| McpError::Root {
+        let root = dunce::canonicalize(root).map_err(|error| McpError::Root {
             path: root.to_owned(),
             error,
         })?;

@@ -25,7 +25,7 @@ pub(crate) fn base_corpus(
 ) -> Result<BaseCorpus, RepositoryError> {
     let mut rels = Vec::new();
     for path in paths {
-        if let Some(rel) = repo_relative(&fs::canonicalize(path)?, root) {
+        if let Some(rel) = repo_relative(&dunce::canonicalize(path)?, root) {
             rels.push(rel);
         }
     }
@@ -41,7 +41,7 @@ pub(crate) fn base_corpus(
     let dir = TempDir::new()?;
     // macOS maps the temp directory through a symlink; resolve it so paths keyed against
     // the base root line up with the working tree's.
-    let troot = fs::canonicalize(dir.path())?;
+    let troot = dunce::canonicalize(dir.path())?;
     write_tree(repo, tree, &rels, &troot)?;
     let tpaths = rels
         .iter()
@@ -168,6 +168,10 @@ fn make_executable(dest: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "matches the unix `make_executable`, which can fail"
+)]
 fn make_executable(_dest: &Path) -> std::io::Result<()> {
     Ok(())
 }

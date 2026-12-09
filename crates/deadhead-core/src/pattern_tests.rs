@@ -19,6 +19,7 @@ use regex::Regex;
 
 use crate::analyze::{AnalyzeError, compile, declined_patterns};
 use crate::config::{Config, resolve_profiles};
+use crate::corpus::slash_separated;
 use crate::digest::{CompiledLanguage, digest_file};
 use crate::flat_tree::FlatTree;
 use crate::patterns::build_pattern_queries;
@@ -154,7 +155,7 @@ fn fixtures<'p>(
     for entry in fs::read_dir(dir).map_err(read_err)? {
         let path = entry.map_err(read_err)?.path();
         if path.is_file() {
-            paths.push(path);
+            paths.push(slash_separated(&path));
         }
     }
     paths.sort();

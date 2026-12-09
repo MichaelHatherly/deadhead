@@ -5,7 +5,6 @@
 //! since a base revision.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::analyze::{
@@ -107,7 +106,7 @@ impl RootedPaths {
         if let Some(hit) = self.resolved.get(file) {
             return hit.clone();
         }
-        let rel = fs::canonicalize(file)
+        let rel = dunce::canonicalize(file)
             .ok()
             .and_then(|p| repo_relative(&p, &self.root))
             .unwrap_or_else(|| file.to_owned());

@@ -100,6 +100,7 @@ fn github_annotations_render_a_warn_band_scalar_as_a_warning() {
     assert!(line.starts_with("::warning "), "{line}");
     let file = path
         .to_string_lossy()
+        .replace('\\', "/")
         .replace(':', "%3A")
         .replace(',', "%2C");
     assert!(line.contains(&format!("file={file}")), "{line}");

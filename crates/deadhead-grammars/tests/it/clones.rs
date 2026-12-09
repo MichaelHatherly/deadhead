@@ -21,7 +21,7 @@ use tempfile::TempDir;
 fn write(path: &Path, text: &str) -> String {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
-    path.to_string_lossy().into_owned()
+    path.to_string_lossy().replace('\\', "/")
 }
 
 /// A function whose body is `n` chained assignments. Two with different names are renamed
@@ -584,7 +584,7 @@ fn clone_keys(found: &[Finding], root: &Path) -> Vec<CloneKey> {
                 .iter()
                 .map(|l| {
                     let rel = Path::new(&l.file).strip_prefix(root).unwrap();
-                    (rel.to_string_lossy().into_owned(), l.unit.clone())
+                    (rel.to_string_lossy().replace('\\', "/"), l.unit.clone())
                 })
                 .collect();
             sites.sort();
@@ -688,7 +688,7 @@ fn the_clone_re_rank_leaves_the_error_floor_unchanged() {
 #[ignore = "scans deadhead-core's source; run with --ignored"]
 fn the_clone_re_rank_leaves_deadheads_own_error_floor_unchanged() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../deadhead-core/src");
-    let src = fs::canonicalize(src).unwrap();
+    let src = dunce::canonicalize(src).unwrap();
     let (before, after, _) = floors(&src);
     assert_eq!(before, after);
 }
@@ -1055,7 +1055,7 @@ fn scan_scoped(root: &Path, overrides: Overrides, ranges: &[(&str, LineRange)]) 
 #[test]
 fn a_block_inside_a_near_pair_reports_when_the_scope_drops_the_pair() {
     let dir = TempDir::new().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     near_pair_sharing_a_loop(&root, 1);
     let found = scan_scoped(
         &root,
@@ -1076,7 +1076,7 @@ fn a_block_inside_a_near_pair_reports_when_the_scope_drops_the_pair() {
 #[test]
 fn maximality_yields_only_to_a_clone_the_scope_keeps() {
     let dir = TempDir::new().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     let src = "function f(x)\n    if x > 0\n        y = x + 1\n        z = y * 2\n        return z\n    end\n    return 0\nend\n";
     write(&root.join("a.jl"), src);
     write(&root.join("b.jl"), &src.replace("f(x)", "g(w)"));

@@ -10,7 +10,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
-use std::fs;
 use std::path::Path;
 
 use crate::analyze::{
@@ -885,7 +884,7 @@ pub type PathEdges = BTreeMap<(String, String), FileEdge>;
 /// `path` resolved and made relative to `root`, `/`-separated; as given when it does not
 /// resolve under `root`.
 fn relative_to(path: &Path, root: &Path) -> String {
-    fs::canonicalize(path)
+    dunce::canonicalize(path)
         .ok()
         .and_then(|p| repo_relative(&p, root))
         .unwrap_or_else(|| path.to_string_lossy().into_owned())

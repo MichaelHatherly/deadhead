@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use deadhead_core::{Config, Findings};
+use deadhead_core::{Config, Findings, relative_slashed};
 use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString};
 
 use crate::diagnostics::{FileDiagnostics, Shown, add_findings, settle};
@@ -50,11 +50,7 @@ pub fn diagnostic_lines(
     let mut lines: Vec<(Option<DiagnosticSeverity>, DiagnosticLine)> = out
         .iter()
         .flat_map(|(path, ds)| {
-            let shown = path
-                .strip_prefix(root)
-                .unwrap_or(path)
-                .display()
-                .to_string();
+            let shown = relative_slashed(path, root);
             ds.iter().map(move |d| (d.severity, line(path, &shown, d)))
         })
         .collect();

@@ -324,6 +324,20 @@ fn post_tool_use_names_a_newly_suppressed_finding_then_counts_it() {
     );
 }
 
+/// Backdates `dir`'s modification time.
+fn set_dir_modified(dir: &Path, time: std::time::SystemTime) {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    // Windows opens a directory only with backup semantics, and sets its times only with
+    // write-attributes access.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0200_0000).access_mode(0x0100);
+    }
+    options.open(dir).unwrap().set_modified(time).unwrap();
+}
+
 // A session nobody has touched for a week is swept, so state never piles up.
 #[test]
 fn post_tool_use_sweeps_stale_sessions() {
@@ -334,7 +348,7 @@ fn post_tool_use_sweeps_stale_sessions() {
     let old = sessions.join("old");
     assert!(old.is_dir());
     let stale = std::time::SystemTime::now() - std::time::Duration::from_hours(8 * 24);
-    fs::File::open(&old).unwrap().set_modified(stale).unwrap();
+    set_dir_modified(&old, stale);
     edited(&cli, &root, &file, "new");
     assert!(!old.exists());
     assert!(sessions.join("new").is_dir());

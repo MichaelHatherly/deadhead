@@ -24,6 +24,7 @@ use toml::{Table, Value};
 
 use crate::clones::{DEFAULT_MIN_SIZE, DEFAULT_RADIUS_FACTOR, DEFAULT_THRESHOLD};
 use crate::cohesion::CohesionFloor;
+use crate::corpus::slash_separated;
 use crate::generated::SourceLimits;
 use crate::ignore::separator_glob;
 use crate::libraries::{Library, expand_home, normalize};
@@ -548,7 +549,7 @@ fn config_in(dir: &Path) -> PathBuf {
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
+    match (dunce::canonicalize(a), dunce::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
     }
@@ -1422,7 +1423,9 @@ fn resolve_against(path: &Path, source: &Path) -> PathBuf {
     if path.is_absolute() {
         path.to_owned()
     } else {
-        normalize(&source.parent().unwrap_or(Path::new("")).join(path))
+        slash_separated(&normalize(
+            &source.parent().unwrap_or(Path::new("")).join(path),
+        ))
     }
 }
 
