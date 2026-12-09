@@ -2,14 +2,15 @@
 name = "deadhead-lsp"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "deadhead's language server; an internal crate of the deadhead CLI"
+publish.workspace = true
 
 [dependencies]
 crossbeam-channel = "0.5.17"
 deadhead-core.workspace = true
-deadhead-engine.workspace = true
+deadhead-engine = { path = "../deadhead-engine" }
 deadhead-git.workspace = true
 deadhead-grammars.workspace = true
 deadhead-lua.workspace = true

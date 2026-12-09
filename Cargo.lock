@@ -457,7 +457,6 @@ dependencies = [
  "bincode",
  "blake3",
  "deadhead-lua",
- "deadhead-tree-sitter-julia",
  "fixedbitset",
  "globset",
  "insta",
@@ -471,6 +470,7 @@ dependencies = [
  "toml",
  "tracing",
  "tree-sitter",
+ "tree-sitter-julia",
  "tree-sitter-python",
 ]
 
@@ -507,7 +507,6 @@ dependencies = [
  "criterion",
  "deadhead-core",
  "deadhead-lua",
- "deadhead-tree-sitter-julia",
  "rayon",
  "regex",
  "tempfile",
@@ -518,6 +517,7 @@ dependencies = [
  "tree-sitter-go",
  "tree-sitter-java",
  "tree-sitter-javascript",
+ "tree-sitter-julia",
  "tree-sitter-php",
  "tree-sitter-python",
  "tree-sitter-ruby",
@@ -577,14 +577,6 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
-]
-
-[[package]]
-name = "deadhead-tree-sitter-julia"
-version = "0.1.0"
-dependencies = [
- "cc",
- "tree-sitter-language",
 ]
 
 [[package]]
@@ -1978,6 +1970,15 @@ name = "tree-sitter-javascript"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68204f2abc0627a90bdf06e605f5c470aa26fdcb2081ea553a04bdad756693f5"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-julia"
+version = "0.25.0"
+source = "git+https://github.com/tree-sitter/tree-sitter-julia?tag=v0.25.0#e0f9dcd180fdcfcfa8d79a3531e11d99e79321d3"
 dependencies = [
  "cc",
  "tree-sitter-language",

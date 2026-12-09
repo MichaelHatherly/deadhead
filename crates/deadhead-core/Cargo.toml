@@ -2,9 +2,10 @@
 name = "deadhead-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "deadhead's analysis, from parsed files to findings; an internal crate of the deadhead CLI"
+publish.workspace = true
 
 [dependencies]
 bincode.workspace = true
@@ -23,11 +24,11 @@ tracing.workspace = true
 tree-sitter.workspace = true
 
 [dev-dependencies]
-deadhead-lua = { path = "../deadhead-lua" }
+deadhead-lua.workspace = true
 insta.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-tree-sitter-julia = { package = "deadhead-tree-sitter-julia", path = "../deadhead-tree-sitter-julia" }
+tree-sitter-julia.workspace = true
 tree-sitter-python.workspace = true
 
 [lints]

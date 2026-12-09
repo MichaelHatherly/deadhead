@@ -11,7 +11,6 @@ decides where a reviewer should look.
 The port ships as a single static binary. It embeds LuaJIT for user-written rules, and serves
 an editor over LSP and an agent over MCP.
 
-Install it with `uv tool install deadhead`, `pipx install deadhead` or
-`cargo install --locked deadhead`. The [book](docs/book/src/index.md) covers the rest.
+Install it with `uv tool install deadhead` or `pipx install deadhead`. The [book](docs/book/src/index.md) covers the rest.
 
 Licensed under the MIT license; see `LICENSE`.

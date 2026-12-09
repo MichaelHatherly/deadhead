@@ -2,15 +2,16 @@
 name = "deadhead-mcp"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "deadhead's Model Context Protocol server for coding agents; an internal crate of the deadhead CLI"
+publish.workspace = true
 
 [dependencies]
 deadhead-core.workspace = true
-deadhead-engine.workspace = true
+deadhead-engine = { path = "../deadhead-engine" }
 deadhead-grammars.workspace = true
-deadhead-lsp.workspace = true
+deadhead-lsp = { path = "../deadhead-lsp" }
 rmcp = { version = "3.12.1", default-features = false, features = ["macros", "server", "transport-io"] }
 schemars = "1"
 serde.workspace = true
@@ -19,7 +20,7 @@ thiserror.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 
 [dev-dependencies]
-deadhead-lua = { path = "../deadhead-lua" }
+deadhead-lua.workspace = true
 git2.workspace = true
 rmcp = { version = "3.12.1", default-features = false, features = ["client", "macros", "server"] }
 tempfile.workspace = true

@@ -30,18 +30,12 @@ no Rust toolchain:
 uv tool install deadhead
 ```
 
-`pipx install deadhead` and `pip install deadhead` work as well. With a Rust toolchain,
-install it from crates.io instead:
+`pipx install deadhead` and `pip install deadhead` work as well. Each [GitHub
+release](https://github.com/MichaelHatherly/deadhead/releases) also attaches archives holding
+the binary. With a Rust toolchain, build it from the repository instead:
 
 ```sh
-cargo install --locked deadhead
-```
-
-Each [GitHub release](https://github.com/MichaelHatherly/deadhead/releases) also attaches
-archives holding the binary. To build it from a checkout of the repository:
-
-```sh
-cargo install --locked --path crates/deadhead-cli
+cargo install --locked --git https://github.com/MichaelHatherly/deadhead deadhead
 ```
 
 Check that it runs:

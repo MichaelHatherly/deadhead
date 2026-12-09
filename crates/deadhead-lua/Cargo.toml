@@ -2,9 +2,10 @@
 name = "deadhead-lua"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "deadhead's LuaJIT scripting for user rules; an internal crate of the deadhead CLI"
+publish.workspace = true
 
 [dependencies]
 blake3.workspace = true
@@ -17,7 +18,7 @@ tree-sitter.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
-deadhead-grammars = { path = "../deadhead-grammars" }
+deadhead-grammars.workspace = true
 rayon.workspace = true
 
 [[bench]]

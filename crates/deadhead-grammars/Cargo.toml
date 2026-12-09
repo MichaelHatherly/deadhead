@@ -2,9 +2,10 @@
 name = "deadhead-grammars"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "deadhead's bundled tree-sitter grammars, queries and language registry; an internal crate of the deadhead CLI"
+publish.workspace = true
 
 [dependencies]
 deadhead-core.workspace = true
@@ -23,7 +24,7 @@ tree-sitter-rust.workspace = true
 tree-sitter-typescript.workspace = true
 
 [dev-dependencies]
-deadhead-lua = { path = "../deadhead-lua" }
+deadhead-lua.workspace = true
 criterion.workspace = true
 rayon.workspace = true
 regex.workspace = true

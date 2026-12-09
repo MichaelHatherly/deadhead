@@ -26,3 +26,5 @@ Changelog = "https://github.com/MichaelHatherly/deadhead/blob/main/CHANGELOG.md"
 [tool.maturin]
 bindings = "bin"
 manifest-path = "crates/deadhead-cli/Cargo.toml"
+# The sdist builds with the toolchain the repository pins.
+include = [{ path = "rust-toolchain.toml", format = "sdist" }]

@@ -5,24 +5,22 @@ members = ["crates/*", "xtask"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.100"
 license = "MIT"
 repository = "https://github.com/MichaelHatherly/deadhead"
+publish = false
 
 [workspace.dependencies]
 anyhow = "1.0.105"
 assert_cmd = "2.2.2"
 bincode = { version = "2.0.1", default-features = false, features = ["serde", "std"] }
 blake3 = "1.8.9"
-cc = "1.13.0"
 clap = { version = "4.6.10", features = ["derive"] }
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
-deadhead-core = { path = "crates/deadhead-core", version = "0.1.0" }
-deadhead-engine = { path = "crates/deadhead-engine", version = "0.1.0" }
-deadhead-git = { path = "crates/deadhead-git", version = "0.1.0" }
-deadhead-grammars = { path = "crates/deadhead-grammars", version = "0.1.0" }
-deadhead-lsp = { path = "crates/deadhead-lsp", version = "0.1.0" }
-deadhead-lua = { path = "crates/deadhead-lua", version = "0.1.0" }
-deadhead-mcp = { path = "crates/deadhead-mcp", version = "0.1.0" }
+deadhead-core = { path = "crates/deadhead-core" }
+deadhead-git = { path = "crates/deadhead-git" }
+deadhead-grammars = { path = "crates/deadhead-grammars" }
+deadhead-lua = { path = "crates/deadhead-lua" }
 fixedbitset = { version = "0.5.7", features = ["serde"] }
 git2 = { version = "0.21.0", default-features = false, features = ["vendored-libgit2"] }
 globset = "0.4.22"
@@ -40,14 +38,13 @@ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-chrome = "0.7.2"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
 tree-sitter = "0.27.2"
-tree-sitter-language = "0.1.9"
 tree-sitter-bash = "0.25.1"
 tree-sitter-c = "0.24.2"
 tree-sitter-cpp = "0.23.4"
 tree-sitter-go = "0.25.0"
 tree-sitter-java = "0.23.5"
 tree-sitter-javascript = "0.25.0"
-tree-sitter-julia = { package = "deadhead-tree-sitter-julia", path = "crates/deadhead-tree-sitter-julia", version = "0.1.0" }
+tree-sitter-julia = { git = "https://github.com/tree-sitter/tree-sitter-julia", tag = "v0.25.0" }
 tree-sitter-php = "0.24.2"
 tree-sitter-python = "0.25.0"
 tree-sitter-ruby = "0.23.1"

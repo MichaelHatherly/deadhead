@@ -2,12 +2,10 @@
 name = "deadhead"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "A cheap, automatic review gate for generated code: flags the functions worth a second look across a dozen languages"
-readme = "../../README.md"
-keywords = ["code-quality", "static-analysis", "tree-sitter", "lint", "duplicates"]
-categories = ["command-line-utilities", "development-tools"]
+publish.workspace = true
 
 [[bin]]
 name = "deadhead"
@@ -20,9 +18,9 @@ clap.workspace = true
 deadhead-core.workspace = true
 deadhead-git.workspace = true
 deadhead-grammars.workspace = true
-deadhead-engine.workspace = true
-deadhead-lsp.workspace = true
-deadhead-mcp.workspace = true
+deadhead-engine = { path = "../deadhead-engine" }
+deadhead-lsp = { path = "../deadhead-lsp" }
+deadhead-mcp = { path = "../deadhead-mcp" }
 deadhead-lua.workspace = true
 serde.workspace = true
 serde_json.workspace = true

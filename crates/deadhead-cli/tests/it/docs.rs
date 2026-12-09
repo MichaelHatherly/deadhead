@@ -16,9 +16,12 @@
 //! `deadhead check` or `deadhead graph` repeated in one directory reuses its earlier output when
 //! only such reads ran in between, since nothing changed that could move it.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(unix)]
+use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use deadhead_core::{
@@ -336,12 +339,14 @@ fn run_page(page: &Path) -> Vec<String> {
 
 /// Whether `command` leaves the project as it found it, so running it again before anything
 /// else changes the project prints the same. The cache it fills changes no output.
+#[cfg(unix)]
 fn reads_only(command: &str) -> bool {
     command.starts_with("deadhead check ") || command.starts_with("deadhead graph ")
 }
 
 /// The failures `out` shows for `command`: a status other than `want`, a warning about an
 /// unknown name, or a line of `shown` it did not print.
+#[cfg(unix)]
 fn verdict(
     page: &Path,
     command: &str,
@@ -388,6 +393,7 @@ fn commands(text: &str) -> Vec<(&str, Vec<&str>)> {
 }
 
 /// The first of `shown` that `stdout` does not print after the lines matched before it.
+#[cfg(unix)]
 fn missing_line<'a>(shown: &[&'a str], stdout: &[u8]) -> Option<&'a str> {
     let stdout = String::from_utf8_lossy(stdout);
     let mut printed = stdout.lines();
@@ -398,6 +404,7 @@ fn missing_line<'a>(shown: &[&'a str], stdout: &[u8]) -> Option<&'a str> {
 }
 
 /// How many pages run at once: the load cap the suite keeps, see `.config/nextest.toml`.
+#[cfg(unix)]
 const PAGE_WORKERS: usize = 4;
 
 #[cfg(unix)]
