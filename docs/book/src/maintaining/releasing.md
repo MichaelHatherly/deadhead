@@ -54,8 +54,6 @@ SHA, as `ci.yml` does.
 | `x86_64-apple-darwin` | `macos-15-intel` |
 | `x86_64-unknown-linux-gnu` | `ubuntu-latest` |
 | `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` |
-| `x86_64-unknown-linux-musl` | `ubuntu-latest` |
-| `aarch64-unknown-linux-musl` | `ubuntu-24.04-arm` |
 | `x86_64-pc-windows-msvc` | `windows-latest` |
 
 Each target builds natively on its own runner, so the release never cross-compiles. The
@@ -63,7 +61,12 @@ Each target builds natively on its own runner, so the release never cross-compil
 
 A gnu binary needs at least the glibc of the runner that built it: 2.39 on `ubuntu-24.04-arm`,
 and whatever image `ubuntu-latest` names at release time. dist has no setting that lowers that
-floor for a native build. The musl binaries run on any Linux.
+floor for a native build.
+
+The GitHub release ships no musl archive. On a runner, Ubuntu's `musl-gcc` links LuaJIT's
+`luajit` executable against the host's glibc `libgcc_eh`, which fails. The PyPI workflow
+builds musllinux wheels in the `rust-musl-cross` images instead, so a musl system installs
+deadhead from PyPI.
 
 ## Local cross-build check
 
