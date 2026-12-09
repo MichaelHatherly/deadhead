@@ -36,6 +36,13 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           args: --release --out dist
+          # The musl images export TARGET_AR as a bare `ar`, which luajit-src takes as the
+          # full archive command, dropping its `rcus` flags. Hand it to cc as AR_<target>.
+          before-script-linux: |
+            if [ -n "${TARGET_AR:-}" ]; then
+              export "AR_${CARGO_BUILD_TARGET//-/_}=$TARGET_AR"
+              unset TARGET_AR
+            fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheel-${{ matrix.os }}-${{ matrix.target }}
