@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Linux release binaries are cross-compiled with cargo-zigbuild and need glibc 2.30 or later.
 
+### Fixed
+
+- The musllinux wheels no longer print a `libunwind: __unw_add_dynamic_fde` line on every scan.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added
