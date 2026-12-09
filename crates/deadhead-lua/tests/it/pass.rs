@@ -445,7 +445,15 @@ fn a_lua_pass_reads_the_same_at_any_thread_count() {
     julia_corpus(dir.path());
     let one = scan(dir.path(), FAN_IN_TOML, true, Some(1));
     let four = scan(dir.path(), FAN_IN_TOML, true, Some(4));
-    assert!(!fan_in_findings(&one).is_empty());
+    assert_ne!(
+        fan_in_findings(&one),
+        [] as [(
+            std::string::String,
+            std::option::Option<i64>,
+            deadhead_core::Band,
+            bool
+        ); 0]
+    );
     assert_eq!(one.findings.items(), four.findings.items());
 }
 
@@ -505,7 +513,15 @@ fn an_untrusted_lua_pass_is_skipped() {
     )
     .unwrap();
     let analysis = scan(dir.path(), FAN_IN_TOML, false, None);
-    assert!(fan_in_findings(&analysis).is_empty());
+    assert_eq!(
+        fan_in_findings(&analysis),
+        [] as [(
+            std::string::String,
+            std::option::Option<i64>,
+            deadhead_core::Band,
+            bool
+        ); 0]
+    );
     let skipped = analysis.findings.skipped_scripts();
     assert_eq!(skipped.len(), 1);
     assert_eq!(skipped[0].rule, "fan_in");

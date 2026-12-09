@@ -86,7 +86,7 @@ fn a_band_override_flags_via_the_absolute_band() {
     let dir = tempfile::tempdir().unwrap();
     // A cut above 1 disables percentile scoring, isolating the absolute band.
     let base = load(dir.path(), "cut = 1.01\n").config;
-    assert!(cyclomatic_hits(&base).is_empty());
+    assert_eq!(cyclomatic_hits(&base), [] as [deadhead_core::Band; 0]);
     let tight = load(dir.path(), "cut = 1.01\n[bands]\ncyclomatic = [3, 4]\n").config;
     assert_eq!(cyclomatic_hits(&tight), [Band::High]);
 }
@@ -250,7 +250,7 @@ fn rules_toggle_optional_and_builtin_rules() {
 fn explicit_options_beat_the_config() {
     let dir = tempfile::tempdir().unwrap();
     let config = load(dir.path(), "cut = 1.01\n[rules]\ncyclomatic = false\n").config;
-    assert!(cyclomatic_hits(&config).is_empty());
+    assert_eq!(cyclomatic_hits(&config), [] as [deadhead_core::Band; 0]);
 
     // An explicit cut beats the config's, so the function's percentile flags it again once
     // the rule is back.
@@ -435,7 +435,7 @@ fn reimplementation_keys() {
     // The corpus-pass toggle validates under [rules] without a warning, though no rule
     // carries the name.
     let loaded = load(dir.path(), "[rules]\nreimplementation = true\n");
-    assert!(loaded.warnings.is_empty());
+    assert_eq!(loaded.warnings, [] as [deadhead_core::ConfigWarning; 0]);
     assert!(loaded.config.rules()["reimplementation"]);
 
     let loaded = load(dir.path(), "[reimplementation]\nthresh = 0.7\n");
@@ -462,7 +462,7 @@ fn low_cohesion_floor_keys() {
 #[test]
 fn unreferenced_keys() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(Config::default().unreferenced_roots().is_empty());
+    assert_eq!(Config::default().unreferenced_roots(), [] as [String; 0]);
     let loaded = load(
         dir.path(),
         "[unreferenced]\nroots = [\"connect\", \"listing\"]\n",
@@ -471,7 +471,7 @@ fn unreferenced_keys() {
 
     let loaded = load(dir.path(), "[unreferenced]\nroot = [\"connect\"]\n");
     assert_eq!(warned(&loaded), ["root"]);
-    assert!(loaded.config.unreferenced_roots().is_empty());
+    assert_eq!(loaded.config.unreferenced_roots(), [] as [String; 0]);
     assert!(load_error("[unreferenced]\nroots = \"connect\"\n").contains("array of strings"));
 }
 
@@ -702,7 +702,7 @@ fn rules_toggle_each_cross_corpus_pass() {
         dir.path(),
         "[rules]\nlibrary_near_duplicate = false\nlibrary_duplicate = true\n",
     );
-    assert!(loaded.warnings.is_empty());
+    assert_eq!(loaded.warnings, [] as [deadhead_core::ConfigWarning; 0]);
     assert!(!loaded.config.rules()["library_near_duplicate"]);
 }
 
@@ -1155,7 +1155,7 @@ fn script_rules_resolve_through_the_host() {
     )
     .config;
     let scripted = script_rules(&config, Some(&StubHost)).unwrap();
-    assert!(scripted.skipped.is_empty());
+    assert_eq!(scripted.skipped, [] as [deadhead_core::SkippedScript; 0]);
     let got: Vec<_> = scripted
         .rules
         .iter()

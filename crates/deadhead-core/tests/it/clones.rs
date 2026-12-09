@@ -190,7 +190,7 @@ fn sorted_prefix_reads_the_elements_the_lcs_compares() {
     assert_eq!(sorted_prefix(&long), head);
     assert_ne!(sorted_prefix(&long), all[..LCS_CAP]);
     assert_eq!(sorted_prefix(&[3, 1, 2]), [1, 2, 3]);
-    assert!(sorted_prefix(&[]).is_empty());
+    assert_eq!(sorted_prefix(&[]), [] as [u64; 0]);
 
     // Read fewer elements than the LCS does and the overlap stops being an upper bound.
     let a: Vec<u64> = (1000..1400).chain(1..=100).collect();

@@ -108,14 +108,13 @@ fn derived_name(root: &Path) -> String {
     if !SOURCE_DIR_NAMES.contains(&base.to_lowercase().as_str()) {
         return base;
     }
-    let parent = root.parent().map(file_name).unwrap_or_default();
+    let parent = root.parent().map_or_default(file_name);
     if parent.is_empty() { base } else { parent }
 }
 
 fn file_name(path: &Path) -> String {
     path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|n| n.to_string_lossy().into_owned())
 }
 
 fn library_roots(roots: &[impl AsRef<Path>]) -> Result<Vec<PathBuf>, LibraryError> {
@@ -582,9 +581,7 @@ fn file_ref_anchors(
                 sequence,
                 histogram,
                 whole_unit: whole,
-                symbol: di
-                    .map(|di| publicness.table.defs[di].name.clone())
-                    .unwrap_or_default(),
+                symbol: di.map_or_default(|di| publicness.table.defs[di].name.clone()),
                 public: di.is_some_and(|di| publicness.public[di]),
                 file: shown.clone(),
                 line: view.flat.start_point(node).row + 1,

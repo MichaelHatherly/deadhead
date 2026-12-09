@@ -108,7 +108,7 @@ fn an_unreadable_index_reads_as_empty_and_eviction_collects_its_packs() {
     assert!(!reads_back(&reader, 0));
     assert_eq!(reader.info().unwrap().entries, 0);
     reader.evict().unwrap();
-    assert!(packs(dir.path()).is_empty());
+    assert_eq!(packs(dir.path()), [] as [std::path::PathBuf; 0]);
     write(&reader, 0..5);
     reader.publish().unwrap();
     assert!((0..5).all(|i| reads_back(&cache(dir.path()), i)));
@@ -395,7 +395,7 @@ fn a_truncated_index_reads_as_empty() {
     }
     let reader = cache(dir.path());
     reader.evict().unwrap();
-    assert!(packs(dir.path()).is_empty());
+    assert_eq!(packs(dir.path()), [] as [std::path::PathBuf; 0]);
     write(&reader, 0..5);
     reader.publish().unwrap();
     assert_eq!(hits_are_right(&cache(dir.path()), 0..5), 5);
@@ -435,7 +435,7 @@ fn an_index_naming_a_removed_pack_misses_its_entries() {
     let reader = cache(dir.path());
     assert_eq!(hits_are_right(&reader, 0..10), 0);
     assert_eq!(hits_are_right(&reader, 10..20), 10);
-    assert!(reader.take_notes().is_empty());
+    assert_eq!(reader.take_notes(), [] as [super::CacheNote; 0]);
     assert_eq!(reader.info().unwrap().entries, 20);
     reader.evict().unwrap();
     assert_eq!(reader.info().unwrap().entries, 10);
@@ -602,7 +602,7 @@ fn clear_racing_a_scan_in_another_thread() {
     assert_eq!(hits_are_right(&scan, 0..20), 20);
     assert!(scan.publish().is_err());
     every_indexed_entry_reads_back(dir.path(), 0..20);
-    assert!(temporaries(dir.path()).is_empty());
+    assert_eq!(temporaries(dir.path()), [] as [std::string::String; 0]);
 
     std::thread::scope(|s| {
         for t in 0..2 {
@@ -664,7 +664,7 @@ fn eviction_while_other_processes_publish() {
     let reader = cache(dir.path());
     assert!(fresh.iter().all(|&i| reads_back(&reader, i)));
     assert!(reader.info().unwrap().bytes <= cap);
-    assert!(temporaries(dir.path()).is_empty());
+    assert_eq!(temporaries(dir.path()), [] as [std::string::String; 0]);
     assert!(packs(dir.path()).len() <= MAX_PACKS);
 }
 

@@ -352,7 +352,10 @@ fn a_renamed_unit_with_an_unchanged_body_is_one_node_not_two() {
     // A rename alone leaves the edge set unmoved, so the file has nothing to report.
     let base = uedges(&[("run", "old", 1.0)]);
     let head = uedges(&[("run", "new", 1.0)]);
-    assert!(unit_deltas(&apply_renames(&base, &renames), &head).is_empty());
+    assert_eq!(
+        unit_deltas(&apply_renames(&base, &renames), &head),
+        [] as [deadhead_core::UnitDelta; 0]
+    );
 }
 
 #[test]

@@ -146,7 +146,10 @@ fn analyze_size_gate() {
     let dir = TempDir::new().unwrap();
     write(&dir.path().join("a.jl"), "function getx()\n    x\nend\n");
     write(&dir.path().join("b.jl"), "function getx()\n    x\nend\n");
-    assert!(duplicates(&scan(dir.path())).is_empty());
+    assert_eq!(
+        duplicates(&scan(dir.path())),
+        [] as [deadhead_core::Finding; 0]
+    );
     assert_eq!(duplicates(&scan_small(&[dir.path()])).len(), 1);
 }
 
@@ -158,7 +161,10 @@ fn analyze_ignores_lone_functions() {
         &dir.path().join("b.jl"),
         "function g(p, q)\n    while p > q\n        p -= 1\n    end\n    return p\nend\n",
     );
-    assert!(duplicates(&scan_small(&[dir.path()])).is_empty());
+    assert_eq!(
+        duplicates(&scan_small(&[dir.path()])),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // Each language has its own pair; the (language, hash) key keeps them from merging into
@@ -212,7 +218,10 @@ fn analyze_respects_deadhead_ignore_duplicate() {
             .iter()
             .any(|f| f.metric == "duplicate" && f.suppressed)
     );
-    assert!(duplicates(&found.active()).is_empty());
+    assert_eq!(
+        duplicates(&found.active()),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // Each copy is a separate edit, so a directive accepts only the sites present when it was
@@ -281,7 +290,7 @@ fn maximality_keeps_the_blocks_it_hides_as_covered() {
     };
     let analysis = analyze(&request(&[dir.path()], overrides), &Registry::new()).unwrap();
     assert_eq!(duplicates(&analysis.findings).len(), 1);
-    assert!(!analysis.covered.is_empty());
+    assert_ne!(analysis.covered, [] as [deadhead_core::Finding; 0]);
     for hidden in &analysis.covered {
         assert_eq!(hidden.metric, "duplicate");
         assert_eq!(units(hidden), ["f", "g"]);
@@ -340,7 +349,10 @@ fn trivial_one_line_functions_of_the_same_shape_are_not_duplicates() {
         "_normalize_syms(x::Symbol) = [x]\n",
     );
     write(&dir.path().join("b.jl"), "_flatten_cols(c::Symbol) = [c]\n");
-    assert!(duplicates(&scan(dir.path())).is_empty());
+    assert_eq!(
+        duplicates(&scan(dir.path())),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // A comprehension's `for` is a clause, not a loop, so these are control-free at 16 named
@@ -356,7 +368,10 @@ fn trivial_comprehension_wrappers_are_not_duplicates() {
         &dir.path().join("b.jl"),
         "_truthy_vec(col) = [_truthy_one(v) for v in col]\n",
     );
-    assert!(duplicates(&scan(dir.path())).is_empty());
+    assert_eq!(
+        duplicates(&scan(dir.path())),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // Control-free, with a body of three statements that clears the block floor on its own.
@@ -391,7 +406,10 @@ fn a_one_line_rust_accessor_does_not_clear_the_floor_on_its_signature() {
         &dir.path().join("b.rs"),
         &rust_accessor("B", "names", "name_at"),
     );
-    assert!(duplicates(&scan(dir.path())).is_empty());
+    assert_eq!(
+        duplicates(&scan(dir.path())),
+        [] as [deadhead_core::Finding; 0]
+    );
     let files = digests::digest(&[("rust", "a.rs", &rust_accessor("A", "ids", "id_at"))]);
     assert!(clone_units(&files, DEFAULT_MIN_SIZE, "near_duplicate").is_empty());
 }
@@ -446,7 +464,10 @@ fn trivial_python_methods_of_the_same_shape_are_not_duplicates() {
         &dir.path().join("b.py"),
         "class B:\n    def __repr__(self):\n        return \"B(%r, %r)\" % (self.u, self.v)\n",
     );
-    assert!(duplicates(&scan(dir.path())).is_empty());
+    assert_eq!(
+        duplicates(&scan(dir.path())),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // The `if` keeps the pair above the control-free floor, so this exercises the config knob.
@@ -475,12 +496,12 @@ fn config_sets_clone_detection_thresholds() {
         analyze(&req, &Registry::new()).unwrap().findings
     };
     write(&dir.path().join(".deadhead.toml"), "");
-    assert!(!duplicates(&configured()).is_empty());
+    assert_ne!(duplicates(&configured()), [] as [deadhead_core::Finding; 0]);
     write(
         &dir.path().join(".deadhead.toml"),
         "[clones]\nmin_size = 1000\n",
     );
-    assert!(duplicates(&configured()).is_empty());
+    assert_eq!(duplicates(&configured()), [] as [deadhead_core::Finding; 0]);
 }
 
 // The duplicate exists only between the vendored file and the source file, so ignoring
@@ -490,13 +511,19 @@ fn ignore_removes_files_from_the_corpus_not_just_the_findings() {
     let dir = TempDir::new().unwrap();
     write(&dir.path().join("vendor/v.jl"), F);
     write(&dir.path().join("s.jl"), G);
-    assert!(!duplicates(&scan_small(&[dir.path()])).is_empty());
+    assert_ne!(
+        duplicates(&scan_small(&[dir.path()])),
+        [] as [deadhead_core::Finding; 0]
+    );
     let ignoring = Overrides {
         min_size: Some(1),
         ignore: vec!["vendor/".to_owned()],
         ..Overrides::default()
     };
-    assert!(duplicates(&scan_with(&[dir.path()], ignoring)).is_empty());
+    assert_eq!(
+        duplicates(&scan_with(&[dir.path()], ignoring)),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 /// The clone pass's own output over inline sources, ranked as `analyze` ranks it before
@@ -636,7 +663,15 @@ fn the_clone_re_rank_leaves_the_error_floor_unchanged() {
     );
     let (before, after, floor) = floors(dir.path());
     // The corpus is built to clone, so two empty floors would prove nothing.
-    assert!(!before.is_empty());
+    assert_ne!(
+        before,
+        [] as [(
+            std::string::String,
+            std::vec::Vec<(std::string::String, std::string::String)>,
+            std::option::Option<i64>,
+            deadhead_core::Band
+        ); 0]
+    );
     assert_eq!(before, after);
     // And the floor's clones are the ranked ones, every distance set.
     let distances: Vec<_> = floor
@@ -777,8 +812,8 @@ fn exact_clones_are_reported_as_duplicate_not_near_duplicate() {
     write(&dir.path().join("a.jl"), &chain("f", 5));
     write(&dir.path().join("b.jl"), &chain("g", 5));
     let found = scan(dir.path());
-    assert!(!duplicates(&found).is_empty());
-    assert!(near_duplicates(&found).is_empty());
+    assert_ne!(duplicates(&found), [] as [deadhead_core::Finding; 0]);
+    assert_eq!(near_duplicates(&found), [] as [deadhead_core::Finding; 0]);
 }
 
 #[test]
@@ -789,7 +824,10 @@ fn analyze_does_not_cluster_dissimilar_functions() {
         &dir.path().join("b.jl"),
         "function g(x)\n    while x > 0\n        x -= 1\n        x *= 2\n        x += 3\n    end\n    return x\nend\n",
     );
-    assert!(near_duplicates(&scan(dir.path())).is_empty());
+    assert_eq!(
+        near_duplicates(&scan(dir.path())),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // 58 named nodes (band 5) and 65 (band 6) straddle the power-of-two boundary; the query
@@ -860,13 +898,22 @@ fn config_sets_near_miss_thresholds() {
         near_duplicates(&analyze(&req, &Registry::new()).unwrap().findings)
     };
     assert_eq!(configured("").len(), 1);
-    assert!(configured("[clones]\nthreshold = 0.95\n").is_empty());
-    assert!(configured("[clones]\nradius_factor = 0.01\n").is_empty());
+    assert_eq!(
+        configured("[clones]\nthreshold = 0.95\n"),
+        [] as [deadhead_core::Finding; 0]
+    );
+    assert_eq!(
+        configured("[clones]\nradius_factor = 0.01\n"),
+        [] as [deadhead_core::Finding; 0]
+    );
     let strict = Overrides {
         threshold: Some(0.95),
         ..Overrides::default()
     };
-    assert!(near_duplicates(&scan_with(&[dir.path()], strict)).is_empty());
+    assert_eq!(
+        near_duplicates(&scan_with(&[dir.path()], strict)),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]
@@ -877,7 +924,10 @@ fn analyze_respects_deadhead_ignore_near_duplicate() {
     write(&dir.path().join("b.jl"), &accepted(chain("g", 12)));
     let found = scan(dir.path());
     assert!(near_duplicates(&found).iter().any(|f| f.suppressed));
-    assert!(near_duplicates(&found.active()).is_empty());
+    assert_eq!(
+        near_duplicates(&found.active()),
+        [] as [deadhead_core::Finding; 0]
+    );
 
     write(&dir.path().join("b.jl"), &chain("g", 12));
     let found = scan(dir.path());

@@ -116,7 +116,10 @@ fn split_audience_merges_groups_a_shared_definition_joins() {
     ];
     assert_eq!(groups(&spec, "f.jl").len(), 1);
     // One audience is nothing to split, so the pass stays silent whatever the band says.
-    assert!(split_audience(&spec, (1, 2), 0.95).is_empty());
+    assert_eq!(
+        split_audience(&spec, (1, 2), 0.95),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // Every provider serves one audience, so every scored file sits at the top of the corpus
@@ -134,7 +137,10 @@ fn split_audience_stays_silent_on_a_corpus_of_single_audience_files() {
     }
     let spec = spliced(&files);
     // A cut of 0 puts every scored file at or above the percentile, the worst case.
-    assert!(split_audience(&julia(&spec), (3, 5), 0.0).is_empty());
+    assert_eq!(
+        split_audience(&julia(&spec), (3, 5), 0.0),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // A file whose consumed definitions each have a consumer of their own scores zero
@@ -177,7 +183,10 @@ fn split_audience_counts_a_file_that_names_no_audience_into_the_population() {
     let spec = spliced(&files);
     let spec = julia(&spec);
 
-    assert!(groups(&spec, "zero1.jl").is_empty());
+    assert_eq!(
+        groups(&spec, "zero1.jl"),
+        [] as [std::vec::Vec<std::string::String>; 0]
+    );
 
     // An unreachable band isolates the percentile half, read only once the population
     // reaches the file floor.
@@ -225,7 +234,10 @@ fn split_audience_leaves_a_file_with_one_audience_alone() {
         ("julia", "f.jl", F4),
         ("julia", "x.jl", "x1() = fa() + fb()\nx2() = fc() + fd()\n"),
     ];
-    assert!(split_audience(&spec, (1, 2), 0.95).is_empty());
+    assert_eq!(
+        split_audience(&spec, (1, 2), 0.95),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // Two definitions serving two audiences is too small a file to read as split.
@@ -237,7 +249,10 @@ fn split_audience_skips_a_file_below_the_unit_floor() {
         ("julia", "x.jl", "x1() = fa()\n"),
         ("julia", "y.jl", "y1() = fb()\n"),
     ];
-    assert!(split_audience(&spec, (1, 2), 0.95).is_empty());
+    assert_eq!(
+        split_audience(&spec, (1, 2), 0.95),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // Each consumer reads one definition: two singleton groups, a helper with a single caller.
@@ -249,7 +264,10 @@ fn split_audience_needs_two_definitions_per_group() {
         ("julia", "x.jl", "x1() = fa()\n"),
         ("julia", "y.jl", "y1() = fb()\n"),
     ];
-    assert!(split_audience(&spec, (1, 2), 0.95).is_empty());
+    assert_eq!(
+        split_audience(&spec, (1, 2), 0.95),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]

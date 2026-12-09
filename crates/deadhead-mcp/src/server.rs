@@ -219,6 +219,10 @@ impl Server {
     }
 }
 
+#[allow(
+    clippy::unused_async_trait_impl,
+    reason = "rmcp's `tool_handler` generates the async methods"
+)]
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {

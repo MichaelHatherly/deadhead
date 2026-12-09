@@ -231,7 +231,7 @@ fn bundled_flags_compile_without_trace_aborts() {
         .map(|e| e.unwrap().path())
         .collect();
     paths.sort();
-    assert!(!paths.is_empty());
+    assert_ne!(paths, [] as [std::path::PathBuf; 0]);
     let digests = fixtures();
     let mut failures = Vec::new();
     for path in &paths {

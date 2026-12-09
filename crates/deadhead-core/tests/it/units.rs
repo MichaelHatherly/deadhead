@@ -55,7 +55,7 @@ fn short_form_function_units_julia() {
 fn non_definition_assignments_are_not_callable_units_julia() {
     let i = julia("x = 5\nk::T = nothing\na, b = t\n");
     // They are top-level code, so they are a unit; none of them is a definition.
-    assert!(!i.index.units().is_empty());
+    assert_ne!(i.index.units(), []);
     assert!(callable(&i).iter().all(|&c| !c));
 }
 

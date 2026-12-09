@@ -221,16 +221,13 @@ fn expectations(
         let Some(m) = EXPECT.captures(tree.text(comment, source)) else {
             continue;
         };
-        let names: Vec<String> = m
-            .get(1)
-            .map(|listed| {
-                SEPARATOR
-                    .split(listed.as_str())
-                    .filter(|t| !t.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let names: Vec<String> = m.get(1).map_or_default(|listed| {
+            SEPARATOR
+                .split(listed.as_str())
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+                .collect()
+        });
         out.entry(line_of(tree, comment)).or_default().extend(names);
     }
     out

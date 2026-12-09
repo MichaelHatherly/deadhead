@@ -926,10 +926,9 @@ pub fn change_deltas(base: &PathEdges, head: &PathEdges) -> Vec<EdgeDelta> {
             if bw == hw {
                 return None;
             }
-            let before: BTreeSet<&String> = b.map(|e| e.names.iter().collect()).unwrap_or_default();
-            let gained: BTreeSet<&String> = h
-                .map(|e| e.names.iter().filter(|n| !before.contains(n)).collect())
-                .unwrap_or_default();
+            let before: BTreeSet<&String> = b.map_or_default(|e| e.names.iter().collect());
+            let gained: BTreeSet<&String> =
+                h.map_or_default(|e| e.names.iter().filter(|n| !before.contains(n)).collect());
             Some(EdgeDelta {
                 from: key.0.clone(),
                 to: key.1.clone(),

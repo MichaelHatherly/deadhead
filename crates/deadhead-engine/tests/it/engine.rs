@@ -152,7 +152,7 @@ fn a_script_edit_or_a_trust_change_redigests_every_file() {
     let before = engine.stats().digests;
     engine.update(&[]).unwrap();
     assert_eq!(engine.stats().digests - before, files);
-    assert!(engine.analysis().findings.skipped_scripts().is_empty());
+    assert_eq!(engine.analysis().findings.skipped_scripts(), []);
     assert_same(engine.analysis(), &world.cold(Some(&trusted)));
 
     fs::write(&script, TODO_LUA.replace("TODO", "FIXME")).unwrap();

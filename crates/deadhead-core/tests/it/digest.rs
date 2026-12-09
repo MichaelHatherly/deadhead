@@ -167,7 +167,7 @@ fn digest_key_follows_the_rules_script_hashes() {
     let builtin = key(&rules);
     // The flags bundled as scripts key a digest by their scripts too.
     let bundled: Vec<_> = rules.iter().filter_map(|r| r.script_hash()).collect();
-    assert!(!bundled.is_empty());
+    assert_ne!(bundled, [] as [blake3::Hash; 0]);
     assert_eq!(builtin.scripts, bundled);
     let one = key(&scripted("return 1", false));
     let edited = key(&scripted("return 2", false));
@@ -256,10 +256,13 @@ fn a_reference_digest_keeps_definitions_and_resolves_no_binding() {
     )
     .unwrap();
     let reference = digest_reference(&julia, path, src).unwrap();
-    assert!(!scanned.index().bindings().is_empty());
-    assert!(reference.index().bindings().is_empty());
+    assert_ne!(scanned.index().bindings(), []);
+    assert_eq!(reference.index().bindings(), []);
     assert!(reference.measures().is_empty());
-    assert!(reference.suppressions().directives.is_empty());
+    assert_eq!(
+        reference.suppressions().directives,
+        [] as [deadhead_core::Directive; 0]
+    );
     assert_eq!(
         corpus_symbols(std::slice::from_ref(&reference)).defs,
         corpus_symbols(std::slice::from_ref(&scanned)).defs

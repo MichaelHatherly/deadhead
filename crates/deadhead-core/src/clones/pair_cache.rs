@@ -212,7 +212,9 @@ fn decode_pairs(payload: &[u8]) -> Option<Vec<(UnitKey, UnitKey, f64)>> {
         return None;
     }
     let pairs = rest
-        .chunks_exact(PAIR_BYTES)
+        .as_chunks::<PAIR_BYTES>()
+        .0
+        .iter()
         .map(|p| {
             let (a, p) = p.split_first_chunk::<16>()?;
             let (b, p) = p.split_first_chunk::<16>()?;

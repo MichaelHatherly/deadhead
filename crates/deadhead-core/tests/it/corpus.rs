@@ -106,7 +106,7 @@ fn an_unparseable_file_is_skipped_not_collected() {
         None,
     )
     .unwrap();
-    assert!(corpus.files.is_empty());
+    assert_eq!(corpus.files, [] as [std::path::PathBuf; 0]);
     assert_eq!(corpus.skipped, [named]);
 }
 
@@ -442,7 +442,10 @@ fn scan_generated_reads_marked_files() {
     };
     let (files, skipped) = collect_limited(root, &limits);
     assert_eq!(files, ["a.jl", "b.jl"]);
-    assert!(skipped.is_empty());
+    assert_eq!(
+        skipped,
+        [] as [(std::string::String, deadhead_core::SkipReason); 0]
+    );
 }
 
 #[test]
@@ -457,7 +460,7 @@ fn a_named_file_is_read_however_it_is_marked() {
     let set = IgnoreSet::default();
     let corpus = collect_corpus(&[&file], &set, &limits, &TestGrammars::new(), None, None).unwrap();
     assert_eq!(corpus.files, [file]);
-    assert!(corpus.skipped_files.is_empty());
+    assert_eq!(corpus.skipped_files, [] as [deadhead_core::SkippedFile; 0]);
 }
 
 // A walk keeps each file's marker verdict in the digest cache under the file's metadata, so a

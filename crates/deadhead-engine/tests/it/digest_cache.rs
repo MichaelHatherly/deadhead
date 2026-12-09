@@ -174,7 +174,7 @@ fn a_corrupt_entry_is_a_miss_noted_and_rewritten() {
 
     let (_, stats, cache) = cached(&world, DigestCache::new(dir.path().to_owned()));
     assert_eq!((stats.hits, stats.misses), (world.file_count(), 0));
-    assert!(cache.take_notes().is_empty());
+    assert_eq!(cache.take_notes(), [] as [deadhead_core::CacheNote; 0]);
 }
 
 /// A scan of `world`'s Julia files alone through `cache`.
@@ -326,7 +326,7 @@ fn near_clone_pairs_persist_beside_the_digests() {
 
     let cache = DigestCache::new(dir.path().to_owned());
     assert_eq!(cache.clear().unwrap().pairs, 3);
-    assert!(packs(dir.path()).is_empty());
+    assert_eq!(packs(dir.path()), [] as [std::path::PathBuf; 0]);
 }
 
 // A scan writes its entries into one pack file and names them in the index, so a warm scan

@@ -73,9 +73,9 @@ fn subtokens_split_identifiers_into_words() {
     assert_eq!(st("kebab-case"), ["kebab", "case"]);
     assert_eq!(st("__init__"), ["init"]);
     assert_eq!(st("base64"), ["base64"]);
-    assert!(st("x").is_empty());
-    assert!(st("a_1").is_empty());
-    assert!(st("").is_empty());
+    assert_eq!(st("x"), [] as [std::string::String; 0]);
+    assert_eq!(st("a_1"), [] as [std::string::String; 0]);
+    assert_eq!(st(""), [] as [std::string::String; 0]);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn vocabulary_weighs_terms_by_rarity() {
     assert!((v.idf("a").unwrap() - (4.0f64 / 2.0).log2()).abs() < 1e-12);
     // The cap is max(2, ceil(3 / 50)) = 2: a hapax pairs nothing, and a term in every unit
     // is not rare.
-    assert!(v.rare_terms().is_empty());
+    assert_eq!(v.rare_terms(), [] as [&str; 0]);
 
     let units = [set(&["dup", "x"]), set(&["dup", "y"]), set(&["z"])];
     assert_eq!(Vocabulary::new(units.iter()).rare_terms(), ["dup"]);
@@ -168,7 +168,10 @@ fn reimpl_candidates_pair_units_sharing_two_rare_terms() {
     // Units 0 and 1 share two rare terms; unit 2 shares only one with each.
     assert_eq!(reimpl_candidates(v.units(), &mask(&["r1", "r2"])), [(0, 1)]);
     // A term outside the rare set proposes nothing.
-    assert!(reimpl_candidates(v.units(), &mask(&["x", "y", "z"])).is_empty());
+    assert_eq!(
+        reimpl_candidates(v.units(), &mask(&["x", "y", "z"])),
+        [] as [(usize, usize); 0]
+    );
 
     let units = [set(&["r1", "r2"]), set(&["r1", "r2"]), set(&["r1", "r2"])];
     let v = Vocabulary::new(units.iter());
@@ -225,7 +228,10 @@ end
         ("julia", "o.jl", FETCH_ONCE),
         ("julia", "c.jl", BACKGROUND),
     ]);
-    assert!(cluster_reimplementations(&files, 5, 0.1, &[]).is_empty());
+    assert_eq!(
+        cluster_reimplementations(&files, 5, 0.1, &[]),
+        [] as [deadhead_core::Finding; 0]
+    );
 
     // Same-named units never pair: overloads and interface methods share vocabulary.
     let other = "\
@@ -242,7 +248,10 @@ end
         ("julia", "p.jl", other),
         ("julia", "c.jl", BACKGROUND),
     ]);
-    assert!(cluster_reimplementations(&files, 5, 0.1, &[]).is_empty());
+    assert_eq!(
+        cluster_reimplementations(&files, 5, 0.1, &[]),
+        [] as [deadhead_core::Finding; 0]
+    );
 
     // Renamed, the same pair fires, so the gates above silenced the cases, not the score.
     let renamed = other.replace("fetch_once", "fetch_again");
@@ -251,7 +260,10 @@ end
         ("julia", "p.jl", &renamed),
         ("julia", "c.jl", BACKGROUND),
     ]);
-    assert!(!cluster_reimplementations(&files, 5, 0.1, &[]).is_empty());
+    assert_ne!(
+        cluster_reimplementations(&files, 5, 0.1, &[]),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]
@@ -272,7 +284,10 @@ fn cluster_reimplementations_skips_pairs_far_apart_in_size() {
     ]);
     let sizes: Vec<usize> = reimpl_units(&files, 5).iter().map(|u| u.size).collect();
     assert!(2 * sizes[0] < sizes[1], "{sizes:?}");
-    assert!(cluster_reimplementations(&files, 5, 0.1, &[]).is_empty());
+    assert_eq!(
+        cluster_reimplementations(&files, 5, 0.1, &[]),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]
@@ -292,9 +307,15 @@ fn cluster_reimplementations_defers_to_clone_findings() {
     ]);
     let clones = cluster_near_duplicates(&files, 5, 0.8, 0.5, None);
     assert!(!clones.is_empty(), "the pair is a near-miss clone");
-    assert!(cluster_reimplementations(&files, 5, 0.1, &clones).is_empty());
+    assert_eq!(
+        cluster_reimplementations(&files, 5, 0.1, &clones),
+        [] as [deadhead_core::Finding; 0]
+    );
     // Without the handoff the pair would fire.
-    assert!(!cluster_reimplementations(&files, 5, 0.1, &[]).is_empty());
+    assert_ne!(
+        cluster_reimplementations(&files, 5, 0.1, &[]),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]
@@ -363,14 +384,20 @@ end
         ("python", "c.py", py_background),
         ("python", "d.py", py_count),
     ]);
-    assert!(cluster_reimplementations(&files, 5, 0.1, &[]).is_empty());
+    assert_eq!(
+        cluster_reimplementations(&files, 5, 0.1, &[]),
+        [] as [deadhead_core::Finding; 0]
+    );
     let pooled = digests::digest(&[
         ("julia", "a.jl", FETCH_RETRYING),
         ("julia", "b.jl", FETCH_ONCE),
         ("julia", "c.jl", BACKGROUND),
         ("julia", "d.jl", jl_count),
     ]);
-    assert!(!cluster_reimplementations(&pooled, 5, 0.1, &[]).is_empty());
+    assert_ne!(
+        cluster_reimplementations(&pooled, 5, 0.1, &[]),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 fn write(path: &Path, text: &str) {
@@ -419,7 +446,10 @@ fn repo_config(dir: &Path) -> ConfigChoice {
 fn analyze_runs_the_reimplementation_pass_only_when_enabled() {
     let dir = TempDir::new().unwrap();
     twins(dir.path());
-    assert!(reimpl_findings(dir.path(), ConfigChoice::Given(Config::default())).is_empty());
+    assert_eq!(
+        reimpl_findings(dir.path(), ConfigChoice::Given(Config::default())),
+        [] as [deadhead_core::Finding; 0]
+    );
 
     let found = reimpl_findings(dir.path(), ConfigChoice::Given(enabled()));
     assert_eq!(found.len(), 1);
@@ -435,14 +465,20 @@ fn analyze_runs_the_reimplementation_pass_only_when_enabled() {
         "[rules]\nreimplementation = true\n[reimplementation]\nthreshold = 0.2\n",
     )
     .unwrap();
-    assert!(!reimpl_findings(dir.path(), repo_config(dir.path())).is_empty());
+    assert_ne!(
+        reimpl_findings(dir.path(), repo_config(dir.path())),
+        [] as [deadhead_core::Finding; 0]
+    );
 
     fs::write(
         &toml,
         "[rules]\nreimplementation = true\n[reimplementation]\nthreshold = 0.99\n",
     )
     .unwrap();
-    assert!(reimpl_findings(dir.path(), repo_config(dir.path())).is_empty());
+    assert_eq!(
+        reimpl_findings(dir.path(), repo_config(dir.path())),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]

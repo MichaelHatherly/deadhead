@@ -1216,7 +1216,7 @@ async fn an_untrusted_repo_script_is_skipped_and_reported_until_trusted() {
     store.save(&store_path).unwrap();
     let trusted = session.ok("check", json!({ "paths": ["."] })).await;
     let trusted = findings(&trusted);
-    assert!(trusted.skipped_scripts().is_empty());
+    assert_eq!(trusted.skipped_scripts(), []);
     assert!(has(&trusted, "src/a.jl", "todo"));
     let explained = session
         .ok("explain", json!({ "finding": "src/a.jl:1:todo" }))

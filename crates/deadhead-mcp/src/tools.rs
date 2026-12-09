@@ -62,9 +62,7 @@ pub fn check(
     } else {
         named_paths(paths)
     };
-    let since = base
-        .map(|b| format!(" changed since {b}"))
-        .unwrap_or_default();
+    let since = base.map_or_default(|b| format!(" changed since {b}"));
     let shown = if all {
         findings.clone()
     } else {

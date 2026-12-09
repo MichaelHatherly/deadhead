@@ -13,7 +13,10 @@ fn coalesce_lines_merges_runs_and_drops_duplicates() {
 
 #[test]
 fn coalesce_lines_of_nothing_is_empty() {
-    assert!(coalesce_lines(&[]).is_empty());
+    assert_eq!(
+        coalesce_lines(&[]),
+        [] as [std::ops::RangeInclusive<usize>; 0]
+    );
 }
 
 #[test]

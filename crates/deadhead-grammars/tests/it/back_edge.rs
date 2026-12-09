@@ -183,7 +183,7 @@ fn dominance(backs: usize) -> Vec<Finding> {
 fn back_edge_dominance_falls_as_the_minority_direction_grows() {
     assert_eq!(only(dominance(1)).value, Some(95));
     assert_eq!(only(dominance(2)).value, Some(91));
-    assert!(dominance(4).is_empty());
+    assert_eq!(dominance(4), [] as [deadhead_core::Finding; 0]);
 }
 
 // Five references one way and one the other is no settled direction. The pair is dropped
@@ -195,7 +195,7 @@ fn back_edge_leaves_a_pair_with_no_established_grain_alone() {
         "include(\"../api/render.jl\")\ncore_a(x) = x\ncore_c(x) = render(x)\n",
     )]);
     spec.push(api(&sum("core_a(x)", 5)));
-    assert!(defaults(&spec, (80, 95)).is_empty());
+    assert_eq!(defaults(&spec, (80, 95)), [] as [deadhead_core::Finding; 0]);
     let lowered = only(back_edge(&spec, (80, 95), 5, MIN_BACK_EDGE_PAIRS));
     assert_eq!(lowered.value, Some(83));
 }
@@ -226,7 +226,10 @@ fn chain(n: usize) -> Vec<(String, String)> {
 fn back_edge_takes_its_pair_floor_from_the_caller() {
     let spec = chain(4);
     // An unreachable band isolates the corpus-relative half, so only the floor decides.
-    assert!(defaults(&spec, (200, 300)).is_empty());
+    assert_eq!(
+        defaults(&spec, (200, 300)),
+        [] as [deadhead_core::Finding; 0]
+    );
     let lowered = only(back_edge(&spec, (200, 300), BACK_EDGE_MIN_MAJOR, 3));
     assert_eq!(lowered.value, Some(95));
     assert_eq!(lowered.percentile, Some(1.0));
@@ -329,5 +332,5 @@ fn a_shallow_tree_has_no_directory_pairs_to_score() {
             ),
         ),
     ]);
-    assert!(defaults(&spec, (85, 95)).is_empty());
+    assert_eq!(defaults(&spec, (85, 95)), [] as [deadhead_core::Finding; 0]);
 }

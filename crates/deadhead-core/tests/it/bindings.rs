@@ -106,7 +106,7 @@ fn scope_captures_record_definition_kinds_julia() {
     assert!(caps.is_definition(caps.definitions()[0].node()));
     assert!(DefKind::Function.is_hoisted() && !DefKind::Assign.is_hoisted());
     assert!(DefKind::Local.is_local() && DefKind::Assign.is_local());
-    assert!(!caps.references().is_empty());
+    assert_ne!(caps.references(), []);
 }
 
 #[test]
@@ -119,6 +119,6 @@ fn a_file_without_a_scopes_query_binds_nothing() {
     let flat = FlatTree::from_tree(&tree);
     let query = Q::concept(&language, JULIA_QUERY);
     let i = QueryIndex::build(&tree, &flat, query, None, src);
-    assert!(i.bindings().is_empty());
-    assert!(i.scope_captures().references().is_empty());
+    assert_eq!(i.bindings(), []);
+    assert_eq!(i.scope_captures().references(), []);
 }

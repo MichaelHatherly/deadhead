@@ -100,7 +100,10 @@ fn directives_parse_scope_and_metrics() {
     let d = only("x = 1\n# Deadhead-Ignore: cyclomatic\nfunction f()\nend\n");
     assert_eq!(d.scope, DirectiveScope::Comment { first: 2, last: 2 });
 
-    assert!(parse("# just a comment\nfunction f()\nend\n").0.is_empty());
+    assert_eq!(
+        parse("# just a comment\nfunction f()\nend\n").0,
+        [] as [deadhead_core::Directive; 0]
+    );
 }
 
 #[test]
@@ -108,11 +111,11 @@ fn a_comment_about_the_directive_is_not_a_directive() {
     // A directive is what a comment says first, so prose naming the mechanism does not
     // suppress the code under it.
     let src = "# An inline `deadhead-ignore` naming an unknown metric warns\nfunction f()\nend\n";
-    assert!(parse(src).0.is_empty());
+    assert_eq!(parse(src).0, [] as [deadhead_core::Directive; 0]);
 
     // Prose first and directive second in one comment is rejected all the same.
     let src = "# only the suite reads this. deadhead-ignore: unused_local\nfunction f()\nend\n";
-    assert!(parse(src).0.is_empty());
+    assert_eq!(parse(src).0, [] as [deadhead_core::Directive; 0]);
 
     // Comment punctuation may precede it, so a block comment carries one as its first word.
     let d = only("#= deadhead-ignore: cyclomatic =#\nfunction f()\nend\n");

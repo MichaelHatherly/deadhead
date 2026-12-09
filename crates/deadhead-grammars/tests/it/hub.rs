@@ -140,9 +140,9 @@ fn hub_does_not_score_a_corpus_below_the_file_floor() {
     let sources = small("ha(x) = d1(x)\nhb(x) = d2(x)\nhc(x) = d3(x)\n");
     let (n, found) = hubs(&sources, MIN_HUB_CORPUS_FILES);
     assert!(n < MIN_HUB_CORPUS_FILES);
-    assert!(found.is_empty());
+    assert_eq!(found, [] as [deadhead_core::Finding; 0]);
     // The same corpus scores once the floor is lowered, so the floor silenced it.
-    assert!(!hubs(&sources, 5).1.is_empty());
+    assert_ne!(hubs(&sources, 5).1, [] as [deadhead_core::Finding; 0]);
 }
 
 #[test]

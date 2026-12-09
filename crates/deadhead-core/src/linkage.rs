@@ -1421,7 +1421,10 @@ mod tests {
             resolved(splice_resolve, "\"../c.jl\"", "src/a.jl", &c),
             ["c.jl"]
         );
-        assert!(resolved(splice_resolve, "\"gone.jl\"", "src/a.jl", &c).is_empty());
+        assert_eq!(
+            resolved(splice_resolve, "\"gone.jl\"", "src/a.jl", &c),
+            [] as [std::string::String; 0]
+        );
     }
 
     #[test]
@@ -1445,7 +1448,10 @@ mod tests {
             resolved(include_resolve, "\"once.h\"", "tools/x.c", &c),
             ["only/once.h"]
         );
-        assert!(resolved(include_resolve, "\"util.h\"", "tools/x.c", &c).is_empty());
+        assert_eq!(
+            resolved(include_resolve, "\"util.h\"", "tools/x.c", &c),
+            [] as [std::string::String; 0]
+        );
     }
 
     #[test]
@@ -1498,7 +1504,10 @@ mod tests {
             resolved(js_resolve, "'./b.js'", "src/m.ts", &c),
             ["src/b.js"]
         );
-        assert!(resolved(js_resolve, "'react'", "src/m.ts", &c).is_empty());
+        assert_eq!(
+            resolved(js_resolve, "'react'", "src/m.ts", &c),
+            [] as [std::string::String; 0]
+        );
     }
 
     #[test]
@@ -1529,7 +1538,10 @@ mod tests {
             resolved(rust_resolve, "self::c", "src/main.rs", &c),
             ["src/c/mod.rs"]
         );
-        assert!(resolved(rust_resolve, "crate", "src/main.rs", &c).is_empty());
+        assert_eq!(
+            resolved(rust_resolve, "crate", "src/main.rs", &c),
+            [] as [std::string::String; 0]
+        );
         assert_eq!(
             resolved(java_resolve, "com.foo.Bar", "x.java", &c),
             ["java/com/foo/Bar.java"]

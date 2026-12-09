@@ -126,17 +126,14 @@ pub fn fkey(f: &Finding, paths: &mut RootedPaths) -> FloorKey {
         .collect();
     sites.sort();
     let first = f.locations.first();
-    let first_file = first.map(|l| paths.relative(&l.file)).unwrap_or_default();
+    let first_file = first.map_or_default(|l| paths.relative(&l.file));
     let home = match floor_home(&f.metric) {
         FloorHome::File => (first_file, String::new()),
         FloorHome::Directory => {
             let dir = first_file.rsplit_once('/').map_or("", |(d, _)| d);
             (dir.to_owned(), String::new())
         }
-        FloorHome::Unit => (
-            first_file,
-            first.map(|l| l.unit.clone()).unwrap_or_default(),
-        ),
+        FloorHome::Unit => (first_file, first.map_or_default(|l| l.unit.clone())),
         FloorHome::Members | FloorHome::Sites => (String::new(), String::new()),
     };
     FloorKey {

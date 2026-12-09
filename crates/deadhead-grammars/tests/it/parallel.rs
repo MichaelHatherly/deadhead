@@ -293,7 +293,7 @@ fn hub_is_deterministic_across_thread_counts() {
     let runs = configured_runs_of(dir.path(), "hub");
     assert!(runs.iter().all(|r| *r == runs[0]));
     // The corpus is built to produce hubs, so a match on nothing is no proof.
-    assert!(!runs[0].is_empty());
+    assert_ne!(runs[0], [] as [deadhead_core::Finding; 0]);
 }
 
 /// Two packages of four files each, every file coupled to a different one of four other
@@ -394,7 +394,7 @@ fn near_duplicate_is_deterministic_across_thread_counts() {
     clone_corpus(dir.path());
     let runs = runs_of(dir.path(), "near_duplicate");
     assert!(runs.iter().all(|r| *r == runs[0]));
-    assert!(!runs[0].is_empty());
+    assert_ne!(runs[0], [] as [deadhead_core::Finding; 0]);
 }
 
 /// Forty vocabulary families, each written twice in different shapes in two directories,
@@ -448,5 +448,5 @@ fn unnatural_is_deterministic_across_thread_counts() {
     clone_corpus(dir.path());
     let runs = runs_of(dir.path(), "unnatural");
     assert!(runs.iter().all(|r| *r == runs[0]));
-    assert!(!runs[0].is_empty());
+    assert_ne!(runs[0], [] as [deadhead_core::Finding; 0]);
 }

@@ -113,7 +113,7 @@ fn an_index_with_no_anchors_round_trips() {
     let lib = dep(dir.path(), &["partition"], &chain("partition", 6));
     let index = uncached(&lib, 200, LibraryGrain::Unit);
     let back = decode_index(&encode_index(&index)).unwrap();
-    assert!(back.anchors().is_empty());
+    assert_eq!(back.anchors(), []);
     assert_eq!(back.library(), "Dep");
 }
 
@@ -353,7 +353,7 @@ fn an_untouched_reference_cache_entry_is_collected() {
     );
     assert_eq!(cache_entries(cache.path()).len(), 1);
     sweep_references(cache.path(), -1.0, -1.0);
-    assert!(cache_entries(cache.path()).is_empty());
+    assert_eq!(cache_entries(cache.path()), [] as [std::string::String; 0]);
     assert!(cache.path().join(REFERENCE_SWEEP_STAMP).is_file());
 }
 

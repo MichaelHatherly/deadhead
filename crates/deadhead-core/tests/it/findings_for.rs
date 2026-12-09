@@ -110,7 +110,10 @@ fn without_a_baseline_only_the_band_fires() {
         within: None,
         directives: &[],
     });
-    assert!(of(&findings, "cyclomatic").is_empty());
+    assert_eq!(
+        of(&findings, "cyclomatic"),
+        [] as [&deadhead_core::Finding; 0]
+    );
 }
 
 #[test]
@@ -229,12 +232,12 @@ fn a_flag_names_the_callable_holding_it_and_a_handler_its_variable() {
 #[test]
 fn a_user_rule_fires_at_its_own_severity() {
     let i = julia("function f()\n    # BUG: broken\n    return 1\nend\n");
-    assert!(
+    assert_eq!(
         of(
             &analyze_one("p.jl", &i, &builtin_rules(&LuaHost::default()).unwrap()),
             "bug_marker"
-        )
-        .is_empty()
+        ),
+        [] as [&deadhead_core::Finding; 0]
     );
     let mut rules = builtin_rules(&LuaHost::default()).unwrap();
     rules.push(Arc::new(BugMarker));
@@ -284,7 +287,7 @@ fn a_same_line_directive_suppresses_a_flag() {
 fn a_file_directive_empties_active() {
     let i = julia("# deadhead-ignore-file\nfunction f(a, b, c, d, e, f)\n    1\nend\n");
     let findings = analyze_one("f.jl", &i, &builtin_rules(&LuaHost::default()).unwrap());
-    assert!(!findings.is_empty());
+    assert_ne!(findings, [] as [deadhead_core::Finding; 0]);
     assert!(active(findings).is_empty());
 }
 
@@ -333,7 +336,10 @@ fn a_sparse_metric_reports_on_its_band_alone() {
     ));
     let files: Vec<(&str, &Indexed)> = sources.iter().map(|(p, i)| (p.as_str(), i)).collect();
     let findings = analyze(&files, &builtin_rules(&LuaHost::default()).unwrap(), 0.95);
-    assert!(of(&findings, "boolean_complexity").is_empty());
+    assert_eq!(
+        of(&findings, "boolean_complexity"),
+        [] as [&deadhead_core::Finding; 0]
+    );
 }
 
 #[test]
@@ -383,5 +389,5 @@ fn a_diff_scope_reports_only_touched_units_and_lines() {
     assert_eq!(metrics(scan(&[4..=4])), ["empty_body"]);
     // A unit overlapping the change is reported, but a flag only on a changed line.
     assert_eq!(metrics(scan(&[5..=9])), Vec::<String>::new());
-    assert!(scan(&[]).is_empty());
+    assert_eq!(scan(&[]), [] as [deadhead_core::Finding; 0]);
 }

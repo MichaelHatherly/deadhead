@@ -76,7 +76,7 @@ fn labels_are_contiguous_in_first_seen_order() {
     // still read 0, 1, 0 in node order.
     let adj = adjacency(3, &[(0, 2, 1.0)]);
     assert_eq!(communities(&adj), [0, 1, 0]);
-    assert!(communities(&Vec::new()).is_empty());
+    assert_eq!(communities(&Vec::new()), [] as [usize; 0]);
 }
 
 #[test]

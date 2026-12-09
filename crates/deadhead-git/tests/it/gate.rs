@@ -333,7 +333,7 @@ fn the_ratchet_re_reports_a_deepened_back_edge() {
     };
 
     // Committed and unchanged: the violation predates the ref, so the ratchet stays quiet.
-    assert!(edges(Some("HEAD")).is_empty());
+    assert_eq!(edges(Some("HEAD")), [] as [deadhead_core::Finding; 0]);
 
     fs::write(
         &core,

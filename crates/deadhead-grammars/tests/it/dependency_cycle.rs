@@ -107,7 +107,7 @@ fn a_five_file_cycle_names_its_weak_link() {
 #[test]
 fn a_layered_corpus_with_no_cycle_reports_nothing() {
     let spec = pairs(&[("a.jl", A2), ("b.jl", B2), ("c.jl", "gc(y) = y\n")]);
-    assert!(cycles(&spec, (2, 4)).is_empty());
+    assert_eq!(cycles(&spec, (2, 4)), [] as [deadhead_core::Finding; 0]);
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn a_config_band_reaches_the_cycle_rule() {
             .cloned()
             .collect()
     };
-    assert!(run(None).is_empty());
+    assert_eq!(run(None), [] as [deadhead_core::Finding; 0]);
     let tuned = run(Some(toml));
     assert_eq!(tuned.len(), 1);
     assert_eq!(tuned[0].value, Some(3));

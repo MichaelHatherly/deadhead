@@ -63,7 +63,7 @@ fn distant_definition_flags_a_definition_sitting_far_from_its_nearest_use() {
 #[test]
 fn distant_definition_leaves_a_definition_beside_its_use_alone() {
     let src = "const MESSAGE = \"boom\"\nuse() = MESSAGE\n\na() = 1\nb() = 2\nc() = 3\nd() = 4\n";
-    assert!(distant(src, (3, 5)).is_empty());
+    assert_eq!(distant(src, (3, 5)), [] as [deadhead_core::Finding; 0]);
 }
 
 // `h` is read from the top of the file and from the bottom: a file-wide helper has a use
@@ -71,7 +71,7 @@ fn distant_definition_leaves_a_definition_beside_its_use_alone() {
 #[test]
 fn distant_definition_scores_the_nearest_use_not_the_mean_of_them() {
     let src = "top() = h()\nh() = 1\na() = 1\nb() = 2\nc() = 3\nbottom() = h()\n";
-    assert!(distant(src, (2, 3)).is_empty());
+    assert_eq!(distant(src, (2, 3)), [] as [deadhead_core::Finding; 0]);
 }
 
 // Julia resolves a top-level name whatever the order, so a definition can sit below
@@ -132,7 +132,10 @@ fn distant_definition_runs_only_when_the_config_enables_it() {
     text.push_str("use() = MESSAGE\n");
     write(&src.join("f.jl"), &text);
 
-    assert!(hits(&src, ConfigChoice::Given(Config::default())).is_empty());
+    assert_eq!(
+        hits(&src, ConfigChoice::Given(Config::default())),
+        [] as [deadhead_core::Finding; 0]
+    );
 
     let toml = dir.path().join("on.toml");
     write(
@@ -161,6 +164,9 @@ fn distant_definition_says_nothing_without_resolved_bindings() {
     .unwrap();
     let src = "const M = 1\na() = 1\nb() = M\n";
     let file = digest_file(&bare, &[], &[], Path::new("f.jl"), src.as_bytes(), 0).unwrap();
-    assert!(file.index().bindings().is_empty());
-    assert!(distant_in(&[file], (0, 1)).is_empty());
+    assert_eq!(file.index().bindings(), []);
+    assert_eq!(
+        distant_in(&[file], (0, 1)),
+        [] as [deadhead_core::Finding; 0]
+    );
 }

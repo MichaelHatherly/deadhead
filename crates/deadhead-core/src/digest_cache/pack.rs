@@ -122,7 +122,9 @@ impl Index {
             return None;
         }
         let slots = body
-            .chunks_exact(SLOT_LEN)
+            .as_chunks::<SLOT_LEN>()
+            .0
+            .iter()
             .map(|s| {
                 let key: [u8; 32] = s[..32].try_into().ok()?;
                 let slot = Slot {

@@ -72,7 +72,7 @@ fn scattered_leaves_a_cohesive_file_alone() {
         "foo.jl",
         "h() = 1\nfa() = h() + ay()\nfb() = h() + fa()\n",
     );
-    assert!(scattered(&[m, foo, A]).is_empty());
+    assert_eq!(scattered(&[m, foo, A]), [] as [deadhead_core::Finding; 0]);
 }
 
 // Three functions with no shared binding and no cross-file reference: each is its own
@@ -80,7 +80,10 @@ fn scattered_leaves_a_cohesive_file_alone() {
 // external pull, cohesion (which flags this file) about internal.
 #[test]
 fn scattered_ignores_a_bag_of_independent_functions() {
-    assert!(scattered(&[("julia", "c.jl", "p() = 1\nq() = 2\nr() = 3\n")]).is_empty());
+    assert_eq!(
+        scattered(&[("julia", "c.jl", "p() = 1\nq() = 2\nr() = 3\n")]),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]

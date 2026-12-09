@@ -129,7 +129,7 @@ fn base_corpus_drops_a_root_absent_at_the_ref() {
     fs::write(fresh.join("c.jl"), "k() = 1\n").unwrap();
 
     let base = open(&root).base_corpus("HEAD", &[fresh], "base").unwrap();
-    assert!(base.paths().is_empty());
+    assert_eq!(base.paths(), [] as [std::path::PathBuf; 0]);
 }
 
 // A broken ref is misconfiguration and must not degrade into an empty base that reads as

@@ -99,7 +99,7 @@ fn analyze_skips_profileless_files() {
     write(&dir.path().join("readme.md"), "# heading\n");
     let analysis = analyze(&request(&[dir.path()]), &TestGrammars::new()).unwrap();
     assert!(analysis.findings.is_empty());
-    assert!(analysis.skipped.is_empty());
+    assert_eq!(analysis.skipped, [] as [std::path::PathBuf; 0]);
 }
 
 // Several roots fold into one corpus: every root's files are scored, and against one
@@ -191,7 +191,7 @@ fn analyze_lists_a_file_no_grammar_parses_as_skipped() {
         ..request(&[dir.path()])
     };
     let analysis = analyze(&ignoring, &TestGrammars::new()).unwrap();
-    assert!(analysis.skipped.is_empty());
+    assert_eq!(analysis.skipped, [] as [std::path::PathBuf; 0]);
 }
 
 #[test]
@@ -611,7 +611,7 @@ fn an_opted_in_script_runs_and_is_listed_with_the_findings() {
             "{metric} did not run"
         );
     }
-    assert!(analysis.findings.skipped_scripts().is_empty());
+    assert_eq!(analysis.findings.skipped_scripts(), []);
     let opted: Vec<_> = analysis
         .findings
         .opted_in_scripts()
@@ -803,7 +803,10 @@ fn a_scripted_flag_pass_reports_at_its_severity_unless_turned_off() {
             .collect()
     };
     assert_eq!(found(toml), [(Band::High, None); 3]);
-    assert!(found(&format!("[rules]\nmarks = false\n{toml}")).is_empty());
+    assert_eq!(
+        found(&format!("[rules]\nmarks = false\n{toml}")),
+        [] as [(deadhead_core::Band, std::option::Option<i64>); 0]
+    );
 }
 
 // A pass that fails, or reads a site outside the corpus, fails the scan with an error

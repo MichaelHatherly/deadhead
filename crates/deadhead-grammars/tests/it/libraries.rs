@@ -109,7 +109,7 @@ fn an_anchor_names_its_definition_publicness_and_root_relative_site() {
     );
     let first = &index.anchors()[0];
     assert_eq!(index.matching("julia", first.hash), [0]);
-    assert!(index.matching("python", first.hash).is_empty());
+    assert_eq!(index.matching("python", first.hash), [] as [usize; 0]);
 }
 
 // A floor nothing in the library clears is how a library of small helpers indexes to
@@ -122,8 +122,8 @@ fn a_floor_nothing_clears_indexes_nothing() {
         200,
         LibraryGrain::Unit,
     );
-    assert!(index.anchors().is_empty());
-    assert!(index.units().is_empty());
+    assert_eq!(index.anchors(), []);
+    assert_eq!(index.units(), [] as [usize; 0]);
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn a_library_whose_language_has_no_linkage_reads_as_private() {
     )
     .unwrap();
     let index = index_at(&lib, 4, LibraryGrain::Unit);
-    assert!(!index.anchors().is_empty());
+    assert_ne!(index.anchors(), []);
     assert!(index.anchors().iter().all(|a| !a.public));
 }
 
@@ -289,7 +289,7 @@ fn a_library_whose_language_has_no_linkage_never_gates() {
         &[("dep.sh", &f("final_amount", "accum", "sum"))],
     );
     let hits = of_metric(&c.scan(), "library_duplicate");
-    assert!(!hits.is_empty());
+    assert_ne!(hits, [] as [deadhead_core::Finding; 0]);
     assert!(hits.iter().all(|f| f.absolute == Band::Warn));
 }
 
@@ -299,7 +299,10 @@ fn a_library_in_another_language_reports_nothing() {
         &[("util.jl", &chain("chunk_by", 6))],
         &[("dep.py", &pychain("chunk_by", 6))],
     );
-    assert!(of_metric(&c.scan(), "library_duplicate").is_empty());
+    assert_eq!(
+        of_metric(&c.scan(), "library_duplicate"),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 fn library_warnings(c: &Corpus) -> Vec<String> {
@@ -339,7 +342,7 @@ fn a_library_in_a_scanned_language_raises_no_warning() {
         &[("util.jl", &chain("chunk_by", 6))],
         &[("Dep.jl", &dep_partition(6))],
     );
-    assert!(library_warnings(&c).is_empty());
+    assert_eq!(library_warnings(&c), [] as [std::string::String; 0]);
 }
 
 #[test]
@@ -351,7 +354,10 @@ fn deadhead_ignore_suppresses_a_library_duplicate_and_keeps_counting_it() {
     let c = corpus(&[("util.jl", &src)], &[("Dep.jl", &dep_partition(6))]);
     let findings = c.scan();
     assert!(only(of_metric(&findings, "library_duplicate")).suppressed);
-    assert!(of_metric(&findings.active(), "library_duplicate").is_empty());
+    assert_eq!(
+        of_metric(&findings.active(), "library_duplicate"),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // Pointing a library at the project's own source would otherwise report every function as
@@ -361,7 +367,10 @@ fn a_library_root_inside_the_scanned_corpus_is_dropped() {
     let c = corpus(&[("util.jl", &chain("chunk_by", 6))], &[]);
     let own = Library::from_roots(&[&c.proj], Vec::new()).unwrap();
     let findings = scan_against(&c.proj, vec![own], None, &c.cache);
-    assert!(of_metric(&findings, "library_duplicate").is_empty());
+    assert_eq!(
+        of_metric(&findings, "library_duplicate"),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]
@@ -396,7 +405,7 @@ fn no_libraries_leaves_the_scan_unchanged() {
     let empty = scan_against(&c.proj, Vec::new(), None, &c.cache);
     assert_eq!(text_report(&plain, true), text_report(&empty, true));
     assert!(!text_report(&plain, true).contains("library_"));
-    assert!(cache_entries(&c.cache).is_empty());
+    assert_eq!(cache_entries(&c.cache), [] as [std::string::String; 0]);
 }
 
 // Indexing is the dominant cost of a cross-corpus scan, so a project that turned both
@@ -410,8 +419,11 @@ fn both_passes_off_costs_no_indexing_at_all() {
     );
     let findings =
         c.scan_with("[rules]\nlibrary_duplicate = false\nlibrary_near_duplicate = false\n");
-    assert!(of_metric(&findings, "library_duplicate").is_empty());
-    assert!(cache_entries(&c.cache).is_empty());
+    assert_eq!(
+        of_metric(&findings, "library_duplicate"),
+        [] as [deadhead_core::Finding; 0]
+    );
+    assert_eq!(cache_entries(&c.cache), [] as [std::string::String; 0]);
 }
 
 #[test]
@@ -422,7 +434,10 @@ fn an_edited_copy_of_a_library_function_is_a_near_duplicate() {
     );
     let findings = c.scan();
     // One added statement changes the shape, so the exact join misses it entirely.
-    assert!(of_metric(&findings, "library_duplicate").is_empty());
+    assert_eq!(
+        of_metric(&findings, "library_duplicate"),
+        [] as [deadhead_core::Finding; 0]
+    );
     let hit = only(of_metric(&findings, "library_near_duplicate"));
     assert_eq!(hit.kind, FindingKind::Flag);
     // Never `High`, whatever the evidence: it proposes and never gates.
@@ -438,9 +453,15 @@ fn an_edited_copy_of_a_library_function_is_a_near_duplicate() {
     )
     .unwrap()
     .findings;
-    assert!(of_metric(&gated, "library_near_duplicate").is_empty());
+    assert_eq!(
+        of_metric(&gated, "library_near_duplicate"),
+        [] as [deadhead_core::Finding; 0]
+    );
     let off = c.scan_with("[rules]\nlibrary_near_duplicate = false\n");
-    assert!(of_metric(&off, "library_near_duplicate").is_empty());
+    assert_eq!(
+        of_metric(&off, "library_near_duplicate"),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]
@@ -451,7 +472,10 @@ fn an_exact_library_match_is_not_reported_again_as_a_near_duplicate() {
     );
     let findings = c.scan();
     assert_eq!(of_metric(&findings, "library_duplicate").len(), 1);
-    assert!(of_metric(&findings, "library_near_duplicate").is_empty());
+    assert_eq!(
+        of_metric(&findings, "library_near_duplicate"),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 const ANCHOR_GRAIN: &str = "[clones]\nlibrary_anchor_grain = true\n";
@@ -493,7 +517,10 @@ fn a_unit_matched_whole_reports_its_near_matches_when_the_exact_pass_is_off() {
     );
     for config in ["", ANCHOR_GRAIN] {
         let findings = c.scan_with(&format!("{config}[rules]\nlibrary_duplicate = false\n"));
-        assert!(of_metric(&findings, "library_duplicate").is_empty());
+        assert_eq!(
+            of_metric(&findings, "library_duplicate"),
+            [] as [deadhead_core::Finding; 0]
+        );
         let near = only(of_metric(&findings, "library_near_duplicate"));
         let label = &near.locations[0].label;
         assert!(label.contains("dep.partition public"), "{config}: {label}");
@@ -509,7 +536,10 @@ fn the_anchor_grain_finds_an_edited_copy_inside_a_larger_function() {
         &[("parse.jl", &nested_chain("read_header", 9, 40))],
         &[("Dep.jl", &dep_partition(8))],
     );
-    assert!(of_metric(&c.scan(), "library_near_duplicate").is_empty());
+    assert_eq!(
+        of_metric(&c.scan(), "library_near_duplicate"),
+        [] as [deadhead_core::Finding; 0]
+    );
     let hit = only(of_metric(
         &c.scan_with(ANCHOR_GRAIN),
         "library_near_duplicate",
@@ -545,8 +575,14 @@ fn a_dissimilar_project_function_matches_no_library_function() {
         &[("Dep.jl", &dep_partition(8))],
     );
     let findings = c.scan();
-    assert!(of_metric(&findings, "library_near_duplicate").is_empty());
-    assert!(of_metric(&findings, "library_duplicate").is_empty());
+    assert_eq!(
+        of_metric(&findings, "library_near_duplicate"),
+        [] as [deadhead_core::Finding; 0]
+    );
+    assert_eq!(
+        of_metric(&findings, "library_duplicate"),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 // Both library passes fan out over files and pairs, so the report must not depend on the

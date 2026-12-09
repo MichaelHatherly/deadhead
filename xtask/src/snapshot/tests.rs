@@ -84,5 +84,5 @@ fn diff_names_each_moved_count_and_a_moved_corpus() {
             "zod: corpus at fed where the snapshot read nothing",
         ]
     );
-    assert!(diff(&was, &was).is_empty());
+    assert_eq!(diff(&was, &was), [] as [std::string::String; 0]);
 }

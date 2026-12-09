@@ -403,8 +403,7 @@ impl PatternIndex {
     pub fn hits(&self, rule: &str) -> Vec<NodeId> {
         self.buckets
             .get(rule)
-            .map(|b| b.reported().collect())
-            .unwrap_or_default()
+            .map_or_default(|b| b.reported().collect())
     }
 
     pub fn bucket(&self, rule: &str) -> Option<&PatternBucket> {

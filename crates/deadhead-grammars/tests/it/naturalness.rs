@@ -126,7 +126,10 @@ fn the_cache_lowers_entropy_for_a_file_local_idiom() {
 fn cluster_unnatural_guards_a_thin_corpus() {
     let files = digest(&[("julia", "f.jl", "function f()\n    1\nend\n")]);
     let reading = UnnaturalReading::new((400, 500), 0.95);
-    assert!(cluster_unnatural(&files, &reading).is_empty());
+    assert_eq!(
+        cluster_unnatural(&files, &reading),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]
@@ -134,7 +137,7 @@ fn cluster_unnatural_ranks_the_odd_function_out_first() {
     let src = format!("{}\n{ODD}\n", common());
     let files = digest(&[("julia", "c.jl", &src)]);
     let found = cluster_unnatural(&files, &reading_all(0.9));
-    assert!(!found.is_empty());
+    assert_ne!(found, [] as [deadhead_core::Finding; 0]);
     assert_eq!(found[0].metric, "unnatural");
     assert_eq!(found[0].kind, FindingKind::Scalar);
     assert_eq!(found[0].locations[0].unit, "odd");
@@ -168,7 +171,10 @@ fn cluster_unnatural_leaves_a_function_under_the_token_floor_unscored() {
         "    while xs\n        try\n            break\n        catch\n        end\n    end\n";
     let short = format!("{}\nfunction odd(xs)\n{looped}end\n", common());
     let files = digest(&[("julia", "c.jl", &short)]);
-    assert!(cluster_unnatural(&files, &reading).is_empty());
+    assert_eq!(
+        cluster_unnatural(&files, &reading),
+        [] as [deadhead_core::Finding; 0]
+    );
 
     // The same structure at length is scored, and ranks alone.
     let long = format!("{}\nfunction odd(xs)\n{}end\n", common(), looped.repeat(4));

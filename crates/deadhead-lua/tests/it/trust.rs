@@ -164,8 +164,8 @@ fn a_trusted_script_runs_until_it_changes() {
     world.trust_repo();
     let analysis = world.scan();
     assert_eq!(todo_findings(&analysis), 1);
-    assert!(skipped_warnings(&analysis).is_empty());
-    assert!(analysis.findings.skipped_scripts().is_empty());
+    assert_eq!(skipped_warnings(&analysis), [] as [std::string::String; 0]);
+    assert_eq!(analysis.findings.skipped_scripts(), []);
 
     fs::write(
         world.repo().join("lint/todo.lua"),
@@ -184,7 +184,10 @@ fn a_trusted_script_runs_until_it_changes() {
         0,
         "FIXME finds no TODO comment"
     );
-    assert!(skipped_warnings(&world.scan()).is_empty());
+    assert_eq!(
+        skipped_warnings(&world.scan()),
+        [] as [std::string::String; 0]
+    );
 }
 
 const OPT_IN: &str = "trusted for this run by --trust-repo";
@@ -203,7 +206,7 @@ fn an_opt_in_runs_repo_scripts_for_one_run_without_recording_them() {
     );
     let analysis = world.scan_with(opted);
     assert_eq!(todo_findings(&analysis), 1);
-    assert!(analysis.findings.skipped_scripts().is_empty());
+    assert_eq!(analysis.findings.skipped_scripts(), []);
     let listed = analysis.findings.opted_in_scripts();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].rule, "todo_left");
@@ -237,10 +240,10 @@ fn an_opt_in_leaves_trusted_scripts_as_they_were() {
     world.trust_repo();
     let trusted = world.scan_with(world.trust().with_opt_in(OPT_IN));
     assert_eq!(todo_findings(&trusted), 1);
-    assert!(trusted.findings.opted_in_scripts().is_empty());
+    assert_eq!(trusted.findings.opted_in_scripts(), []);
     let global = World::new("", Some(TODO_TOML));
     let analysis = global.scan_with(global.trust().with_opt_in(OPT_IN));
-    assert!(analysis.findings.opted_in_scripts().is_empty());
+    assert_eq!(analysis.findings.opted_in_scripts(), []);
     assert!(analysis.warnings.is_empty(), "{:?}", analysis.warnings);
 }
 

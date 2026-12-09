@@ -179,7 +179,10 @@ fn incoherent_package_runs_only_when_the_config_enables_it() {
     }
     write(&root.join("mod.jl"), &includes);
 
-    assert!(hits(&root, ConfigChoice::Given(Config::default())).is_empty());
+    assert_eq!(
+        hits(&root, ConfigChoice::Given(Config::default())),
+        [] as [deadhead_core::Finding; 0]
+    );
 
     let toml = dir.path().join("on.toml");
     write(&toml, "[rules]\nincoherent_package = true\n");

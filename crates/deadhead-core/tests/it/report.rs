@@ -314,8 +314,8 @@ fn opted_in_scripts_stay_with_every_view_of_the_findings() {
 fn findings_without_skipped_scripts_read_as_none() {
     let text = r#"{"schema": 3, "findings": [], "unmatched": []}"#;
     let fs: Findings = serde_json::from_str(text).unwrap();
-    assert!(fs.skipped_scripts().is_empty());
-    assert!(fs.opted_in_scripts().is_empty());
+    assert_eq!(fs.skipped_scripts(), []);
+    assert_eq!(fs.opted_in_scripts(), []);
 }
 
 // An agent reads the error floor first: high, then warn, then what its rank alone fired,

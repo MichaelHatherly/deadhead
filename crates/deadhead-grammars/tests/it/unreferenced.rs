@@ -42,26 +42,30 @@ fn set(items: &[(&str, &str)]) -> BTreeSet<(String, String)> {
 // `entry` is public; it calls `helper` within the file, so neither is flagged.
 #[test]
 fn unreferenced_leaves_a_privately_called_helper_alone() {
-    assert!(
+    assert_eq!(
         unreferenced(&[(
             "julia",
             "a.jl",
             "export entry\nentry() = helper()\nhelper() = 1\n"
-        )])
-        .is_empty()
+        )]),
+        [] as [deadhead_core::Finding; 0]
     );
 }
 
 // Declared public, so a root: nothing inside the corpus need reference it.
 #[test]
 fn unreferenced_leaves_a_public_definition_with_no_caller_alone() {
-    assert!(unreferenced(&[("julia", "a.jl", "export lonely\nlonely() = 1\n")]).is_empty());
+    assert_eq!(
+        unreferenced(&[("julia", "a.jl", "export lonely\nlonely() = 1\n")]),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]
 fn unreferenced_leaves_an_exported_typescript_type_alias_alone() {
-    assert!(
-        unreferenced(&[("typescript", "a.ts", "export type Row = { a: number };\n")]).is_empty()
+    assert_eq!(
+        unreferenced(&[("typescript", "a.ts", "export type Row = { a: number };\n")]),
+        [] as [deadhead_core::Finding; 0]
     );
 }
 
@@ -243,7 +247,10 @@ fn unreferenced_does_not_read_a_field_access_as_a_bare_reference() {
 // The bare `main()` runs unconditionally, so `main` is a root; `work` is reached through it.
 #[test]
 fn unreferenced_leaves_a_definition_reached_from_top_level_code_alone() {
-    assert!(unreferenced(&[("julia", "a.jl", "main()\nmain() = work()\nwork() = 1\n")]).is_empty());
+    assert_eq!(
+        unreferenced(&[("julia", "a.jl", "main()\nmain() = work()\nwork() = 1\n")]),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 #[test]
@@ -260,13 +267,13 @@ fn unreferenced_respects_deadhead_ignore() {
 // Name resolution cannot tell overloads apart, so reaching one reaches all.
 #[test]
 fn unreferenced_keeps_every_overload_of_a_referenced_name_alive() {
-    assert!(
+    assert_eq!(
         unreferenced(&[(
             "julia",
             "a.jl",
             "export entry\nentry() = render(1)\nrender(x::Int) = 1\nrender(x::String) = 2\n"
-        )])
-        .is_empty()
+        )]),
+        [] as [deadhead_core::Finding; 0]
     );
 }
 
@@ -296,13 +303,13 @@ fn unreferenced_keeps_a_method_defined_in_another_file_of_the_module_alive() {
 // A route macro registers `handler`, so it roots the search, and `helper` lives through it.
 #[test]
 fn unreferenced_roots_a_macro_consumed_definition() {
-    assert!(
+    assert_eq!(
         unreferenced(&[(
             "julia",
             "a.jl",
             "@GET \"/x\" function handler(req)\n    helper()\nend\nhelper() = 1\n"
-        )])
-        .is_empty()
+        )]),
+        [] as [deadhead_core::Finding; 0]
     );
 }
 
@@ -591,7 +598,7 @@ fn unreferenced_reads_a_php_private_method_as_private() {
 // The `:package` linkage resolves `Helper` without an import.
 #[test]
 fn unreferenced_resolves_a_java_class_across_its_package() {
-    assert!(
+    assert_eq!(
         unreferenced(&[
             (
                 "java",
@@ -603,8 +610,8 @@ fn unreferenced_resolves_a_java_class_across_its_package() {
                 "p/Helper.java",
                 "package p;\nclass Helper { public int work() { return 1; } }\n"
             ),
-        ])
-        .is_empty()
+        ]),
+        [] as [deadhead_core::Finding; 0]
     );
 }
 

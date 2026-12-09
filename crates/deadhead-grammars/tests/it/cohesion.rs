@@ -87,7 +87,10 @@ fn low_cohesion_passes_a_cohesive_file() {
 #[test]
 fn low_cohesion_ubiquity_drop_separates_concerns_sharing_a_utility() {
     let src = "const FOO = 1\nha(x) = x + FOO\na1(p) = ha(p) + FOO\nhb(y) = y + FOO\nb1(q) = hb(q) + FOO\n";
-    assert!(low_cohesion_at("julia", "c.jl", src, 1.0).is_empty());
+    assert_eq!(
+        low_cohesion_at("julia", "c.jl", src, 1.0),
+        [] as [deadhead_core::Finding; 0]
+    );
     let dropped = low_cohesion_at("julia", "c.jl", src, 0.5);
     assert_eq!(dropped.len(), 1);
     assert_eq!(dropped[0].value, Some(2));
@@ -105,7 +108,10 @@ fn low_cohesion_respects_deadhead_ignore_file() {
 // are three components here and no scattering (see `scattered.rs`).
 #[test]
 fn low_cohesion_flags_a_bag_of_independent_functions() {
-    assert!(!low_cohesion("julia", "c.jl", "p() = 1\nq() = 2\nr() = 3\n").is_empty());
+    assert_ne!(
+        low_cohesion("julia", "c.jl", "p() = 1\nq() = 2\nr() = 3\n"),
+        [] as [deadhead_core::Finding; 0]
+    );
 }
 
 /// A `src/util.ts` of four unrelated helpers in 24 lines.
@@ -152,7 +158,10 @@ fn low_cohesion_by_default(path: &str, src: &str) -> Vec<Finding> {
 #[test]
 fn low_cohesion_skips_a_small_helper_file() {
     assert_eq!(UTIL_TS.lines().count(), 24);
-    assert!(low_cohesion_by_default("src/util.ts", UTIL_TS).is_empty());
+    assert_eq!(
+        low_cohesion_by_default("src/util.ts", UTIL_TS),
+        [] as [deadhead_core::Finding; 0]
+    );
     // The floor is all that withholds it: without one it reads four groups.
     let unfloored = low_cohesion_with(
         "typescript",
@@ -217,6 +226,6 @@ fn low_cohesion_floor_reads_units_and_lines_apart() {
     };
     let at = |floor: &CohesionFloor| low_cohesion_with("julia", "c.jl", bag, 1.0, (2, 3), floor);
     assert_eq!(at(&units_only).len(), 1);
-    assert!(at(&lines_only).is_empty());
-    assert!(at(&five_units).is_empty());
+    assert_eq!(at(&lines_only), [] as [deadhead_core::Finding; 0]);
+    assert_eq!(at(&five_units), [] as [deadhead_core::Finding; 0]);
 }

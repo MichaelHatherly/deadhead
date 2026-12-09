@@ -218,7 +218,7 @@ fn divisible_package_stays_silent_on_an_entangled_directory() {
         cross: 4,
         ..sizes(&[8, 8, 8])
     };
-    assert!(divisible(&spec).is_empty());
+    assert_eq!(divisible(&spec), [] as [deadhead_core::Finding; 0]);
     let (_, paths, fg) = corpus(&layout("pkg", &spec, "mod.jl"));
     let reading = read_divisible(&paths, &fg, "pkg").unwrap();
     let warn = f64::from(u32::try_from(default_band().0).unwrap());

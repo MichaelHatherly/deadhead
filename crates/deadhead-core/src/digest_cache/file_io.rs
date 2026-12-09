@@ -115,6 +115,6 @@ mod tests {
     fn an_empty_buffer_takes_no_step() {
         let (result, calls) = run(0, &[]);
         assert!(result.is_ok());
-        assert!(calls.is_empty());
+        assert_eq!(calls, [] as [(usize, u64); 0]);
     }
 }

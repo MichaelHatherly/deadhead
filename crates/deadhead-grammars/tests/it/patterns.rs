@@ -143,17 +143,20 @@ fn structure_eq_compares_trees_not_spelling() {
     assert_eq!(lines("julia", respelled, "hit", q), [1]);
     // A renamed operand is a different condition: leaf text is compared.
     let renamed = "if x > 0\n    a()\nelseif y > 0\n    b()\nend\n";
-    assert!(lines("julia", renamed, "hit", q).is_empty());
+    assert_eq!(lines("julia", renamed, "hit", q), [] as [usize; 0]);
     // A different operator differs in an anonymous token, so anonymous children count.
     let operator = "if x > 0\n    a()\nelseif x >= 0\n    b()\nend\n";
-    assert!(lines("julia", operator, "hit", q).is_empty());
+    assert_eq!(lines("julia", operator, "hit", q), [] as [usize; 0]);
 }
 
 #[test]
 fn not_structure_eq_is_the_negation() {
     let q =
         "((if_statement . (_) @_a (elseif_clause . (_) @_b)) @hit (#not-structure-eq? @_a @_b))";
-    assert!(lines("julia", "if x > 0\n a()\nelseif x>0\n b()\nend\n", "hit", q).is_empty());
+    assert_eq!(
+        lines("julia", "if x > 0\n a()\nelseif x>0\n b()\nend\n", "hit", q),
+        [] as [usize; 0]
+    );
     assert_eq!(
         lines(
             "julia",
@@ -337,9 +340,18 @@ fn any_eq_compares_two_captures() {
 #[test]
 fn is_and_is_not_read_node_properties() {
     let src = "int x;";
-    assert!(texts("c", src, "hit", "((identifier) @hit (#is? missing))").is_empty());
-    assert!(texts("c", src, "hit", "((identifier) @hit (#is? extra))").is_empty());
-    assert!(texts("c", src, "hit", "((identifier) @hit (#is-not? named))").is_empty());
+    assert_eq!(
+        texts("c", src, "hit", "((identifier) @hit (#is? missing))"),
+        [] as [std::string::String; 0]
+    );
+    assert_eq!(
+        texts("c", src, "hit", "((identifier) @hit (#is? extra))"),
+        [] as [std::string::String; 0]
+    );
+    assert_eq!(
+        texts("c", src, "hit", "((identifier) @hit (#is-not? named))"),
+        [] as [std::string::String; 0]
+    );
     assert_eq!(
         texts("c", src, "hit", "((identifier) @hit (#is-not? missing))"),
         ["x"]
@@ -488,7 +500,7 @@ fn a_helper_capture_never_becomes_a_rule() {
     let src = "a() = print(\"x\")\nb() = log(\"y\")\n";
     let q = "((call_expression (identifier) @_n) @print_call (#eq? @_n \"print\"))\n";
     assert_eq!(lines("julia", src, "print_call", q), [1]);
-    assert!(lines("julia", src, "_n", q).is_empty());
+    assert_eq!(lines("julia", src, "_n", q), [] as [usize; 0]);
 }
 
 #[test]
@@ -618,7 +630,7 @@ fn a_repo_rule_shadows_even_where_it_matches_nothing() {
         "function f(x)\n    while x\n    end\nend\n",
         &[spec("shared")],
     );
-    assert!(index.hits("shared").is_empty());
+    assert_eq!(index.hits("shared"), [] as [deadhead_core::NodeId; 0]);
 }
 
 // --- rules in a scan ----------------------------------------------------------------
@@ -700,7 +712,10 @@ fn a_pattern_rule_toggles_off_through_rules() {
         &[("julia", ABSTRACT_FIELD)],
         &[("f.jl", "struct S\n    a::Any\nend\n")],
     );
-    assert!(metric_lines(&scan(root.path()), "abstract_field").is_empty());
+    assert_eq!(
+        metric_lines(&scan(root.path()), "abstract_field"),
+        [] as [usize; 0]
+    );
 }
 
 #[test]
@@ -747,7 +762,7 @@ fn a_guard_rule_still_reports_what_it_matches() {
         )],
     );
     let found = scan(root.path());
-    assert!(found.findings.unmatched().is_empty());
+    assert_eq!(found.findings.unmatched(), [] as [String; 0]);
     assert_eq!(metric_lines(&found, "no_loops"), [2]);
 }
 
@@ -758,7 +773,7 @@ fn a_rule_with_no_query_for_the_corpus_is_not_reported() {
         &[("python", "(pass_statement) @py_only\n")],
         &[("f.jl", "f(x) = x\n")],
     );
-    assert!(scan(root.path()).findings.unmatched().is_empty());
+    assert_eq!(scan(root.path()).findings.unmatched(), [] as [String; 0]);
 }
 
 #[test]
@@ -774,8 +789,11 @@ fn a_rule_matched_only_by_its_exclusion_still_counts_as_matched() {
         &[("f.jl", "try r() catch e; h(e) end\n")],
     );
     let found = scan(root.path());
-    assert!(found.findings.unmatched().is_empty());
-    assert!(metric_lines(&found, "empty_catch_binding").is_empty());
+    assert_eq!(found.findings.unmatched(), [] as [String; 0]);
+    assert_eq!(
+        metric_lines(&found, "empty_catch_binding"),
+        [] as [usize; 0]
+    );
 }
 
 #[test]
@@ -895,7 +913,7 @@ fn a_scalar_pattern_rule_with_no_matches_stays_ok() {
         &[("julia", "(while_statement) @loops\n")],
         &[("f.jl", "function f(x)\n    return x\nend\n")],
     );
-    assert!(metric_lines(&scan(root.path()), "loops").is_empty());
+    assert_eq!(metric_lines(&scan(root.path()), "loops"), [] as [usize; 0]);
 }
 
 #[test]
@@ -949,7 +967,7 @@ fn a_file_with_no_fragments_is_unchanged() {
     let src = "(identifier) @a\n((call_expression) @b (#eq? @b \"x\"))\n";
     let expanded = expand_fragments(src, Path::new("p.scm")).unwrap();
     assert_eq!(expanded.text(), src);
-    assert!(expanded.spans().is_empty());
+    assert_eq!(expanded.spans(), []);
 }
 
 #[test]

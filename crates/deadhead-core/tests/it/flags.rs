@@ -486,7 +486,7 @@ fn trivial_wrappers_julia() {
 fn a_top_level_binding_is_not_an_unused_local() {
     // `spare` is bound at top level and never read: `unreferenced`'s question.
     let i = julia("used = 1\nspare = 2\nprintln(used)\n");
-    assert!(!i.index.units().is_empty());
+    assert_ne!(i.index.units(), []);
     assert_eq!(i.hits(unused_locals), 0);
     assert_eq!(i.hits(unused_parameters), 0);
 }

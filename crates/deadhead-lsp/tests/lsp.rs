@@ -362,7 +362,7 @@ fn files_created_and_deleted_on_disk_publish_and_clear() {
     client.watched(&[(&b, 3)]);
     client.publishes.clear();
     client.updated();
-    assert!(client.on(&b).is_empty());
+    assert_eq!(client.on(&b), []);
     assert!(client.publishes.contains(&uri(&b).as_str().to_owned()));
     assert!(
         !client.publishes.contains(&uri(&c).as_str().to_owned()),
@@ -471,7 +471,7 @@ fn an_untrusted_script_is_reported_until_the_store_trusts_it() {
     store.save(&world.path("trust.toml")).unwrap();
     client.watched(&[(&world.path("trust.toml"), 2)]);
     client.updated();
-    assert!(client.on(&toml).is_empty());
+    assert_eq!(client.on(&toml), []);
     assert_eq!(client.count(&world.path("src/a.jl"), "todo_left"), 1);
     client.shutdown();
 }

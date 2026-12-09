@@ -602,7 +602,7 @@ fn cli_warns_on_a_subdirectory_config_it_passes_over() {
     assert!(stderr.contains("--config"), "{stderr}");
     let flag = format!("--config={}", ignored.display());
     let out = cli.run(&["check", &flag, s(&src)]);
-    assert!(String::from_utf8(out.stderr).unwrap().is_empty());
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
 }
 
 // A bare file name has an empty parent, which names no directory to search from; the
@@ -998,7 +998,10 @@ fn cli_skips_untrusted_repo_scripts_and_lists_them_in_every_format() {
     }
     let doc = json_doc(&out.stdout);
     assert_eq!(skipped_rules(&doc), ["decisions", "todo_left"]);
-    assert!(of_metric(&json_findings(&out.stdout), "todo_left").is_empty());
+    assert_eq!(
+        of_metric(&json_findings(&out.stdout), "todo_left"),
+        [] as [&serde_json::Value; 0]
+    );
 
     let text = cli.stdout(&["check", s(&src)]);
     assert!(text.contains("script rule(s) skipped"), "{text}");
@@ -1047,7 +1050,10 @@ fn cli_trust_runs_repo_scripts_until_they_change() {
 
     let out = cli.run(&["check", "--format", "json", s(&src)]);
     assert!(String::from_utf8_lossy(&out.stderr).is_empty());
-    assert!(skipped_rules(&json_doc(&out.stdout)).is_empty());
+    assert_eq!(
+        skipped_rules(&json_doc(&out.stdout)),
+        [] as [std::string::String; 0]
+    );
     assert_eq!(of_metric(&json_findings(&out.stdout), "todo_left").len(), 1);
     assert!(
         !cli.stdout(&["config", "show", s(&root)])
@@ -1124,7 +1130,7 @@ fn cli_trust_repo_runs_repo_scripts_for_one_run() {
         let json = run(&["check", "--format", "json"]);
         let doc = json_doc(&json.stdout);
         assert_eq!(opted_in_rules(&doc), ["decisions", "todo_left"]);
-        assert!(skipped_rules(&doc).is_empty());
+        assert_eq!(skipped_rules(&doc), [] as [std::string::String; 0]);
         assert_eq!(
             of_metric(&json_findings(&json.stdout), "todo_left").len(),
             1
@@ -1181,7 +1187,10 @@ fn cli_runs_user_global_scripts_untrusted() {
     .unwrap();
     let out = cli.run(&["check", "--format", "json", s(&root.join("src"))]);
     assert!(String::from_utf8_lossy(&out.stderr).is_empty());
-    assert!(skipped_rules(&json_doc(&out.stdout)).is_empty());
+    assert_eq!(
+        skipped_rules(&json_doc(&out.stdout)),
+        [] as [std::string::String; 0]
+    );
     assert_eq!(of_metric(&json_findings(&out.stdout), "todo_left").len(), 1);
     let trusted = cli.stdout(&["trust", s(&root)]);
     assert!(trusted.contains("no repository scripts"), "{trusted}");
@@ -1255,7 +1264,7 @@ fn cli_cache_info_and_clear() {
     );
     let cleared = cli.stdout(&["cache", "clear"]);
     assert!(cleared.contains("removed 7 entries"), "{cleared}");
-    assert!(packs(&cli).is_empty());
+    assert_eq!(packs(&cli), [] as [std::path::PathBuf; 0]);
     assert!(cli.stdout(&["cache", "info"]).contains("0 entries"));
 }
 
@@ -1474,7 +1483,10 @@ fn cli_runs_lua_predicates_in_pattern_rules() {
     assert!(out.status.success());
     let doc = json_doc(&out.stdout);
     assert_eq!(skipped_rules(&doc), ["arg_name", "in_call"]);
-    assert!(of_metric(&json_findings(&out.stdout), "arg_name").is_empty());
+    assert_eq!(
+        of_metric(&json_findings(&out.stdout), "arg_name"),
+        [] as [&serde_json::Value; 0]
+    );
 
     let cli = Cli::trusting(&root);
     let out = cli.run(&["patterns", "test", s(&root)]);
