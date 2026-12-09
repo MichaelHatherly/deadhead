@@ -168,6 +168,10 @@ fn make_executable(dest: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "matches the unix `make_executable`, which can fail"
+)]
 fn make_executable(_dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
