@@ -127,6 +127,20 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      - name: "Install uv"
+        uses: "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951"
+        if: "${{ contains(join(matrix.targets, ','), 'linux') }}"
+        with:
+          "version": "0.13.13"
+      - name: "Install cargo-zigbuild"
+        if: "${{ contains(join(matrix.targets, ','), 'linux') }}"
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/zigbuild"
+          uv pip install --python "$RUNNER_TEMP/zigbuild" cargo-zigbuild==0.24.1 ziglang==0.16.0
+          echo "$RUNNER_TEMP/zigbuild/bin" >> "$GITHUB_PATH"
+      - name: "Link libunwind into LuaJIT's Linux build"
+        if: "${{ contains(join(matrix.targets, ','), 'linux') }}"
+        run: "echo \"TARGET_LIBS=-lunwind\" >> \"$GITHUB_ENV\""
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest

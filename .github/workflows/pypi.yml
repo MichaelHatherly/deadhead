@@ -22,8 +22,8 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64, manylinux: auto }
           - { os: ubuntu-24.04-arm, target: aarch64, manylinux: auto }
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, manylinux: musllinux_1_2 }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, manylinux: musllinux_1_2 }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, manylinux: musllinux_1_2, zig: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, manylinux: musllinux_1_2, zig: true }
           - { os: macos-15-intel, target: x86_64 }
           - { os: macos-latest, target: aarch64 }
           - { os: windows-latest, target: x64 }
@@ -31,22 +31,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: matrix.zig
+        with:
+          version: "0.13.13"
+      # The musl wheels build on the host with zig, as the release archives do. The venv first
+      # on PATH serves maturin-action's `python3 -m pip` calls, which need the seeded pip, and
+      # pins the ziglang its own unpinned install would pick.
+      - name: Install zig
+        if: matrix.zig
+        run: |
+          uv venv --seed --python 3.12 "$RUNNER_TEMP/zig"
+          uv pip install --python "$RUNNER_TEMP/zig" ziglang==0.16.0
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        # zig leaves the unwinder out of LuaJIT's `luajit` executable; LuaJIT's `make -e` reads
+        # TARGET_LIBS. The step env reaches the host build, which before-script-linux would not.
+        env:
+          TARGET_LIBS: ${{ matrix.zig && '-lunwind' || '' }}
         with:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
-          args: --release --out dist
-          # The musl images export TARGET_AR as a bare `ar`, which luajit-src takes as the
-          # full archive command, dropping its `rcus` flags. Hand it to cc as AR_<target>.
-          # LuaJIT on aarch64 calls libgcc's `__clear_cache`, which Rust's musl link omits.
-          before-script-linux: |
-            if [ -n "${TARGET_AR:-}" ]; then
-              export "AR_${CARGO_BUILD_TARGET//-/_}=$TARGET_AR"
-              unset TARGET_AR
-            fi
-            if [ "${CARGO_BUILD_TARGET:-}" = aarch64-unknown-linux-musl ]; then
-              export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS:-} -C link-arg=-lgcc"
-            fi
+          args: --release --out dist${{ matrix.zig && ' --zig' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheel-${{ matrix.os }}-${{ matrix.target }}

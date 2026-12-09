@@ -30,8 +30,7 @@ version tag is pushed.
 4. Optionally run `dist build --artifacts=local` to build the host's archives under
    `target/distrib/`.
 5. Commit the bump, then tag it with the version, for example `git tag v0.2.0`.
-6. Push the commit and the tag. The `Release` workflow builds every target on a native
-   runner, then creates the GitHub release with the archives and checksums. The `PyPI`
+6. Push the commit and the tag. The `Release` workflow builds every target, then creates the GitHub release with the archives and checksums. The `PyPI`
    workflow builds a wheel per target plus an sdist and uploads them.
 
 Running the `PyPI` workflow by hand builds every wheel without uploading, which checks the
@@ -48,38 +47,39 @@ SHA, as `ci.yml` does.
 
 ## Targets
 
-| Target | Runner |
-| --- | --- |
-| `aarch64-apple-darwin` | `macos-latest` |
-| `x86_64-apple-darwin` | `macos-15-intel` |
-| `x86_64-unknown-linux-gnu` | `ubuntu-latest` |
-| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` |
-| `x86_64-pc-windows-msvc` | `windows-latest` |
+| Target | Runner | Build |
+| --- | --- | --- |
+| `aarch64-apple-darwin` | `macos-latest` | native |
+| `x86_64-apple-darwin` | `macos-15-intel` | native |
+| `aarch64-unknown-linux-gnu` | `macos-latest` | cargo-zigbuild |
+| `x86_64-unknown-linux-gnu` | `macos-latest` | cargo-zigbuild |
+| `aarch64-unknown-linux-musl` | `macos-latest` | cargo-zigbuild |
+| `x86_64-unknown-linux-musl` | `macos-latest` | cargo-zigbuild |
+| `x86_64-pc-windows-msvc` | `windows-latest` | native |
 
-Each target builds natively on its own runner, so the release never cross-compiles. The
-`[dist.github-custom-runners]` table in `dist-workspace.toml` assigns them.
+The `[dist.github-custom-runners]` table in `dist-workspace.toml` assigns the runners. dist
+cross-compiles to Linux from macOS with cargo-zigbuild. On a Linux runner it would build the
+musl target of the runner's own architecture with Ubuntu's `musl-gcc`, which links LuaJIT's
+`luajit` executable against the host glibc's `libgcc_eh` and fails.
 
-A gnu binary needs at least the glibc of the runner that built it: 2.39 on `ubuntu-24.04-arm`,
-and whatever image `ubuntu-latest` names at release time. dist has no setting that lowers that
-floor for a native build.
+`.github/build-setup.yml` runs before each Linux build. It installs pinned cargo-zigbuild and
+zig into a venv, and sets `TARGET_LIBS=-lunwind`: zig leaves the unwinder out when it links
+LuaJIT's `luajit` executable, and luajit-src runs LuaJIT's `make -e`, which reads the variable.
 
-The GitHub release ships no musl archive. On a runner, Ubuntu's `musl-gcc` links LuaJIT's
-`luajit` executable against the host's glibc `libgcc_eh`, which fails. The PyPI workflow
-builds musllinux wheels in the `rust-musl-cross` images instead, so a musl system installs
-deadhead from PyPI.
+The gnu binaries need glibc 2.30 or later, set by the symbols they use. The musl binaries
+are static.
 
 ## Local cross-build check
 
 [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) builds the Linux targets from a
-Mac, which catches a vendored C dependency that fails on one of them before CI does. It needs
-`zig` on `PATH` and the targets installed with `rustup target add`:
+Mac, which catches a vendored C dependency that fails on one of them before CI does. Put `zig`
+on `PATH`, add the targets with `rustup target add`, and set `TARGET_LIBS=-lunwind` as the
+release build does:
 
 ```bash
 cargo install cargo-zigbuild --locked
-cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.17 -p deadhead
-cargo zigbuild --release --locked --target aarch64-unknown-linux-musl -p deadhead
+TARGET_LIBS=-lunwind cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu -p deadhead
+TARGET_LIBS=-lunwind cargo zigbuild --release --locked --target aarch64-unknown-linux-musl -p deadhead
 ```
 
-The `.2.17` suffix links against glibc 2.17 and checks that the code needs nothing newer.
-It is a smoke check only; the release archives come from the CI runners. zigbuild cannot
-target MSVC, so the Windows build is checked in CI alone.
+zigbuild cannot target MSVC, so the Windows build is checked in CI alone.
