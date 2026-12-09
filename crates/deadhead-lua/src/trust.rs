@@ -187,7 +187,7 @@ impl TrustStore {
     /// Drops everything recorded under `root`, which is resolved first. Returns whether
     /// there was anything.
     pub fn untrust(&mut self, root: &Path) -> bool {
-        let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+        let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_owned());
         self.roots.remove(&root).is_some()
     }
 
@@ -205,7 +205,7 @@ impl TrustStore {
 /// A script's root, the canonical directory of the config declaring it, and its key there.
 fn locate(spec: &ScriptSpec) -> Result<(PathBuf, String), TrustError> {
     let resolve = |path: &Path| {
-        fs::canonicalize(path).map_err(|error| TrustError::Resolve {
+        dunce::canonicalize(path).map_err(|error| TrustError::Resolve {
             path: path.to_owned(),
             error,
         })
@@ -310,7 +310,7 @@ impl Trust {
 fn trust_command(origin: &Path) -> String {
     if origin.file_name() == Some(OsStr::new(".deadhead.toml")) {
         let dir = config_dir(origin);
-        let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned());
+        let dir = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_owned());
         format!("deadhead trust {}", dir.display())
     } else {
         format!("deadhead trust --config {}", origin.display())

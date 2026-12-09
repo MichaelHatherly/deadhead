@@ -2,7 +2,6 @@
 //! touch them. A scan without a base has no scope and keeps every finding.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Component, Path};
 
 use crate::analyze::{AnalyzeError, AnalyzeRequest};
@@ -43,7 +42,7 @@ impl Scope {
         let rels = files
             .iter()
             .map(|f| {
-                let rel = fs::canonicalize(f.path())
+                let rel = dunce::canonicalize(f.path())
                     .ok()
                     .and_then(|p| repo_relative(&p, toplevel));
                 (f.path().to_string_lossy().into_owned(), rel)

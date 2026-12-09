@@ -628,7 +628,7 @@ fn a_library_that_is_the_scanned_corpus_says_so() {
 impl Corpus {
     /// A scan under `config` diff-scoped to `ranges`, relative to the project root.
     fn scan_scoped(&self, config: &str, ranges: &[(&str, LineRange)]) -> Findings {
-        let proj = std::fs::canonicalize(&self.proj).unwrap();
+        let proj = dunce::canonicalize(&self.proj).unwrap();
         let repo = crate::support::scoped::StubRepository::new(&proj, ranges);
         let req = AnalyzeRequest {
             base: Some("HEAD".into()),

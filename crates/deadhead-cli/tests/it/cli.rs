@@ -413,7 +413,8 @@ fn patterns_test_checks_rules_against_their_fixtures() {
         text.ends_with(":1  loop_rule  matched but not expected\n1 pattern fixture failure(s)\n"),
         "{text}"
     );
-    assert!(text.starts_with(s(&fixture)), "{text}");
+    let fixture = fixture.to_string_lossy().replace('\\', "/");
+    assert!(text.starts_with(&fixture), "{text}");
 }
 
 #[test]
@@ -515,13 +516,14 @@ fn cli_lists_a_generated_file_as_skipped() {
     .unwrap();
     let generated = dir.path().join("gen.jl");
     let text = cli.stdout(&["check", s(dir.path())]);
-    let line = format!("  {}: generated, marked on line 1", generated.display());
+    let generated = generated.to_string_lossy().replace('\\', "/");
+    let line = format!("  {generated}: generated, marked on line 1");
     assert!(text.contains(&line), "{text}");
     let json: serde_json::Value =
         serde_json::from_str(&cli.stdout(&["check", "--format", "json", s(dir.path())])).unwrap();
     assert_eq!(
         json["skipped_files"],
-        serde_json::json!([{"path": s(&generated), "reason": "generated_marker", "line": 1}])
+        serde_json::json!([{"path": generated, "reason": "generated_marker", "line": 1}])
     );
     let github = cli.stdout(&["check", "--format", "github", s(dir.path())]);
     assert!(github.contains("::notice file="), "{github}");
@@ -542,8 +544,9 @@ fn cli_since_reports_nothing_inside_an_unchanged_submodule() {
     let (_guard, root, src) = gitrepo();
     fs::write(src.join("m.jl"), "f(x) = x\n").unwrap();
     let repo = git2::Repository::open(&root).unwrap();
-    let url = format!("file://{}", upstream.display());
-    let mut sub = repo.submodule(&url, Path::new("src/sub"), true).unwrap();
+    let mut sub = repo
+        .submodule(s(&upstream), Path::new("src/sub"), true)
+        .unwrap();
     sub.clone(None).unwrap();
     sub.add_finalize().unwrap();
     commit_all(&root, "add submodule");
@@ -984,7 +987,7 @@ fn skipped_rules(doc: &serde_json::Value) -> Vec<String> {
 #[test]
 fn cli_skips_untrusted_repo_scripts_and_lists_them_in_every_format() {
     let (_tmp, root) = scripted_repo(&[("a.jl", modsrc(&["f(1)"], "# TODO tidy\nf(x) = x\n"))]);
-    let canonical = fs::canonicalize(&root).unwrap();
+    let canonical = dunce::canonicalize(&root).unwrap();
     let command = format!("deadhead trust {}", canonical.display());
     let src = root.join("src");
     let cli = Cli::new();
@@ -1038,7 +1041,7 @@ fn cli_skips_untrusted_repo_scripts_and_lists_them_in_every_format() {
 #[test]
 fn cli_trust_runs_repo_scripts_until_they_change() {
     let (_tmp, root) = scripted_repo(&[("a.jl", modsrc(&["f(1)"], "# TODO tidy\nf(x) = x\n"))]);
-    let canonical = fs::canonicalize(&root).unwrap();
+    let canonical = dunce::canonicalize(&root).unwrap();
     let src = root.join("src");
     let cli = Cli::new();
     let trusted = cli.stdout(&["trust", s(&root.join("src"))]);
@@ -1207,7 +1210,7 @@ fn cached_corpus() -> TempDir {
 
 /// The environment's digest cache directory.
 fn digests_dir(cli: &Cli) -> std::path::PathBuf {
-    cli.home.path().join("cache/digests")
+    cli.home.path().join("cache").join("digests")
 }
 
 /// The pack files in the environment's digest cache.
@@ -1316,9 +1319,9 @@ fn lsp_frames(messages: &[serde_json::Value]) -> String {
 fn cli_lsp_serves_a_session_on_stdio() {
     let cli = Cli::new();
     let root = TempDir::new().unwrap();
-    let root = root.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(root.path()).unwrap();
     fs::write(root.join("b.jl"), "function g()\nend\n").unwrap();
-    let uri = format!("file://{}", root.display());
+    let uri = deadhead_lsp::path_to_uri(&root).as_str().to_owned();
     let input = lsp_frames(&[
         serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "capabilities": {},
@@ -1358,7 +1361,7 @@ fn cli_lsp_serves_a_session_on_stdio() {
 fn cli_mcp_serves_a_session_on_stdio() {
     let cli = Cli::new();
     let root = TempDir::new().unwrap();
-    let root = root.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(root.path()).unwrap();
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/b.jl"), "function g()\nend\n").unwrap();
     let messages = [
@@ -1419,7 +1422,8 @@ fn cli_mcp_names_why_a_root_cannot_be_served_once() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("cannot serve"), "{stderr}");
-    assert_eq!(stderr.matches("No such file").count(), 1, "{stderr}");
+    let cause = fs::metadata(&root).unwrap_err().to_string();
+    assert_eq!(stderr.matches(&cause).count(), 1, "{stderr}");
 }
 
 /// `#in_call? @node`: some strict ancestor of the node is a call.

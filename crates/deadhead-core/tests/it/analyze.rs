@@ -411,7 +411,7 @@ impl Repository for StubRepository {
 #[test]
 fn analyze_with_base_scopes_to_changed_units() {
     let dir = TempDir::new().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     write(
         &root.join("src/m.jl"),
         &format!("function f(x)\n    x\nend\n{BUSY}{}", deepfn("deep")),
@@ -705,7 +705,7 @@ fn a_scripted_rule_runs_through_the_requests_host() {
         .filter(|f| f.metric == "root_rule")
         .map(|f| (f.locations[0].file.clone(), f.absolute, f.suppressed))
         .collect();
-    let file = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    let file = |name: &str| dir.path().join(name).to_string_lossy().replace('\\', "/");
     assert_eq!(
         found,
         [
@@ -751,7 +751,7 @@ fn a_scripted_corpus_pass_is_scored_and_suppressed_like_a_built_in() {
     };
     let analysis = analyze(&req, &TestGrammars::new()).unwrap();
     assert!(analysis.warnings.is_empty(), "{:?}", analysis.warnings);
-    let file = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    let file = |name: &str| dir.path().join(name).to_string_lossy().replace('\\', "/");
     let found: Vec<_> = analysis
         .findings
         .iter()

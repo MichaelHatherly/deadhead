@@ -21,6 +21,7 @@ deadhead-core = { path = "crates/deadhead-core" }
 deadhead-git = { path = "crates/deadhead-git" }
 deadhead-grammars = { path = "crates/deadhead-grammars" }
 deadhead-lua = { path = "crates/deadhead-lua" }
+dunce = "1.0.5"
 fixedbitset = { version = "0.5.7", features = ["serde"] }
 git2 = { version = "0.21.0", default-features = false, features = ["vendored-libgit2"] }
 globset = "0.4.22"

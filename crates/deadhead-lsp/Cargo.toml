@@ -14,6 +14,7 @@ deadhead-engine = { path = "../deadhead-engine" }
 deadhead-git.workspace = true
 deadhead-grammars.workspace = true
 deadhead-lua.workspace = true
+dunce.workspace = true
 lsp-server = "0.10.0"
 lsp-types = "0.97.0"
 notify = "9.0.0"

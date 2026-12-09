@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 bincode.workspace = true
 blake3.workspace = true
+dunce.workspace = true
 fixedbitset.workspace = true
 globset.workspace = true
 rayon.workspace = true

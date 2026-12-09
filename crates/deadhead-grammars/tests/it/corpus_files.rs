@@ -119,11 +119,14 @@ fn markers(path: &Path) -> BTreeSet<Site> {
     let lang = support::queries::compiled(profile);
     let bytes = fs::read(path).unwrap();
     let d = digest_file(lang, &RuleSet::new(), &[], path, &bytes, 0).unwrap();
-    let file = path.to_string_lossy().into_owned();
+    let file = path.to_string_lossy().replace('\\', "/");
     let mut out = BTreeSet::new();
     for &n in d.index()[ConceptName::Comment].nodes() {
         for m in EXPECT.captures_iter(d.tree().text(n, d.source())) {
-            for token in m[2].split([',', ' ', '\t', '\n']).filter(|t| !t.is_empty()) {
+            for token in m[2]
+                .split([',', ' ', '\t', '\r', '\n'])
+                .filter(|t| !t.is_empty())
+            {
                 let known = MATCHED.contains(&token) || RELATIONAL.contains(&token);
                 assert!(known, "{file}: marker names unknown metric {token}");
                 if MATCHED.contains(&token) {

@@ -176,7 +176,7 @@ fn book_links_resolve() {
                 page.parent().unwrap().join(file)
             };
             if is_summary {
-                listed.insert(resolved.canonicalize().unwrap_or(resolved.clone()));
+                listed.insert(dunce::canonicalize(&resolved).unwrap_or(resolved.clone()));
             }
             let Ok(text) = fs::read_to_string(&resolved) else {
                 broken.push(format!("{}: {target} (no such page)", rel(&page)));
@@ -188,7 +188,7 @@ fn book_links_resolve() {
         }
     }
     for page in pages() {
-        if !page.ends_with("SUMMARY.md") && !listed.contains(&page.canonicalize().unwrap()) {
+        if !page.ends_with("SUMMARY.md") && !listed.contains(&dunce::canonicalize(&page).unwrap()) {
             broken.push(format!("{}: not listed in SUMMARY.md", rel(&page)));
         }
     }

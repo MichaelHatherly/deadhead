@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use deadhead_lsp::{Environment, LspError, run};
+use deadhead_lsp::{Environment, LspError, path_to_uri, run};
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Uri};
 use serde_json::{Value, json};
@@ -70,7 +70,7 @@ impl World {
 
     /// The canonical root, as the server spells every path.
     fn root(&self) -> PathBuf {
-        self.tmp.path().canonicalize().unwrap()
+        dunce::canonicalize(self.tmp.path()).unwrap()
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -94,7 +94,7 @@ impl World {
 }
 
 fn uri(path: &Path) -> Uri {
-    format!("file://{}", path.display()).parse().unwrap()
+    path_to_uri(path)
 }
 
 struct Client {

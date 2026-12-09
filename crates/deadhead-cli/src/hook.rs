@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use deadhead_core::{
     Analysis, AnalyzeWarning, Finding, Findings, GrammarSource, Repository, analyze,
-    directive_example, errors, plural, resolve_profiles, site_rule_note, unaccepted_note,
+    directive_example, errors, plural, relative_slashed, resolve_profiles, site_rule_note,
+    unaccepted_note,
 };
 use deadhead_git::GitRepository;
 use deadhead_grammars::Registry;
@@ -70,7 +71,7 @@ fn post_tool_use(event: &Value) -> Result<Option<Value>> {
     }
     let analysis = analyze(&scan.request(None), &registry)?;
     scan.finish();
-    let rel = relative(&file, &root);
+    let rel = relative_slashed(&file, &root);
     let session = Session::open("claude-code", event["session_id"].as_str());
     let mut reader = Reader::new(&root, &scan.config);
     let before = session.load(&rel);
@@ -89,7 +90,7 @@ fn post_tool_use(event: &Value) -> Result<Option<Value>> {
     let (known_own, known_shared) = lines_of(known);
     let added = fresh_own.len();
     let lines = marked(fresh_own, known_own);
-    let shown = file.strip_prefix(&root).unwrap_or(&file).display();
+    let shown = relative_slashed(&file, &root);
     let mut text = if lines.is_empty() {
         format!("deadhead: no findings in {shown} after this edit.")
     } else {
@@ -135,7 +136,7 @@ fn edited_file(event: &Value) -> Option<(PathBuf, PathBuf)> {
         Some(cwd) => cwd.join(named),
         None => PathBuf::from(named),
     };
-    let file = file.canonicalize().ok()?;
+    let file = dunce::canonicalize(file).ok()?;
     let root = project_root(&file, cwd.as_deref());
     Some((file, root))
 }
@@ -210,7 +211,7 @@ fn changes(
     text: &mut String,
 ) {
     let root = reader.root();
-    let rel = relative(file, root);
+    let rel = relative_slashed(file, root);
     let (now, accepted) = reported_on(analysis, file, &mut reader);
     let partners: BTreeSet<&String> = before
         .iter()
@@ -301,14 +302,6 @@ fn suppressed(accepted: &[Reported], before: &[Reported], rel: &str, text: &mut 
     }
 }
 
-/// `file` relative to `root`, `/`-separated, as the ratchet's keys name it.
-fn relative(file: &Path, root: &Path) -> String {
-    file.strip_prefix(root)
-        .unwrap_or(file)
-        .to_string_lossy()
-        .replace('\\', "/")
-}
-
 /// Appends a warning per directive in `file` naming a metric deadhead does not know, so a
 /// typo never reads as an accepted finding.
 fn unknown_metrics(analysis: &Analysis, file: &Path, rel: &str, text: &mut String) {
@@ -393,7 +386,7 @@ fn site_rules(findings: &Findings, root: &Path, reason: &mut String) {
     for metric in metrics {
         let _ = write!(reason, "\ndeadhead: {}.", site_rule_note(metric));
     }
-    let rel = |file: &str| relative(Path::new(file), root);
+    let rel = |file: &str| relative_slashed(Path::new(file), root);
     for f in findings {
         if let (Some(anchor), Some(missing)) = (f.anchor(), unaccepted_note(f, rel)) {
             let at = format!("{}:{}", rel(&anchor.file), anchor.line);
@@ -426,7 +419,7 @@ fn directive_examples(commented: &[(&DiagnosticLine, Option<&str>)], root: &Path
                 format!(
                     "`{}` in {}",
                     directive_example(&d.metric, *token),
-                    relative(&d.file, root)
+                    relative_slashed(&d.file, root)
                 )
             })
             .collect(),
@@ -444,7 +437,7 @@ fn project_root(file: &Path, cwd: Option<&Path>) -> PathBuf {
     if let Ok(repo) = GitRepository::discover(file) {
         return repo.toplevel().to_owned();
     }
-    let cwd = cwd.and_then(|c| c.canonicalize().ok());
+    let cwd = cwd.and_then(|c| dunce::canonicalize(c).ok());
     match cwd {
         Some(cwd) if file.starts_with(&cwd) => cwd,
         _ => file.parent().unwrap_or(file).to_owned(),

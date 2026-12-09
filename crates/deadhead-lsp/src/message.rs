@@ -10,7 +10,9 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use deadhead_core::{Band, Config, Finding, FloorHome, Location, floor_home, relational, severity};
+use deadhead_core::{
+    Band, Config, Finding, FloorHome, Location, floor_home, relational, relative_slashed, severity,
+};
 
 /// How many of a finding's other sites its message names before counting the rest.
 const NAMED_SITES: usize = 5;
@@ -189,12 +191,11 @@ fn whole_message(f: &Finding, scores: &str, whole: &str, root: &Path) -> String 
     } else {
         anchor.parent().unwrap_or(anchor)
     };
-    let subject = subject.strip_prefix(root).unwrap_or(subject);
+    let subject = relative_slashed(subject, root);
     let value = f.value.map_or_else(String::new, |v| format!(" {v}"));
     let mut out = format!(
         "{}: {}{value} {scores} for the whole {whole}",
-        subject.display(),
-        f.metric,
+        subject, f.metric,
     );
     let sites: Vec<String> = f
         .locations
@@ -233,9 +234,5 @@ fn aside(l: &Location) -> String {
 }
 
 fn relative(file: &str, root: &Path) -> String {
-    let path = Path::new(file);
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .display()
-        .to_string()
+    relative_slashed(Path::new(file), root)
 }

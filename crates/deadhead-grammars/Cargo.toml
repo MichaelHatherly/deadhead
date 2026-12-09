@@ -26,6 +26,7 @@ tree-sitter-typescript.workspace = true
 [dev-dependencies]
 deadhead-lua.workspace = true
 criterion.workspace = true
+dunce.workspace = true
 rayon.workspace = true
 regex.workspace = true
 tempfile.workspace = true

@@ -30,7 +30,7 @@ impl GitRepository {
         let workdir = repo.workdir().ok_or_else(not_a_repo)?;
         // libgit2 reports the path as opened; resolving it makes relative paths keyed
         // against it agree with ones keyed against a canonicalised scan root.
-        let root = std::fs::canonicalize(workdir)?;
+        let root = dunce::canonicalize(workdir)?;
         Ok(Self { root })
     }
 

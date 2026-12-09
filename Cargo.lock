@@ -439,6 +439,7 @@ dependencies = [
  "deadhead-lsp",
  "deadhead-lua",
  "deadhead-mcp",
+ "dunce",
  "git2",
  "serde",
  "serde_json",
@@ -457,6 +458,7 @@ dependencies = [
  "bincode",
  "blake3",
  "deadhead-lua",
+ "dunce",
  "fixedbitset",
  "globset",
  "insta",
@@ -483,6 +485,7 @@ dependencies = [
  "deadhead-git",
  "deadhead-grammars",
  "deadhead-lua",
+ "dunce",
  "rayon",
  "serde",
  "serde_json",
@@ -496,6 +499,7 @@ dependencies = [
  "deadhead-core",
  "deadhead-grammars",
  "deadhead-lua",
+ "dunce",
  "git2",
  "tempfile",
 ]
@@ -507,6 +511,7 @@ dependencies = [
  "criterion",
  "deadhead-core",
  "deadhead-lua",
+ "dunce",
  "rayon",
  "regex",
  "tempfile",
@@ -535,6 +540,7 @@ dependencies = [
  "deadhead-git",
  "deadhead-grammars",
  "deadhead-lua",
+ "dunce",
  "lsp-server",
  "lsp-types",
  "notify",
@@ -552,6 +558,7 @@ dependencies = [
  "criterion",
  "deadhead-core",
  "deadhead-grammars",
+ "dunce",
  "mlua",
  "rayon",
  "tempfile",
@@ -569,6 +576,7 @@ dependencies = [
  "deadhead-grammars",
  "deadhead-lsp",
  "deadhead-lua",
+ "dunce",
  "git2",
  "rmcp",
  "schemars",
@@ -595,6 +603,12 @@ dependencies = [
  "const-oid",
  "crypto-common",
 ]
+
+[[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "dyn-clone"

@@ -12,6 +12,7 @@ deadhead-core.workspace = true
 deadhead-engine = { path = "../deadhead-engine" }
 deadhead-grammars.workspace = true
 deadhead-lsp = { path = "../deadhead-lsp" }
+dunce.workspace = true
 rmcp = { version = "3.12.1", default-features = false, features = ["macros", "server", "transport-io"] }
 schemars = "1"
 serde.workspace = true
