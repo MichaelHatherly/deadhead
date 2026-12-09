@@ -38,10 +38,14 @@ jobs:
           args: --release --out dist
           # The musl images export TARGET_AR as a bare `ar`, which luajit-src takes as the
           # full archive command, dropping its `rcus` flags. Hand it to cc as AR_<target>.
+          # LuaJIT on aarch64 calls libgcc's `__clear_cache`, which Rust's musl link omits.
           before-script-linux: |
             if [ -n "${TARGET_AR:-}" ]; then
               export "AR_${CARGO_BUILD_TARGET//-/_}=$TARGET_AR"
               unset TARGET_AR
+            fi
+            if [ "${CARGO_BUILD_TARGET:-}" = aarch64-unknown-linux-musl ]; then
+              export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS:-} -C link-arg=-lgcc"
             fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
