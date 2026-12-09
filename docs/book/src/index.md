@@ -23,8 +23,22 @@ differ from the Julia package.
 
 ## Install
 
-Each release attaches archives holding the `deadhead` binary for macOS, Linux and Windows.
-To build it from a checkout of the repository instead, with a Rust toolchain installed:
+deadhead ships as one binary for macOS, Linux and Windows. Install it from PyPI, which needs
+no Rust toolchain:
+
+```sh
+uv tool install deadhead
+```
+
+`pipx install deadhead` and `pip install deadhead` work as well. With a Rust toolchain,
+install it from crates.io instead:
+
+```sh
+cargo install --locked deadhead
+```
+
+Each [GitHub release](https://github.com/MichaelHatherly/deadhead/releases) also attaches
+archives holding the binary. To build it from a checkout of the repository:
 
 ```sh
 cargo install --locked --path crates/deadhead-cli

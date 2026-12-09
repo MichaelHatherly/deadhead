@@ -4,12 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+description = "deadhead's language server; an internal crate of the deadhead CLI"
 
 [dependencies]
 crossbeam-channel = "0.5.17"
 deadhead-core.workspace = true
-deadhead-engine = { path = "../deadhead-engine" }
+deadhead-engine.workspace = true
 deadhead-git.workspace = true
 deadhead-grammars.workspace = true
 deadhead-lua.workspace = true

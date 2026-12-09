@@ -4,13 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+description = "deadhead's Model Context Protocol server for coding agents; an internal crate of the deadhead CLI"
 
 [dependencies]
 deadhead-core.workspace = true
-deadhead-engine = { path = "../deadhead-engine" }
+deadhead-engine.workspace = true
 deadhead-grammars.workspace = true
-deadhead-lsp = { path = "../deadhead-lsp" }
+deadhead-lsp.workspace = true
 rmcp = { version = "3.12.1", default-features = false, features = ["macros", "server", "transport-io"] }
 schemars = "1"
 serde.workspace = true
@@ -19,7 +19,7 @@ thiserror.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 
 [dev-dependencies]
-deadhead-lua.workspace = true
+deadhead-lua = { path = "../deadhead-lua" }
 git2.workspace = true
 rmcp = { version = "3.12.1", default-features = false, features = ["client", "macros", "server"] }
 tempfile.workspace = true

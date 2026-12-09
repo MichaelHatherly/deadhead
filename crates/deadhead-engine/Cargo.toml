@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+description = "deadhead's warm incremental engine behind its LSP and MCP servers; an internal crate of the deadhead CLI"
 
 [dependencies]
 blake3.workspace = true

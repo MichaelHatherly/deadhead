@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+description = "deadhead's LuaJIT scripting for user rules; an internal crate of the deadhead CLI"
 
 [dependencies]
 blake3.workspace = true
@@ -17,7 +17,7 @@ tree-sitter.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
-deadhead-grammars.workspace = true
+deadhead-grammars = { path = "../deadhead-grammars" }
 rayon.workspace = true
 
 [[bench]]

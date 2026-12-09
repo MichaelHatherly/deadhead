@@ -1,19 +1,30 @@
 # Releasing
 
-A release ships the `deadhead` binary for every target in `dist-workspace.toml`. Nothing here
-runs until a version tag is pushed.
+A release ships the `deadhead` binary for every target in `dist-workspace.toml`, publishes
+every crate but `xtask` to crates.io, and uploads wheels to PyPI. Nothing here runs until a
+version tag is pushed.
 
 ## Before the first release
 
 - Create the GitHub repository and check that `repository` in the workspace `Cargo.toml`
   names it. `dist` writes that URL into the release manifest.
+- Publish 0.1.0 to crates.io by hand, since trusted publishing needs the crates to exist:
+  `cargo login`, then `cargo publish --workspace`. Then add this repository's `crates.yml`
+  workflow and its `crates-io` environment as a trusted publisher on each crate's settings
+  page.
+- On PyPI, add a pending trusted publisher for the `deadhead` project: this repository, the
+  `pypi.yml` workflow and the `pypi` environment. The first tagged upload creates the
+  project.
+- Create the `crates-io` and `pypi` environments in the repository settings. Requiring a
+  reviewer on them makes each upload wait for approval.
 - Pick installers, if any. `installers = []` ships archives alone; `dist init` can add shell,
   PowerShell or Homebrew installers later.
 
 ## Cutting a release
 
-1. Bump `version` under `[workspace.package]` in `Cargo.toml`. Every crate inherits it, and
-   `dist` releases the packages whose version matches the tag.
+1. Bump `version` under `[workspace.package]` in `Cargo.toml`, and the `version` of each
+   `deadhead-*` entry under `[workspace.dependencies]` with it. Every crate inherits the
+   first, and `dist` releases the packages whose version matches the tag.
    Rename `## [Unreleased]` in `CHANGELOG.md` to the version, for example `## [0.2.0]`, and
    open a fresh `## [Unreleased]` above it. `dist` copies that version's section into the
    release notes.
@@ -24,7 +35,12 @@ runs until a version tag is pushed.
    `target/distrib/`.
 5. Commit the bump, then tag it with the version, for example `git tag v0.2.0`.
 6. Push the commit and the tag. The `Release` workflow builds every target on a native
-   runner, then creates the GitHub release with the archives and checksums.
+   runner, then creates the GitHub release with the archives and checksums. The
+   `crates.io` workflow publishes the crates in dependency order, and the `PyPI` workflow
+   builds a wheel per target plus an sdist and uploads them.
+
+Running the `PyPI` workflow by hand builds every wheel without uploading, which checks the
+wheels before a tag.
 
 A pull request runs only the `plan` job of that workflow. A push to a branch runs none of it.
 

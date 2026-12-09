@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+description = "deadhead's git access through libgit2; an internal crate of the deadhead CLI"
 
 [dependencies]
 deadhead-core.workspace = true
@@ -12,8 +12,8 @@ git2.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]
-deadhead-lua.workspace = true
-deadhead-grammars.workspace = true
+deadhead-lua = { path = "../deadhead-lua" }
+deadhead-grammars = { path = "../deadhead-grammars" }
 tempfile.workspace = true
 
 [lints]
