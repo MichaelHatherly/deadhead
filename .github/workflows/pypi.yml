@@ -31,11 +31,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The musl wheels build on the host with zig, as the release archives do. Installing
-      # ziglang first pins the version maturin-action's own unpinned install would pick.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: matrix.zig
+        with:
+          version: "0.13.13"
+      # The musl wheels build on the host with zig, as the release archives do. The venv first
+      # on PATH serves maturin-action's `python3 -m pip` calls, which need the seeded pip, and
+      # pins the ziglang its own unpinned install would pick.
       - name: Install zig
         if: matrix.zig
-        run: python3 -m pip install ziglang==0.16.0
+        run: |
+          uv venv --seed --python 3.12 "$RUNNER_TEMP/zig"
+          uv pip install --python "$RUNNER_TEMP/zig" ziglang==0.16.0
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         # zig leaves the unwinder out of LuaJIT's `luajit` executable; LuaJIT's `make -e` reads
         # TARGET_LIBS. The step env reaches the host build, which before-script-linux would not.
