@@ -54,6 +54,10 @@ corpus file whose path ends in it, since deadhead never sees the `-I` paths a bu
 several files end in it, the one sharing the most leading directories with the includer wins,
 then the one sharing the most trailing directories. A tie resolves to nothing.
 
+A Julia `include` resolves beside its file, whether it names the path as a string or as a
+`joinpath` of string literals, with or without a leading `@__DIR__`. A `joinpath` with any
+other argument resolves to nothing.
+
 A JavaScript or TypeScript import of a relative specifier, `./panel`, resolves beside the
 importing file. A bare specifier, `@/components/panel`, resolves through the nearest
 `tsconfig.json` or `jsconfig.json` above the file: its `compilerOptions.paths` patterns
