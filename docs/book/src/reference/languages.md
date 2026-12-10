@@ -168,7 +168,8 @@ file's namespace either, so a conventionally written Ruby library resolves nothi
 
 A test couples to the code it exercises, so the placement rules read a test file as a layer
 of its own. `misplaced`, `scattered` and `incoherent_package` score no unit in a test file,
-and none of them proposes moving a test. Its units stay in the unit graph, so a test still pulls
+and none of them proposes moving a test. `low_cohesion` scores no test file either, since a
+test file is a set of independent tests by design. Its units stay in the unit graph, so a test still pulls
 the code it calls into one community. deadhead tells a test file by its path below the scan root,
 following each language's convention:
 

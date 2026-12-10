@@ -7,6 +7,7 @@ use crate::support::digests;
 use deadhead_core::{
     Band, COHESION_UBIQUITY, CohesionFloor, Config, Finding, FindingKind, MIN_COHESION_FILES,
     Reading, build_corpus_graph_within, cluster_low_cohesion, corpus_symbols, resolve_linkage,
+    test_files,
 };
 use digests::digest;
 
@@ -35,7 +36,16 @@ fn low_cohesion_with(
         cut: 0.95,
         min_files: MIN_COHESION_FILES,
     };
-    cluster_low_cohesion(&files, &graph, &graph.adjacency(true), &reading, floor).findings
+    let tests = test_files(files.iter().map(|f| (f.language(), f.path())), &[]);
+    cluster_low_cohesion(
+        &files,
+        &tests,
+        &graph,
+        &graph.adjacency(true),
+        &reading,
+        floor,
+    )
+    .findings
 }
 
 /// `:low_cohesion` over one file under the band `(2, 3)` and no size floor.
@@ -72,6 +82,15 @@ fn low_cohesion_flags_a_file_split_into_independent_concerns() {
     assert_eq!(hit.absolute, Band::Warn);
     // One representative per component, ordered by line: each group's helper.
     assert_eq!(sites(hit), [("ha", 1), ("hb", 4)]);
+}
+
+// A test file is a set of independent tests by design, so it is not scored: the same split
+// file under Julia's `test/` reports nothing.
+#[test]
+fn low_cohesion_never_scores_a_test_file() {
+    let src = "ha(x) = x + 1\na1(p) = ha(p)\na2(p) = ha(p) + 1\nhb(y) = y * 2\nb1(q) = hb(q)\nb2(q) = hb(q) + 1\n";
+    assert_eq!(low_cohesion("julia", "src/c.jl", src).len(), 1);
+    assert_eq!(low_cohesion("julia", "test/c.jl", src).len(), 0);
 }
 
 // Every function reaches the one helper, directly or through another: one component.

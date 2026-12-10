@@ -632,7 +632,8 @@ A file holding several independent groups of definitions that never reference ea
 The value is the number of groups; each could be its own file.
 
 The locations are one representative unit per group. A file with fewer than 5 units or
-fewer than 40 lines is skipped. See [Cohesion and placement](../explanation/cohesion.md).
+fewer than 40 lines is skipped, and so is a [test file](languages.md#test-files). See
+[Cohesion and placement](../explanation/cohesion.md).
 
 | Kind | Band | Default | Gate floor | Config |
 | --- | --- | --- | --- | --- |

@@ -1708,3 +1708,15 @@ holding a method an annotation registers. Over the snapshot corpora `unreference
 caddy from 198 to 1 (95 `init` functions, the parsers and commands they register, and
 `main`) and on jackson-core from 248 to 5 (239 test classes and 6 serialization hooks). No
 other count moves.
+
+## `low_cohesion` never scores a test file
+
+Dendro.jl scores every file for `low_cohesion`, and a test file, a set of independent tests by
+design, reads as several concerns. On the twelve corpora 482 of the 822 findings sat in test
+files. A sample of 50 found none a reviewer would act on: 24 drawn at random, mostly files of
+test cases, and 26 test helpers, runners, mocks and fixture banks, of which 3 were borderline
+grab-bags (jackson-core's `JacksonTestUtilBase`, puma's `test/helper.rb`, axios'
+`tests/setup/server.js`). The port skips a test file as the placement rules do, and it leaves
+the percentile baseline as `scattered` does, so a source file is ranked against source files.
+`low_cohesion` fell from 822 to 340, losing only test-file findings. No remaining finding
+changed value or band, and their percentiles moved by at most 0.32.

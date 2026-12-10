@@ -55,6 +55,7 @@ impl CorpusPass for LowCohesion {
         let reading = cx.reading(cx.config.relational().low_cohesion, MIN_COHESION_FILES);
         cx.keep_withheld(cluster_low_cohesion(
             cx.files,
+            cx.test_files(),
             cx.unit_graph(),
             cx.within_adjacency(),
             &reading,
@@ -69,9 +70,11 @@ impl CorpusPass for LowCohesion {
 /// the component count is the file's independent concerns. The locations are one
 /// representative function per component. A file below `floor` is too small to read and
 /// enters neither the findings nor the baseline. A language with no scopes query is
-/// skipped, its functions carrying no bindings to link.
+/// skipped, its functions carrying no bindings to link, and so is a file `tests` marks, a set
+/// of independent tests by design.
 pub fn cluster_low_cohesion(
     files: &[FileDigest],
+    tests: &[bool],
     graph: &CorpusGraph,
     within: &Adjacency,
     reading: &Reading,
@@ -79,7 +82,7 @@ pub fn cluster_low_cohesion(
 ) -> Ranked {
     let mut scored = Vec::new();
     for (fi, f) in files.iter().enumerate() {
-        if !f.has_scopes() {
+        if tests[fi] || !f.has_scopes() {
             continue;
         }
         let nodes: Vec<usize> = (0..f.view().units().len())
