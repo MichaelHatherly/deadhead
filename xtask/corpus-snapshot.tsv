@@ -53,7 +53,7 @@ Flux.jl	scattered	2
 Flux.jl	shadowed_variable	28
 Flux.jl	split_audience	7
 Flux.jl	stub_marker	10
-Flux.jl	trivial_wrapper	529
+Flux.jl	trivial_wrapper	527
 Flux.jl	unnatural	40
 Flux.jl	unreferenced	47
 Flux.jl	unused_local	17
@@ -77,7 +77,7 @@ axios	parameter_count	801
 axios	reimplementation	181
 axios	return_count	35
 axios	shadowed_variable	20
-axios	trivial_wrapper	829
+axios	trivial_wrapper	752
 axios	unnatural	147
 axios	unreferenced	2
 axios	unused_local	4
@@ -126,7 +126,7 @@ caddy	scattered	5
 caddy	shadowed_variable	737
 caddy	split_audience	18
 caddy	stub_marker	85
-caddy	trivial_wrapper	456
+caddy	trivial_wrapper	442
 caddy	unnatural	176
 caddy	unreachable_after_jump	2
 caddy	unreferenced	1
@@ -151,7 +151,7 @@ clap	reimplementation	1177
 clap	return_count	6
 clap	shadowed_variable	52
 clap	stub_marker	20
-clap	trivial_wrapper	811
+clap	trivial_wrapper	805
 clap	unnatural	152
 clap	unreferenced	10
 clap	unused_local	19
@@ -179,7 +179,7 @@ jackson-core	parameter_count	783
 jackson-core	reimplementation	1909
 jackson-core	return_count	352
 jackson-core	stub_marker	27
-jackson-core	trivial_wrapper	817
+jackson-core	trivial_wrapper	816
 jackson-core	unnatural	205
 jackson-core	unreferenced	5
 jackson-core	unused_local	2
@@ -262,7 +262,7 @@ puma	return_count	18
 puma	scattered	2
 puma	shadowed_variable	20
 puma	stub_marker	15
-puma	trivial_wrapper	351
+puma	trivial_wrapper	334
 puma	unnatural	82
 puma	unreferenced	36
 puma	unused_local	6
@@ -322,5 +322,5 @@ zod	scattered	2
 zod	shadowed_variable	67
 zod	split_audience	1
 zod	stub_marker	9
-zod	trivial_wrapper	3320
+zod	trivial_wrapper	3303
 zod	unnatural	229

@@ -2,7 +2,7 @@
 -- behaviour. Empty for a language with no `call` concept.
 
 local flags = require("deadhead.flags")
-local function_body = flags.function_body
+local function_body, nontrivial_count = flags.function_body, flags.nontrivial_count
 
 local M = { layout = 3 }
 
@@ -60,13 +60,11 @@ local function single_call(t, stmt)
   return nil
 end
 
--- Whether call n carries control flow, a branch, loop or handler: a block or closure passed
--- to it that does, as `xs.each do ... end` or `forEach((k) => { if ... })` can, is the
--- function's logic rather than a delegation. A conditional value, `g(a || b)` or a ternary,
--- nests nothing and still delegates.
-local function carries_control(t, n)
+-- Whether call n carries logic: a block or closure passed to it that branches, loops, handles
+-- or holds several statements. A conditional value, `g(a || b)` or a ternary, nests nothing.
+local function carries_logic(t, n)
   for i = n + 1, t:subtree_end(n) - 1 do
-    if t:is(i, "nesting") then
+    if t:is(i, "nesting") or (t:is(i, "body") and nontrivial_count(t, i) > 1) then
       return true
     end
   end
@@ -76,7 +74,7 @@ end
 -- Whether a statement is one delegating call.
 local function delegates(t, stmt)
   local call = single_call(t, stmt)
-  return call ~= nil and not carries_control(t, call)
+  return call ~= nil and not carries_logic(t, call)
 end
 
 -- The body's only statement doing real work, or nil when it has none or several.

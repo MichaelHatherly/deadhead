@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The Linux release binaries are cross-compiled with cargo-zigbuild and need glibc 2.30 or later.
+- `trivial_wrapper` no longer reports a call whose block or closure holds more than one
+  statement, such as a `describe` callback holding a test suite.
 
 ### Fixed
 

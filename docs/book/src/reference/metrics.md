@@ -418,9 +418,12 @@ Bash's `exit`, delegates nothing and does not report, even when a call builds wh
 A call whose arguments branch, loop or handle an error is the function's logic and does not
 report either: a Ruby `xs.each do ... end`, a JavaScript `forEach((k) => { if ... })` or a Go
 `go func() { for ... }()` whose block or closure holds an `if`, a loop, a `rescue` or a
-modifier such as `x.close unless x.closed?`, and Rust's `Some(match self { ... })`. A block
-holding straight-line code, such as `xs.map { |k| self[k] }`, still reports, and so does a
-conditional value such as `g(a || b)` or a ternary.
+modifier such as `x.close unless x.closed?`, and Rust's `Some(match self { ... })`. Neither
+does a call whose block or closure holds more than one statement, such as a test framework's
+`describe('...', () => { it(...); it(...) })`; a comment counts as a statement, as it does in
+the definition's own body. A block holding one statement, such as `xs.map { |k| self[k] }`,
+still reports, and so does a conditional value such as `g(a || b)` or a ternary. A Ruby brace
+block `{ |x| a; b }` reads as one statement, since its body carries no `@body` tag.
 
 Off by default: its false-positive rate is higher than the flags that ship on.
 

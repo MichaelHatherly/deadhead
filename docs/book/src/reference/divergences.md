@@ -1566,6 +1566,16 @@ branching, looping or rescuing in each, among them puma's `close_listeners` and
 matcher factories. Four clap removals were a `match` written as an argument,
 `Some(match self { ... })`, a dispatch table rather than a delegation.
 
+A block or closure holding more than one statement is the function's logic too, so the port
+also refuses a call when a `@body` inside it holds several statements, a comment counting as
+one as it does in the definition's own body. On the twelve corpora `trivial_wrapper` fell by
+a further 134: axios 829 to 752, puma 351 to 334, zod 3,320 to 3,303, caddy 456 to 442, clap
+811 to 805, Flux.jl 529 to 527 and jackson-core 817 to 816. A hand check of 30 removals found
+real logic in each, among them puma's `ThreadPool#stats` and `fire_background`, axios'
+`describe` callbacks holding whole test suites, and clap closures such as
+`get_matches_from`'s `drop(self); e.exit()`. Seven of caddy's removals sit in one minified
+JavaScript fixture.
+
 ## The MCP server names a path its scan never read
 
 Dendro.jl has no MCP server, so this departs from the port's own first behaviour. `check`
