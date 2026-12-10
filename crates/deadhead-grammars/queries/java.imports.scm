@@ -27,3 +27,20 @@
      (annotation name: [(identifier) @_wrap (scoped_identifier name: (identifier) @_wrap)])])
   name: (identifier) @external_root
   (#not-any-of? @_wrap "Deprecated" "SuppressWarnings" "FunctionalInterface"))
+; The framework reaches a class through its registered methods, as a runner reaches a test
+; class through its `@Test` methods.
+(class_declaration
+  name: (identifier) @external_root
+  body: (class_body
+    (method_declaration
+      (modifiers
+        [(marker_annotation name: [(identifier) @_wrap (scoped_identifier name: (identifier) @_wrap)])
+         (annotation name: [(identifier) @_wrap (scoped_identifier name: (identifier) @_wrap)])])))
+  (#not-any-of? @_wrap "Override" "Deprecated" "SuppressWarnings" "SafeVarargs"))
+
+; --- Serialization hooks ---
+; Serialization calls these private methods by name.
+(method_declaration
+  name: (identifier) @external_root
+  (#any-of? @external_root
+    "writeReplace" "readResolve" "readObject" "writeObject" "readObjectNoData"))

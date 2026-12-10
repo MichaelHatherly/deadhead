@@ -31,10 +31,10 @@ Each language has three queries under `crates/deadhead-grammars/queries`:
 - `<language>.scopes.scm` tags each binding's definition and its uses, which cohesion and
   the binding flags such as `unused_parameter` read;
 - `<language>.imports.scm` tags includes, imports and exports, which cross-file resolution
-  reads.
+  reads, and the definitions a runtime or framework calls without a syntactic reference.
 
-Go has no imports query because its linkage needs none: every file in a package directory
-sees the others' names. Bash has neither an imports query nor a linkage, so nothing resolves
+Go's imports query tags only those entry points, `init` and package `main`'s `main`: every
+file in a package directory sees the others' names, so its linkage needs no imports. Bash has neither an imports query nor a linkage, so nothing resolves
 across a Bash file's boundary.
 
 The linkage model says how one file sees another's names:

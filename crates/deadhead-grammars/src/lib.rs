@@ -77,7 +77,8 @@ fn builtin_profiles() -> Vec<LanguageProfile> {
         )
         .with_line_comment("//")
         .with_block_comment("/*", "*/")
-        .with_scopes(include_str!("../queries/go.scopes.scm")),
+        .with_scopes(include_str!("../queries/go.scopes.scm"))
+        .with_imports(include_str!("../queries/go.imports.scm")),
         LanguageProfile::new(
             "java",
             &["java"],

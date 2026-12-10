@@ -1686,3 +1686,15 @@ on `src/shapes/`, against a grain set by the submodules' own `use crate::...` re
 corpus holds files there, the layout `rust_resolve` already reads `X.rs` and `X/mod.rs` as one
 module by. On deadhead's own source the four `back_edge` findings, all such re-exports, clear.
 The twelve snapshot corpora do not move.
+
+## Go and Java runtime entry points are roots
+
+Dendro.jl roots no Go definition beyond the capitalised public surface, and in Java only an
+annotated method or class. The Go runtime calls every package's `init` and package `main`'s
+`main`, and Java serialization calls the private `writeReplace`, `readResolve`,
+`readObject`, `writeObject` and `readObjectNoData` by name, so the port roots each. A test
+runner reaches a JUnit class through its `@Test` methods, so the port also roots a class
+holding a method an annotation registers. Over the snapshot corpora `unreferenced` drops on
+caddy from 198 to 1 (95 `init` functions, the parsers and commands they register, and
+`main`) and on jackson-core from 248 to 5 (239 test classes and 6 serialization hooks). No
+other count moves.

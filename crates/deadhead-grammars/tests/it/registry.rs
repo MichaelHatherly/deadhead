@@ -44,7 +44,7 @@ fn scopes_and_imports_queries_match_the_bundled_files() {
     for name in LANGUAGES {
         let profile = registry.language(name).unwrap();
         assert!(profile.scopes.is_some(), "{name} has a scopes query");
-        let has_imports = !matches!(name, "bash" | "go");
+        let has_imports = name != "bash";
         assert_eq!(profile.imports.is_some(), has_imports, "{name} imports");
     }
 }

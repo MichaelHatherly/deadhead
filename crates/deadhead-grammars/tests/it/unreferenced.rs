@@ -357,6 +357,19 @@ fn unreferenced_reads_go_capitalisation_as_the_public_surface() {
     assert_eq!(sites(&[("go", "m.go", src)]), set(&[("m.go", "dead")]));
 }
 
+// The runtime calls every package's `init` and package `main`'s `main`; `main` elsewhere is
+// an ordinary name.
+#[test]
+fn unreferenced_roots_a_go_init_and_main() {
+    let app = "package main\nfunc init() { register(parse) }\nfunc main() { run() }\nfunc init() {}\n\
+               func register(f func()) {}\nfunc parse() {}\nfunc run() {}\nfunc dead() {}\n";
+    let lib = "package lib\nfunc init() {}\nfunc main() {}\n";
+    assert_eq!(
+        sites(&[("go", "app/m.go", app), ("go", "lib/l.go", lib)]),
+        set(&[("app/m.go", "dead"), ("lib/l.go", "main")])
+    );
+}
+
 #[test]
 fn unreferenced_reads_a_python_leading_underscore_as_private() {
     let src = "def public_fn():\n    return 1\ndef _dead():\n    return 2\n";
@@ -447,6 +460,27 @@ fn unreferenced_roots_a_java_method_or_class_an_annotation_registers() {
     assert_eq!(
         sites(&[("java", "C.java", src)]),
         set(&[("C.java", "dead"), ("C.java", "Unused")])
+    );
+}
+
+// Serialization calls its private hooks by name.
+#[test]
+fn unreferenced_roots_a_java_serialization_hook() {
+    let src = "public class C implements java.io.Serializable {\n  private Object writeReplace() { return this; }\n  private Object readResolve() { return this; }\n  private void readObject(java.io.ObjectInputStream in) { }\n  private void writeObject(java.io.ObjectOutputStream out) { }\n  private void readObjectNoData() { }\n  private void dead() { }\n}\n";
+    assert_eq!(
+        sites(&[("java", "C.java", src)]),
+        set(&[("C.java", "dead")])
+    );
+}
+
+// A runner reaches a test class through its annotated methods; a class whose methods carry
+// only `java.lang` annotations is not.
+#[test]
+fn unreferenced_roots_a_java_class_holding_a_registered_method() {
+    let src = "class CTest {\n  @Test\n  void checks() { }\n}\nclass Plain {\n  @Override\n  public String toString() { return \"\"; }\n}\n";
+    assert_eq!(
+        sites(&[("java", "CTest.java", src)]),
+        set(&[("CTest.java", "Plain")])
     );
 }
 

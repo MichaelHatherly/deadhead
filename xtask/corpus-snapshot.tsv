@@ -129,7 +129,7 @@ caddy	stub_marker	85
 caddy	trivial_wrapper	456
 caddy	unnatural	176
 caddy	unreachable_after_jump	2
-caddy	unreferenced	198
+caddy	unreferenced	1
 caddy	unused_parameter	165
 clap	commit	275db34ea9ac56b0f07bba784ab77a535bb492cc
 clap	boolean_complexity	5
@@ -181,7 +181,7 @@ jackson-core	return_count	352
 jackson-core	stub_marker	27
 jackson-core	trivial_wrapper	817
 jackson-core	unnatural	205
-jackson-core	unreferenced	248
+jackson-core	unreferenced	5
 jackson-core	unused_local	2
 jackson-core	unused_parameter	295
 libuv	commit	38a2ba80088ef38d968cfbf05455adcedd35919f
