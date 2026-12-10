@@ -418,9 +418,12 @@ Bash's `exit`, delegates nothing and does not report, even when a call builds wh
 A call whose arguments branch, loop or handle an error is the function's logic and does not
 report either: a Ruby `xs.each do ... end`, a JavaScript `forEach((k) => { if ... })` or a Go
 `go func() { for ... }()` whose block or closure holds an `if`, a loop, a `rescue` or a
-modifier such as `x.close unless x.closed?`, and Rust's `Some(match self { ... })`. A block
-holding straight-line code, such as `xs.map { |k| self[k] }`, still reports, and so does a
-conditional value such as `g(a || b)` or a ternary.
+modifier such as `x.close unless x.closed?`, and Rust's `Some(match self { ... })`. Neither
+does a call whose block or closure holds more than one statement, such as a test framework's
+`describe('...', () => { it(...); it(...) })`; a comment counts as a statement, as it does in
+the definition's own body. A block holding one statement, such as `xs.map { |k| self[k] }`,
+still reports, and so does a conditional value such as `g(a || b)` or a ternary. A Ruby brace
+block `{ |x| a; b }` reads as one statement, since its body carries no `@body` tag.
 
 Off by default: its false-positive rate is higher than the flags that ship on.
 
@@ -629,7 +632,8 @@ A file holding several independent groups of definitions that never reference ea
 The value is the number of groups; each could be its own file.
 
 The locations are one representative unit per group. A file with fewer than 5 units or
-fewer than 40 lines is skipped. See [Cohesion and placement](../explanation/cohesion.md).
+fewer than 40 lines is skipped, and so is a [test file](languages.md#test-files). See
+[Cohesion and placement](../explanation/cohesion.md).
 
 | Kind | Band | Default | Gate floor | Config |
 | --- | --- | --- | --- | --- |
@@ -733,7 +737,8 @@ A private definition that nothing reachable from the public surface references, 
 name. It is likely dead code.
 
 Name `roots` for entry points called from outside the scan. In Rust a crate root's `main`
-is a root; [Differences from
+is a root, in Go every `init` and package `main`'s `main`, and in Java the serialization
+hooks and a class holding a test method; [Differences from
 Dendro.jl](divergences.md#rust-format-strings-main-commented-attributes-and-associated-types)
 lists the other Rust differences.
 

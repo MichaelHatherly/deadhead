@@ -14,7 +14,7 @@ scanned.
 | `bash` | `.sh`, `.bash`, `.zsh` | yes | no | none |
 | `c` | `.c`, `.h` | yes | yes | splice |
 | `cpp` | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` | yes | yes | splice |
-| `go` | `.go` | yes | no | directory |
+| `go` | `.go` | yes | yes | directory |
 | `java` | `.java` | yes | yes | package |
 | `javascript` | `.js`, `.mjs`, `.cjs`, `.jsx` | yes | yes | import |
 | `julia` | `.jl` | yes | yes | splice |
@@ -31,11 +31,11 @@ Each language has three queries under `crates/deadhead-grammars/queries`:
 - `<language>.scopes.scm` tags each binding's definition and its uses, which cohesion and
   the binding flags such as `unused_parameter` read;
 - `<language>.imports.scm` tags includes, imports and exports, which cross-file resolution
-  reads.
+  reads, and the definitions a runtime or framework calls without a syntactic reference.
 
-Go has no imports query because its linkage needs none: every file in a package directory
-sees the others' names. Bash has neither an imports query nor a linkage, so nothing resolves
-across a Bash file's boundary.
+Go's imports query tags only those entry points, `init` and package `main`'s `main`: every
+file in a package directory sees the others' names, so its linkage needs no imports. Bash has
+neither an imports query nor a linkage, so nothing resolves across a Bash file's boundary.
 
 The linkage model says how one file sees another's names:
 
@@ -89,7 +89,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@catch_name` | the variable an exception handler binds the caught exception to | all but bash, c, go, ruby, rust |
 | `@comment` | a comment, where directives and fixture markers are read | all |
 | `@name` | an identifier | all |
-| `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, or a handler's lone `nil` (Ruby) or `nothing` (Julia) | all but go, java, javascript, php, rust, typescript |
+| `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, a Rust block's label or attribute, or a handler's lone `nil` (Ruby) or `nothing` (Julia) | all but go, java, javascript, php, typescript |
 | `@return` | a return statement | all but bash |
 | `@finally` | a `finally` clause | all but bash, c, cpp, go, rust |
 | `@call` | a call | all |
@@ -168,7 +168,8 @@ file's namespace either, so a conventionally written Ruby library resolves nothi
 
 A test couples to the code it exercises, so the placement rules read a test file as a layer
 of its own. `misplaced`, `scattered` and `incoherent_package` score no unit in a test file,
-and none of them proposes moving a test. Its units stay in the unit graph, so a test still pulls
+and none of them proposes moving a test. `low_cohesion` scores no test file either, since a
+test file is a set of independent tests by design. Its units stay in the unit graph, so a test still pulls
 the code it calls into one community. deadhead tells a test file by its path below the scan root,
 following each language's convention:
 

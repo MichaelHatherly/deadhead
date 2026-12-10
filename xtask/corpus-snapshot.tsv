@@ -12,7 +12,7 @@ Catch2	fan_out	254
 Catch2	function_length	231
 Catch2	identical_operands	45
 Catch2	local_count	281
-Catch2	low_cohesion	115
+Catch2	low_cohesion	92
 Catch2	near_duplicate	18
 Catch2	nesting_depth	330
 Catch2	npath	243
@@ -41,7 +41,7 @@ Flux.jl	hub	3
 Flux.jl	identical_operands	4
 Flux.jl	incoherent_package	1
 Flux.jl	local_count	77
-Flux.jl	low_cohesion	27
+Flux.jl	low_cohesion	25
 Flux.jl	misplaced	10
 Flux.jl	near_duplicate	17
 Flux.jl	nesting_depth	3
@@ -53,7 +53,7 @@ Flux.jl	scattered	2
 Flux.jl	shadowed_variable	28
 Flux.jl	split_audience	7
 Flux.jl	stub_marker	10
-Flux.jl	trivial_wrapper	529
+Flux.jl	trivial_wrapper	527
 Flux.jl	unnatural	40
 Flux.jl	unreferenced	47
 Flux.jl	unused_local	17
@@ -69,7 +69,7 @@ axios	empty_catch	1
 axios	fan_out	375
 axios	function_length	328
 axios	local_count	340
-axios	low_cohesion	34
+axios	low_cohesion	6
 axios	near_duplicate	129
 axios	nesting_depth	5
 axios	npath	285
@@ -77,7 +77,7 @@ axios	parameter_count	801
 axios	reimplementation	181
 axios	return_count	35
 axios	shadowed_variable	20
-axios	trivial_wrapper	829
+axios	trivial_wrapper	752
 axios	unnatural	147
 axios	unreferenced	2
 axios	unused_local	4
@@ -92,7 +92,7 @@ bash-it	empty_body	4
 bash-it	fan_out	54
 bash-it	function_length	51
 bash-it	local_count	62
-bash-it	low_cohesion	23
+bash-it	low_cohesion	22
 bash-it	near_duplicate	22
 bash-it	nesting_depth	55
 bash-it	npath	54
@@ -114,7 +114,7 @@ caddy	fan_out	614
 caddy	function_length	559
 caddy	hub	14
 caddy	local_count	256
-caddy	low_cohesion	51
+caddy	low_cohesion	9
 caddy	misplaced	32
 caddy	near_duplicate	71
 caddy	nesting_depth	548
@@ -126,10 +126,10 @@ caddy	scattered	5
 caddy	shadowed_variable	737
 caddy	split_audience	18
 caddy	stub_marker	85
-caddy	trivial_wrapper	456
+caddy	trivial_wrapper	442
 caddy	unnatural	176
 caddy	unreachable_after_jump	2
-caddy	unreferenced	198
+caddy	unreferenced	1
 caddy	unused_parameter	165
 clap	commit	275db34ea9ac56b0f07bba784ab77a535bb492cc
 clap	boolean_complexity	5
@@ -142,7 +142,7 @@ clap	fan_out	259
 clap	function_length	208
 clap	hub	2
 clap	local_count	226
-clap	low_cohesion	112
+clap	low_cohesion	37
 clap	near_duplicate	171
 clap	nesting_depth	213
 clap	npath	207
@@ -151,7 +151,7 @@ clap	reimplementation	1177
 clap	return_count	6
 clap	shadowed_variable	52
 clap	stub_marker	20
-clap	trivial_wrapper	811
+clap	trivial_wrapper	805
 clap	unnatural	152
 clap	unreferenced	10
 clap	unused_local	19
@@ -171,7 +171,7 @@ jackson-core	fan_out	408
 jackson-core	function_length	330
 jackson-core	hub	5
 jackson-core	local_count	389
-jackson-core	low_cohesion	117
+jackson-core	low_cohesion	35
 jackson-core	near_duplicate	234
 jackson-core	nesting_depth	405
 jackson-core	npath	337
@@ -179,9 +179,9 @@ jackson-core	parameter_count	783
 jackson-core	reimplementation	1909
 jackson-core	return_count	352
 jackson-core	stub_marker	27
-jackson-core	trivial_wrapper	817
+jackson-core	trivial_wrapper	816
 jackson-core	unnatural	205
-jackson-core	unreferenced	248
+jackson-core	unreferenced	5
 jackson-core	unused_local	2
 jackson-core	unused_parameter	295
 libuv	commit	38a2ba80088ef38d968cfbf05455adcedd35919f
@@ -198,7 +198,7 @@ libuv	function_length	396
 libuv	hub	10
 libuv	incoherent_package	2
 libuv	local_count	1
-libuv	low_cohesion	69
+libuv	low_cohesion	49
 libuv	misplaced	49
 libuv	near_duplicate	93
 libuv	nesting_depth	561
@@ -228,7 +228,7 @@ monolog	empty_catch	10
 monolog	fan_out	103
 monolog	function_length	91
 monolog	hub	3
-monolog	low_cohesion	44
+monolog	low_cohesion	5
 monolog	near_duplicate	45
 monolog	nesting_depth	116
 monolog	npath	111
@@ -251,7 +251,7 @@ puma	empty_catch	71
 puma	fan_out	163
 puma	function_length	131
 puma	local_count	150
-puma	low_cohesion	57
+puma	low_cohesion	19
 puma	misplaced	4
 puma	near_duplicate	31
 puma	nesting_depth	162
@@ -262,7 +262,7 @@ puma	return_count	18
 puma	scattered	2
 puma	shadowed_variable	20
 puma	stub_marker	15
-puma	trivial_wrapper	351
+puma	trivial_wrapper	334
 puma	unnatural	82
 puma	unreferenced	36
 puma	unused_local	6
@@ -283,7 +283,7 @@ rich	function_length	93
 rich	hub	3
 rich	identical_operands	2
 rich	local_count	134
-rich	low_cohesion	41
+rich	low_cohesion	10
 rich	misplaced	1
 rich	near_duplicate	37
 rich	nesting_depth	210
@@ -310,7 +310,7 @@ zod	empty_catch	33
 zod	fan_out	567
 zod	function_length	509
 zod	local_count	637
-zod	low_cohesion	132
+zod	low_cohesion	31
 zod	misplaced	1
 zod	near_duplicate	185
 zod	nesting_depth	24
@@ -322,5 +322,5 @@ zod	scattered	2
 zod	shadowed_variable	67
 zod	split_audience	1
 zod	stub_marker	9
-zod	trivial_wrapper	3320
+zod	trivial_wrapper	3303
 zod	unnatural	229

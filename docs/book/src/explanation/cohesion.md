@@ -39,6 +39,9 @@ than 5 units or fewer than 40 lines. A skipped file is not ranked either, so tin
 pull the percentile down. A project moves the floor with the [`[low_cohesion]`
 table](../reference/configuration.md#low_cohesion).
 
+A [test file](../reference/languages.md#test-files) is skipped the same way. It holds
+independent tests by design, so its split says nothing a reviewer would act on.
+
 In class-based code the shared definition is often a field. A field declared in the class body
 binds there, and an access through the receiver uses it, so two methods touching one field
 link. So do a method and another it calls through the receiver. Python and Ruby declare no
@@ -232,8 +235,10 @@ called from a file outside the scan reads as dead. And a runtime-only entry poin
 test function or a dispatch-table callback, carries no syntactic reference. Frameworks call
 definitions by registration, so a definition a decorator, annotation or attribute wraps is a
 root. The linkage query names the wrappers that only annotate ordinary code, such as Python's
-`functools.cache` or Rust's `#[inline]`, and those root nothing. A crate root's `main` is a
-root too; [Differences from
+`functools.cache` or Rust's `#[inline]`, and those root nothing. A Java class holding a test
+method is a root, as a test runner reaches a test class through its `@Test` methods. The
+runtime's own entry points are roots too: Go's `init` and package `main`'s `main`, Java's
+serialization hooks such as `readObject`, and a Rust crate root's `main`; [Differences from
 Dendro.jl](../reference/divergences.md#rust-format-strings-main-commented-attributes-and-associated-types)
 lists the Rust differences.
 

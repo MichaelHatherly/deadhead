@@ -311,6 +311,73 @@ fn trivial_wrapper_skips_a_call_whose_block_holds_control_flow() {
     );
 }
 
+// A block or closure holding several statements is the function's logic too; one holding a
+// single statement still delegates. A comment counts as a statement, as in the unit's body.
+#[test]
+fn trivial_wrapper_skips_a_call_whose_block_holds_several_statements() {
+    check(
+        trivial_wrappers,
+        &[
+            (
+                "ruby",
+                "def f\n  with_mutex do\n    t = @a\n    @a = 0\n  end\nend\n",
+                0,
+            ),
+            (
+                "ruby",
+                "def f\n  with_mutex do\n    @a = 0\n  end\nend\n",
+                1,
+            ),
+            (
+                "javascript",
+                "function f() {\n  describe('x', () => {\n    it('a', g);\n    it('b', h);\n  });\n}\n",
+                0,
+            ),
+            // The arrow is a unit of its own, and a wrapper too.
+            (
+                "javascript",
+                "function f() {\n  describe('x', () => {\n    it('a', g);\n  });\n}\n",
+                2,
+            ),
+            (
+                "javascript",
+                "function f() {\n  describe('x', () => {\n    // why\n    it('a', g);\n  });\n}\n",
+                0,
+            ),
+            ("rust", "fn f() {\n    run(|| { a(); b(); });\n}\n", 0),
+            ("rust", "fn f() {\n    run(|| { a(); });\n}\n", 1),
+            // A block's label or attribute is no statement.
+            (
+                "rust",
+                "fn f() {\n    run(|| { #[allow(unused)] a(); });\n}\n",
+                1,
+            ),
+            ("rust", "fn f() {\n    run('a: { a() });\n}\n", 1),
+            ("rust", "fn f() {\n    #[allow(unused)]\n    g();\n}\n", 1),
+            (
+                "go",
+                "package p\nfunc f() {\n\trun(func() {\n\t\ta()\n\t\tb()\n\t})\n}\n",
+                0,
+            ),
+            (
+                "go",
+                "package p\nfunc f() {\n\trun(func() {\n\t\ta()\n\t})\n}\n",
+                1,
+            ),
+            (
+                "julia",
+                "function f(xs)\n    map(xs) do x\n        g(x)\n    end\nend\n",
+                1,
+            ),
+            (
+                "julia",
+                "function f(xs)\n    map(xs) do x\n        y = g(x)\n        h(y)\n    end\nend\n",
+                0,
+            ),
+        ],
+    );
+}
+
 // A grammar that ends a block at its last statement leaves a comment explaining an empty one
 // outside it: on the definition or handler, or after a Julia `catch` as its sibling.
 #[test]

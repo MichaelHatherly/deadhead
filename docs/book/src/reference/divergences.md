@@ -1566,6 +1566,16 @@ branching, looping or rescuing in each, among them puma's `close_listeners` and
 matcher factories. Four clap removals were a `match` written as an argument,
 `Some(match self { ... })`, a dispatch table rather than a delegation.
 
+A block or closure holding more than one statement is the function's logic too, so the port
+also refuses a call when a `@body` inside it holds several statements, a comment counting as
+one as it does in the definition's own body. On the twelve corpora `trivial_wrapper` fell by
+a further 134: axios 829 to 752, puma 351 to 334, zod 3,320 to 3,303, caddy 456 to 442, clap
+811 to 805, Flux.jl 529 to 527 and jackson-core 817 to 816. A hand check of 30 removals found
+real logic in each, among them puma's `ThreadPool#stats` and `fire_background`, axios'
+`describe` callbacks holding whole test suites, and clap closures such as
+`get_matches_from`'s `drop(self); e.exit()`. Seven of caddy's removals sit in one minified
+JavaScript fixture.
+
 ## The MCP server names a path its scan never read
 
 Dendro.jl has no MCP server, so this departs from the port's own first behaviour. `check`
@@ -1686,3 +1696,38 @@ on `src/shapes/`, against a grain set by the submodules' own `use crate::...` re
 corpus holds files there, the layout `rust_resolve` already reads `X.rs` and `X/mod.rs` as one
 module by. On deadhead's own source the four `back_edge` findings, all such re-exports, clear.
 The twelve snapshot corpora do not move.
+
+## Go and Java runtime entry points are roots
+
+Dendro.jl roots no Go definition beyond the capitalised public surface, and in Java only an
+annotated method or class. The Go runtime calls every package's `init` and package `main`'s
+`main`, and Java serialization calls the private `writeReplace`, `readResolve`,
+`readObject`, `writeObject` and `readObjectNoData` by name and signature, so the port roots
+each. A test runner reaches a JUnit class through its test methods, so the port also roots a
+class holding a `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` or
+`@TestTemplate` method. Other method annotations, such as `@Nullable`, root only their
+method. Over the snapshot corpora `unreferenced` drops on
+caddy from 198 to 1 (95 `init` functions, the parsers and commands they register, and
+`main`) and on jackson-core from 248 to 5 (239 test classes and 6 serialization hooks). No
+other count moves.
+
+## `low_cohesion` never scores a test file
+
+Dendro.jl scores every file for `low_cohesion`, and a test file, a set of independent tests by
+design, reads as several concerns. On the twelve corpora 482 of the 822 findings sat in test
+files. A sample of 50 found none a reviewer would act on: 24 drawn at random, mostly files of
+test cases, and 26 test helpers, runners, mocks and fixture banks, of which 3 were borderline
+grab-bags (jackson-core's `JacksonTestUtilBase`, puma's `test/helper.rb`, axios'
+`tests/setup/server.js`). The port skips a test file as the placement rules do, and it leaves
+the percentile baseline as `scattered` does, so a source file is ranked against source files.
+`low_cohesion` fell from 822 to 340, losing only test-file findings. No remaining finding
+changed value or band, and their percentiles moved by at most 0.32.
+
+## A Rust block's label or attribute is not a statement
+
+tree-sitter-rust puts a block's label (`'a: { ... }`) and its attributes (`#[allow(...)]`,
+`#![...]`) among the block's statements. Dendro.jl counts them as statements, so a one-call
+body with an attribute on its call, or a closure holding a labelled block, read as more than
+one statement and `trivial_wrapper` let it pass. The port's Rust query tags them
+`@trivial_body`, as the C query tags a preprocessor line, so `trivial_wrapper`, `empty_body`,
+`empty_catch` and `unreachable_after_jump` read past them. The snapshot corpora do not move.
