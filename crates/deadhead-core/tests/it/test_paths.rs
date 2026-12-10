@@ -24,6 +24,9 @@ fn each_language_names_its_own_test_paths() {
     assert!(test("javascript", "src/__tests__/a.js"));
     assert!(test("javascript", "tests/setup/server.js"));
     assert!(!test("typescript", "lib/util/exec.ts"));
+    assert!(test("typescript", "src/components/ui/tooltip.stories.tsx"));
+    assert!(test("javascript", "stories/button.stories.jsx"));
+    assert!(!test("typescript", "src/stories.ts"));
     assert!(test("rust", "clap_complete/tests/testsuite/bash.rs"));
     assert!(test("rust", "clap_builder/src/builder/tests.rs"));
     assert!(!test("rust", "src/builder/command.rs"));

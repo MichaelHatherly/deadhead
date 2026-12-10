@@ -26,6 +26,7 @@ const JS: &[TestPath] = {
     &[
         Infix(".test."),
         Infix(".spec."),
+        Infix(".stories."),
         Dir("__tests__"),
         Dir("test"),
         Dir("tests"),

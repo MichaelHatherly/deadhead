@@ -177,7 +177,7 @@ following each language's convention:
 | --- | --- |
 | Go | `*_test.go` |
 | Python | `test_*.py`, `*_test.py`, `conftest.py`, anything under `tests/` |
-| JavaScript, TypeScript | `*.test.*`, `*.spec.*`, anything under `__tests__/`, `test/` or `tests/` |
+| JavaScript, TypeScript | `*.test.*`, `*.spec.*`, `*.stories.*`, anything under `__tests__/`, `test/` or `tests/` |
 | Rust | `tests.rs`, anything under `tests/` |
 | Java | anything under `src/test/` |
 | Ruby | `*_spec.rb`, `*_test.rb`, anything under `spec/` or `test/` |
@@ -185,7 +185,8 @@ following each language's convention:
 | PHP | anything under `tests/` |
 | C, C++, Bash | anything under `test/` or `tests/` |
 
-A directory matches as a whole path component, so `src/testing/` holds no tests. A language
+A Storybook story exercises the component beside it as a test does, so a `*.stories.*` file
+counts as one. A directory matches as a whole path component, so `src/testing/` holds no tests. A language
 registered in a config has no test files. Every other rule reads a test file like any other.
 
 ## Limitations
