@@ -6,7 +6,7 @@ mod ranges;
 
 use std::path::{Path, PathBuf};
 
-use deadhead_core::{BaseCorpus, ChangedRanges, Repository, RepositoryError};
+use deadhead_core::{BaseCorpus, ChangedRanges, IgnoredPaths, Repository, RepositoryError};
 
 /// A git working tree, found from any path inside it. Each call opens the repository
 /// afresh, so an edit to the index or refs between calls is always seen.
@@ -59,6 +59,52 @@ impl Repository for GitRepository {
         let repo = self.open()?;
         let tree = base_tree(&repo, rev, keyword)?;
         checkout::base_corpus(&repo, &tree, &self.root, paths)
+    }
+
+    fn ignored_paths(&self) -> Result<Box<dyn IgnoredPaths + '_>, RepositoryError> {
+        let repo = self.open()?;
+        let index = repo.index().map_err(backend)?;
+        Ok(Box::new(Ignored {
+            repo,
+            index,
+            root: &self.root,
+        }))
+    }
+}
+
+/// A repository's ignore rules and index, opened once for a walk over its working tree at
+/// `root`.
+struct Ignored<'r> {
+    repo: git2::Repository,
+    index: git2::Index,
+    root: &'r Path,
+}
+
+impl IgnoredPaths for Ignored<'_> {
+    fn is_ignored(&self, path: &Path, is_dir: bool) -> bool {
+        let Ok(rel) = path.strip_prefix(self.root) else {
+            return false;
+        };
+        let rel: Vec<_> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect();
+        let rel = rel.join("/");
+        // A trailing slash is how libgit2 is told the path names a directory.
+        let asked = if is_dir {
+            format!("{rel}/")
+        } else {
+            rel.clone()
+        };
+        if !self.repo.is_path_ignored(&asked).unwrap_or(false) {
+            return false;
+        }
+        let tracked = if is_dir {
+            self.index.find_prefix(&asked).is_ok()
+        } else {
+            self.index.get_path(Path::new(&rel), 0).is_some()
+        };
+        !tracked
     }
 }
 

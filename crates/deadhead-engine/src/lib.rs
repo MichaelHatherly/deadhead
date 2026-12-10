@@ -21,7 +21,7 @@ use std::sync::Arc;
 use deadhead_core::{
     Analysis, AnalyzeError, AnalyzeRequest, Config, CorpusCache, DigestCache, DigestSource,
     FileDigest, Focus, GrammarSource, Granularity, GraphKind, GraphRequest, PreparedScan,
-    ScanInputs, ScriptHost, analyze_digests, mermaid_digests, prepare_scan,
+    Repository, ScanInputs, ScriptHost, analyze_digests, mermaid_digests, prepare_scan,
 };
 use rayon::prelude::*;
 
@@ -208,6 +208,11 @@ impl<'a, G: GrammarSource + Send + Sync> Engine<'a, G> {
     /// The config the last successful update resolved, `None` before the first.
     pub fn config(&self) -> Option<&Config> {
         self.config.as_ref()
+    }
+
+    /// The repository the request reads, if any.
+    pub fn repository(&self) -> Option<&'a dyn Repository> {
+        self.request.repository
     }
 
     /// Every path the last successful update digested, sorted. Naming them all to

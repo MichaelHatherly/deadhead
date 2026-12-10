@@ -44,6 +44,11 @@ A directory is walked for the files a grammar claims. The walk skips dot-directo
 directory below a named one that holds a `.git` entry: a git submodule or a nested clone
 belongs to another repository, and the base revision `--base` and `--since` read never holds
 its files either. A directory named in `PATHS` is read even when it is a repository itself.
+Inside a repository the walk also skips what git ignores, so `node_modules/` and build
+output stay out. Git's own rules decide: each `.gitignore`, `.git/info/exclude` and the
+global excludes file, and a file the index tracks is read even when a pattern matches it.
+`scan_gitignored = true` in the [configuration](configuration.md#top-level-keys) reads the
+ignored paths too.
 
 ```console,excerpt
 $ deadhead check examples/functions

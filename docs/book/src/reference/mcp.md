@@ -56,10 +56,12 @@ The result holds two text blocks. The first is for the agent to read, and holds,
    `No findings under <paths>.` (`No unsuppressed findings` when only `hint` lines follow).
    `<paths>` is `the root` for `["."]`, and past five paths names the first five and
    `and K more paths`, followed by a note for each path under which the scan read no
-   file, saying why. The walk leaves out a nested repository, a hidden directory and a path
-   `ignore` matches, and reads no file that no language claims, so an empty answer there
-   says nothing about the code. A directory whose every source file a file pattern such as
-   `*_test.jl` matches reads `the ignore patterns left nothing to read`. A submodule reads `vendor/oniguruma holds no file the scan
+   file, saying why. The walk leaves out nested repositories, hidden directories, the
+   paths git ignores and the paths `ignore` matches. It reads no file that no language
+   claims, so an empty answer for such a path says nothing about the code. A git-ignored
+   path reads `git ignores <path>`. When ignore patterns leave out every source
+   file in a directory, the note reads `the ignore patterns and .gitignore files left
+   nothing to read`. A submodule reads `vendor/oniguruma holds no file the scan
    read: it is inside vendor/oniguruma, another repository, which the walk leaves out.`,
    with each path in backticks;
 2. one line per site of each selected finding, the lines the [Claude Code

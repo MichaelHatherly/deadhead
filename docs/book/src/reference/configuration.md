@@ -88,6 +88,7 @@ $ deadhead check src
 | `patterns_dir` | string | `.deadhead/patterns` | directory holding the pattern queries, relative to the config file that sets it |
 | `scan_generated` | boolean | `false` | read the files marked as generated instead of skipping them |
 | `scan_vendored` | boolean | `false` | read the files marked as vendored instead of skipping them |
+| `scan_gitignored` | boolean | `false` | read the paths git ignores instead of skipping them |
 | `max_file_bytes` | integer | `5000000` | size in bytes past which a file is skipped, generated or not |
 
 `ignore` drops matching paths before parsing, so a vendored or generated tree adds nothing

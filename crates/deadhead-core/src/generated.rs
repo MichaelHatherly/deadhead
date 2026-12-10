@@ -27,12 +27,13 @@ pub const MARKER_LINES: usize = 5;
 /// The most bytes read from a file's head to find those lines.
 const MARKER_BYTES: u64 = 4096;
 
-/// What a walk reads: whether generated and vendored files are scanned, and the size past
-/// which a file is left out whatever marks it.
+/// What a walk reads: whether generated, vendored and git-ignored files are scanned, and
+/// the size past which a file is left out whatever marks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct SourceLimits {
     pub scan_generated: bool,
     pub scan_vendored: bool,
+    pub scan_gitignored: bool,
     pub max_file_bytes: u64,
 }
 
@@ -41,6 +42,7 @@ impl Default for SourceLimits {
         Self {
             scan_generated: false,
             scan_vendored: false,
+            scan_gitignored: false,
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
         }
     }

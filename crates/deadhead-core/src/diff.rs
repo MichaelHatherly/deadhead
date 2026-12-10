@@ -104,6 +104,19 @@ impl BaseCorpus {
     }
 }
 
+/// The paths a working tree's version control leaves out, as git's ignore rules read them.
+pub trait IgnoredPaths {
+    /// Whether `path`, a resolved path in the working tree, is ignored: a directory when
+    /// `is_dir`, else a file. A path the index tracks, or a directory holding one, never is.
+    fn is_ignored(&self, path: &Path, is_dir: bool) -> bool;
+}
+
+impl<F: Fn(&Path, bool) -> bool> IgnoredPaths for F {
+    fn is_ignored(&self, path: &Path, is_dir: bool) -> bool {
+        self(path, is_dir)
+    }
+}
+
 /// Everything deadhead asks of a version-controlled working tree.
 pub trait Repository: Send + Sync {
     /// The working tree's root, resolved. Every repo-relative path is keyed against it.
@@ -124,4 +137,7 @@ pub trait Repository: Send + Sync {
         paths: &[PathBuf],
         keyword: &str,
     ) -> Result<BaseCorpus, RepositoryError>;
+
+    /// The working tree's ignore rules and index, read once for a walk.
+    fn ignored_paths(&self) -> Result<Box<dyn IgnoredPaths + '_>, RepositoryError>;
 }

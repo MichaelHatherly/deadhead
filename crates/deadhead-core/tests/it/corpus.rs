@@ -27,6 +27,7 @@ fn collect(root: &Path, ignore: &[&str]) -> Vec<String> {
         &TestGrammars::new(),
         None,
         None,
+        None,
     )
     .unwrap();
     names(root, &corpus.files)
@@ -62,6 +63,7 @@ fn ignore_is_a_no_op_for_a_single_named_file() {
         &TestGrammars::new(),
         None,
         None,
+        None,
     )
     .unwrap();
     assert_eq!(corpus.files, [file]);
@@ -91,6 +93,7 @@ fn an_unparseable_file_is_skipped_not_collected() {
         &TestGrammars::new(),
         None,
         None,
+        None,
     )
     .unwrap();
     assert_eq!(names(dir.path(), &corpus.files), ["a.jl"]);
@@ -102,6 +105,7 @@ fn an_unparseable_file_is_skipped_not_collected() {
         &set,
         &SourceLimits::default(),
         &TestGrammars::new(),
+        None,
         None,
         None,
     )
@@ -123,6 +127,7 @@ fn a_root_named_twice_is_collected_once() {
         &TestGrammars::new(),
         None,
         None,
+        None,
     )
     .unwrap();
     assert_eq!(corpus.files, [file]);
@@ -139,6 +144,7 @@ fn overlapping_roots_collect_a_file_once_under_its_first_spelling() {
         &set,
         &SourceLimits::default(),
         &TestGrammars::new(),
+        None,
         None,
         None,
     )
@@ -160,6 +166,7 @@ fn a_named_file_needs_a_language() {
             &SourceLimits::default(),
             &grammars,
             None,
+            None,
             None
         ),
         Err(CorpusError::UnknownLanguage { .. })
@@ -171,6 +178,7 @@ fn a_named_file_needs_a_language() {
         &grammars,
         Some("julia"),
         None,
+        None,
     )
     .unwrap();
     assert_eq!(forced.files, [file]);
@@ -181,13 +189,22 @@ fn a_named_file_needs_a_language() {
             &SourceLimits::default(),
             &grammars,
             None,
+            None,
             None
         ),
         Err(CorpusError::NoSuchPath { .. })
     ));
     let none: [&Path; 0] = [];
     assert!(matches!(
-        collect_corpus(&none, &set, &SourceLimits::default(), &grammars, None, None),
+        collect_corpus(
+            &none,
+            &set,
+            &SourceLimits::default(),
+            &grammars,
+            None,
+            None,
+            None
+        ),
         Err(CorpusError::NoPaths)
     ));
 }
@@ -241,7 +258,16 @@ fn a_directory_holding_another_repository_is_left_out() {
 
 fn collect_limited(root: &Path, limits: &SourceLimits) -> (Vec<String>, Vec<(String, SkipReason)>) {
     let set = IgnoreSet::default();
-    let corpus = collect_corpus(&[root], &set, limits, &TestGrammars::new(), None, None).unwrap();
+    let corpus = collect_corpus(
+        &[root],
+        &set,
+        limits,
+        &TestGrammars::new(),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     let skipped = corpus
         .skipped_files
         .into_iter()
@@ -458,7 +484,16 @@ fn a_named_file_is_read_however_it_is_marked() {
         ..SourceLimits::default()
     };
     let set = IgnoreSet::default();
-    let corpus = collect_corpus(&[&file], &set, &limits, &TestGrammars::new(), None, None).unwrap();
+    let corpus = collect_corpus(
+        &[&file],
+        &set,
+        &limits,
+        &TestGrammars::new(),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(corpus.files, [file]);
     assert_eq!(corpus.skipped_files, [] as [deadhead_core::SkippedFile; 0]);
 }
@@ -483,6 +518,7 @@ fn the_digest_cache_keeps_a_files_marker_verdict() {
             &TestGrammars::new(),
             None,
             Some(cache),
+            None,
         )
         .unwrap();
         let skipped: Vec<String> = names(
