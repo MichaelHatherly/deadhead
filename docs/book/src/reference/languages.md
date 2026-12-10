@@ -34,8 +34,8 @@ Each language has three queries under `crates/deadhead-grammars/queries`:
   reads, and the definitions a runtime or framework calls without a syntactic reference.
 
 Go's imports query tags only those entry points, `init` and package `main`'s `main`: every
-file in a package directory sees the others' names, so its linkage needs no imports. Bash has neither an imports query nor a linkage, so nothing resolves
-across a Bash file's boundary.
+file in a package directory sees the others' names, so its linkage needs no imports. Bash has
+neither an imports query nor a linkage, so nothing resolves across a Bash file's boundary.
 
 The linkage model says how one file sees another's names:
 

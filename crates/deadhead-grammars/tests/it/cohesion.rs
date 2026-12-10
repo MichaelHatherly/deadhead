@@ -93,6 +93,37 @@ fn low_cohesion_never_scores_a_test_file() {
     assert_eq!(low_cohesion("julia", "test/c.jl", src).len(), 0);
 }
 
+// A test file leaves the percentile baseline too, so a source file ranks against source
+// files: of three split files, only the one under `src/` is a reading.
+#[test]
+fn low_cohesion_ranks_a_source_file_without_test_files() {
+    let split = "ha(x) = x + 1\na1(p) = ha(p)\nhb(y) = y * 2\nb1(q) = hb(q)\n";
+    let files = digest(&[
+        ("julia", "src/a.jl", split),
+        ("julia", "test/b.jl", split),
+        ("julia", "test/c.jl", split),
+    ]);
+    let table = corpus_symbols(&files);
+    let linkage = resolve_linkage(&files, &table);
+    let graph = build_corpus_graph_within(&files, &table, &linkage, COHESION_UBIQUITY);
+    let tests = test_files(files.iter().map(|f| (f.language(), f.path())), &[]);
+    let reading = Reading {
+        band: (2, 3),
+        cut: 0.95,
+        min_files: MIN_COHESION_FILES,
+    };
+    let ranked = cluster_low_cohesion(
+        &files,
+        &tests,
+        &graph,
+        &graph.adjacency(true),
+        &reading,
+        &NO_FLOOR,
+    );
+    assert_eq!(ranked.findings.len(), 1);
+    assert_eq!(ranked.withheld.map(|w| w.readings), Some(1));
+}
+
 // Every function reaches the one helper, directly or through another: one component.
 #[test]
 fn low_cohesion_passes_a_cohesive_file() {
