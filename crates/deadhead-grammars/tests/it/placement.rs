@@ -275,3 +275,49 @@ fn misplaced_leaves_a_component_rendering_one_widget_repeatedly() {
         [] as [Finding; 0]
     );
 }
+
+const STRAY: (&str, &str, &str) = (
+    "julia",
+    "z.jl",
+    "foo() = bar()\nbar() = foo()\nstray() = baz() + qux() + quux()\n",
+);
+const PROVIDER: (&str, &str, &str) = (
+    "julia",
+    "b.jl",
+    "baz() = qux()\nqux() = quux()\nquux() = baz()\n",
+);
+
+/// `stray` names three definitions in `b.jl`, which `c.jl` and `d.jl` use too. Its own file
+/// sorts after `b.jl`, so the community they tie in anchors in `b.jl`.
+fn provider_corpus<'a>(
+    includes: &'a str,
+    others: &[(&'a str, &'a str, &'a str)],
+) -> Vec<(&'a str, &'a str, &'a str)> {
+    let mut spec = vec![("julia", "mod.jl", includes), STRAY, PROVIDER];
+    spec.push(("julia", "c.jl", "c_user() = baz()\n"));
+    spec.push(("julia", "d.jl", "d_user() = qux()\n"));
+    spec.extend_from_slice(others);
+    spec
+}
+
+// A file more files use than the unit's own is a provider: using it is what it is for, so
+// the unit does not belong there.
+#[test]
+fn misplaced_leaves_a_unit_using_a_file_more_widely_used_than_its_own() {
+    let includes = "include(\"z.jl\")\ninclude(\"b.jl\")\ninclude(\"c.jl\")\ninclude(\"d.jl\")\n";
+    let findings = misplaced(&provider_corpus(includes, &[]), MIN_MISPLACED_REFS);
+    assert_eq!(findings, [] as [Finding; 0]);
+}
+
+#[test]
+fn misplaced_flags_a_unit_whose_own_file_is_used_as_widely() {
+    let includes = "include(\"z.jl\")\ninclude(\"b.jl\")\ninclude(\"c.jl\")\ninclude(\"d.jl\")\n\
+                    include(\"e.jl\")\ninclude(\"f.jl\")\n";
+    let others = [
+        ("julia", "e.jl", "e_user() = foo()\n"),
+        ("julia", "f.jl", "f_user() = bar()\n"),
+    ];
+    let findings = misplaced(&provider_corpus(includes, &others), MIN_MISPLACED_REFS);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].locations[0].unit, "stray");
+}

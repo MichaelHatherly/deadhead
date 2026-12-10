@@ -139,6 +139,18 @@ candidate are unchanged. Over the snapshot corpora `misplaced` fell from 97 to 4
 to 2; puma 4 to 0. Ten units joined, each naming several distinct helpers in one file, such
 as caddy's `CELLibrary` methods toward `celmatcher.go`.
 
+## A misplaced unit stays beside a file more widely used than its own
+
+Dendro.jl suggests any file a unit leans toward as its home, including a file whose job is
+to be used: a UI primitive such as a dialog or tooltip, a queue header, a package's shared
+types. The port reads such a file as a provider and leaves the unit where it is when more
+other files use the suggested home than use the unit's own file. Over the snapshot corpora
+`misplaced` fell from 40 to 16: caddy 18 to 3, most of its drops a `caddyfile.go` parser
+reaching into its package's types; libuv 18 to 12, its drops all pulled toward `queue.h`;
+Flux.jl 2 to 0; zod 1 to 0. The `CELLibrary` findings went with them, since every matcher
+file uses `celmatcher.go`. In TypeScript corpora the drops are mostly components pulled
+toward the dialog, tooltip and menu primitives they render.
+
 ## A near-miss reads its subtree hashes in true pre-order
 
 `:near_duplicate` compares two units by the LCS of their subtree hashes in source order.

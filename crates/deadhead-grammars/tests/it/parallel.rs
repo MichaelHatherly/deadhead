@@ -17,7 +17,8 @@ fn write(path: &Path, text: &str) {
 
 /// A module over files that each pass reads: a unit envious of another file, and a file
 /// whose units each lean toward a different one, and a
-/// file of unrelated functions.
+/// file of unrelated functions. The scattered file uses each home file as well as the file
+/// its unit envies, so the envied file is no provider.
 fn placement_corpus(dir: &Path) {
     let mut includes = String::new();
     for i in 0..8 {
@@ -38,7 +39,7 @@ fn placement_corpus(dir: &Path) {
     }
     let mut scatter = String::new();
     for i in 0..8 {
-        let _ = writeln!(scatter, "s{i}() = w{i}a() + w{i}b()");
+        let _ = writeln!(scatter, "s{i}() = w{i}a() + w{i}b() + h{i}a()");
     }
     write(&dir.join("scatter.jl"), &scatter);
     write(
