@@ -75,8 +75,7 @@ fn builtin_profiles() -> Vec<LanguageProfile> {
             tree_sitter_go::LANGUAGE.into(),
             include_str!("../queries/go.scm"),
         )
-        .with_line_comment("//")
-        .with_block_comment("/*", "*/")
+        .with_c_comments()
         .with_scopes(include_str!("../queries/go.scopes.scm"))
         .with_imports(include_str!("../queries/go.imports.scm")),
         LanguageProfile::new(
@@ -85,8 +84,7 @@ fn builtin_profiles() -> Vec<LanguageProfile> {
             tree_sitter_java::LANGUAGE.into(),
             include_str!("../queries/java.scm"),
         )
-        .with_line_comment("//")
-        .with_block_comment("/*", "*/")
+        .with_c_comments()
         .with_scopes(include_str!("../queries/java.scopes.scm"))
         .with_imports(include_str!("../queries/java.imports.scm")),
         LanguageProfile::new(
@@ -98,8 +96,7 @@ fn builtin_profiles() -> Vec<LanguageProfile> {
                 include_str!("../queries/jsx.scm")
             ),
         )
-        .with_line_comment("//")
-        .with_block_comment("/*", "*/")
+        .with_c_comments()
         .with_scopes(include_str!("../queries/javascript.scopes.scm"))
         .with_imports(include_str!("../queries/javascript.imports.scm")),
         LanguageProfile::new(
@@ -118,9 +115,8 @@ fn builtin_profiles() -> Vec<LanguageProfile> {
             tree_sitter_php::LANGUAGE_PHP.into(),
             include_str!("../queries/php.scm"),
         )
-        .with_line_comment("//")
+        .with_c_comments()
         .with_line_comment("#")
-        .with_block_comment("/*", "*/")
         .with_file_opener("<?php")
         .with_scopes(include_str!("../queries/php.scopes.scm"))
         .with_imports(include_str!("../queries/php.imports.scm")),
@@ -148,8 +144,7 @@ fn builtin_profiles() -> Vec<LanguageProfile> {
             tree_sitter_rust::LANGUAGE.into(),
             include_str!("../queries/rust.scm"),
         )
-        .with_line_comment("//")
-        .with_block_comment("/*", "*/")
+        .with_c_comments()
         .with_scopes(include_str!("../queries/rust.scopes.scm"))
         .with_imports(include_str!("../queries/rust.imports.scm")),
     ]);
@@ -166,8 +161,7 @@ fn c_profiles() -> [LanguageProfile; 2] {
             tree_sitter_c::LANGUAGE.into(),
             include_str!("../queries/c.scm"),
         )
-        .with_line_comment("//")
-        .with_block_comment("/*", "*/")
+        .with_c_comments()
         .with_scopes(include_str!("../queries/c.scopes.scm"))
         .with_imports(include_str!("../queries/c.imports.scm")),
         LanguageProfile::new(
@@ -176,8 +170,7 @@ fn c_profiles() -> [LanguageProfile; 2] {
             tree_sitter_cpp::LANGUAGE.into(),
             include_str!("../queries/cpp.scm"),
         )
-        .with_line_comment("//")
-        .with_block_comment("/*", "*/")
+        .with_c_comments()
         .with_scopes(include_str!("../queries/cpp.scopes.scm"))
         .with_imports(include_str!("../queries/cpp.imports.scm")),
     ]
@@ -195,8 +188,7 @@ fn typescript_profiles() -> [LanguageProfile; 2] {
             tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             include_str!("../queries/typescript.scm"),
         )
-        .with_line_comment("//")
-        .with_block_comment("/*", "*/")
+        .with_c_comments()
         .with_scopes(include_str!("../queries/typescript.scopes.scm"))
         .with_imports(include_str!("../queries/typescript.imports.scm")),
         LanguageProfile::new(
@@ -208,8 +200,7 @@ fn typescript_profiles() -> [LanguageProfile; 2] {
                 include_str!("../queries/jsx.scm")
             ),
         )
-        .with_line_comment("//")
-        .with_block_comment("/*", "*/")
+        .with_c_comments()
         .with_dialect("tsx")
         .with_scopes(include_str!("../queries/typescript.scopes.scm"))
         .with_imports(include_str!("../queries/typescript.imports.scm")),

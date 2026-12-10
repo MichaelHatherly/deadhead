@@ -97,6 +97,12 @@ impl LanguageProfile {
         self
     }
 
+    /// C's comment syntax, `//` and `/* */`, which most of the bundled languages share.
+    #[must_use]
+    pub fn with_c_comments(self) -> Self {
+        self.with_line_comment("//").with_block_comment("/*", "*/")
+    }
+
     #[must_use]
     pub fn with_file_opener(mut self, opener: impl Into<Cow<'static, str>>) -> Self {
         self.file_opener = Some(opener.into());
