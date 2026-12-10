@@ -99,7 +99,7 @@ fn misplaced_does_not_fire_on_a_thin_candidate_set() {
     );
 }
 
-// `stray` leans on b.jl's `low1`/`low2` and touches g.jl's `wide` once. Whether `wide`
+// `stray` leans on b.jl's `low1`/`low2`/`low3` and touches g.jl's `wide` once. Whether `wide`
 // reads as cross-cutting decides whether that reference dilutes the envy from 100 to 75,
 // and that call turns on the units that can see `wide`, not on unrelated source alongside.
 #[test]
@@ -112,9 +112,13 @@ fn misplaced_scores_a_unit_the_same_whatever_else_the_corpus_holds() {
         (
             "julia",
             "a.jl".into(),
-            "stray() = low1() + low1() + low2() + wide()\n".into(),
+            "stray() = low1() + low2() + low3() + wide()\n".into(),
         ),
-        ("julia", "b.jl".into(), "low1() = 1\nlow2() = 2\n".into()),
+        (
+            "julia",
+            "b.jl".into(),
+            "low1() = 1\nlow2() = 2\nlow3() = 3\n".into(),
+        ),
         ("julia", "c.jl".into(), "c1() = wide()\n".into()),
         ("julia", "d.jl".into(), "d1() = wide()\n".into()),
         ("julia", "e.jl".into(), "e1() = wide()\n".into()),
@@ -192,9 +196,9 @@ fn misplaced_reads_test_paths_below_the_scan_root() {
         ("mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
         (
             "a.jl",
-            "foo() = bar()\nbar() = foo()\nstray() = baz() + qux() + baz()\n",
+            "foo() = bar()\nbar() = foo()\nstray() = baz() + qux() + quux()\n",
         ),
-        ("b.jl", B.2),
+        ("b.jl", "baz() = qux()\nqux() = quux()\nquux() = baz()\n"),
     ] {
         fs::write(root.join(name), src).unwrap();
     }
@@ -212,4 +216,62 @@ fn misplaced_reads_test_paths_below_the_scan_root() {
         .map(|f| f.locations[0].unit.as_str())
         .collect();
     assert_eq!(misplaced, ["stray"]);
+}
+
+// A unit naming one definition in another file three times depends on that file once, so it
+// carries one definition's worth of mass, under the floor.
+// The unit sits in z.jl so that its two-unit community, tied between the files, anchors in
+// b.jl: only the mass floor stands between it and a finding.
+#[test]
+fn misplaced_counts_a_definition_named_repeatedly_once() {
+    let module = ("julia", "mod.jl", "include(\"b.jl\")\ninclude(\"z.jl\")\n");
+    let z = (
+        "julia",
+        "z.jl",
+        "foo() = bar()\nbar() = foo()\nstray() = baz() + baz() + baz()\n",
+    );
+    assert_eq!(
+        misplaced(&[module, B, z], MIN_MISPLACED_REFS),
+        [] as [Finding; 0]
+    );
+}
+
+// Three different definitions in one other file still make a unit misplaced.
+#[test]
+fn misplaced_flags_a_unit_naming_three_definitions_in_another_file() {
+    let a = (
+        "julia",
+        "a.jl",
+        "foo() = bar()\nbar() = foo()\nstray() = baz() + qux() + quux()\n",
+    );
+    let b = (
+        "julia",
+        "b.jl",
+        "baz() = qux()\nqux() = quux()\nquux() = baz()\n",
+    );
+    let findings = misplaced(&[MOD, a, b], MIN_MISPLACED_REFS);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].locations[0].unit, "stray");
+}
+
+// Rendering a widget three times composes it once: the layout around it is not drawn into
+// the widget's file. The widget's path sorts first, so the tied community anchors there.
+#[test]
+fn misplaced_leaves_a_component_rendering_one_widget_repeatedly() {
+    let widget = (
+        "typescript",
+        "icon-button.tsx",
+        "export function IconButton() {\n  return <button />;\n}\n",
+    );
+    let header = (
+        "typescript",
+        "layout/header.tsx",
+        "import { IconButton } from \"../icon-button\";\n\
+         export function Header() {\n  return (\n    <div>\n      <IconButton />\n      \
+         <IconButton />\n      <IconButton />\n    </div>\n  );\n}\n",
+    );
+    assert_eq!(
+        misplaced(&[widget, header], MIN_MISPLACED_REFS),
+        [] as [Finding; 0]
+    );
 }

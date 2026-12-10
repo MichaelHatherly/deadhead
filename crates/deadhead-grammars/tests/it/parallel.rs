@@ -28,12 +28,12 @@ fn placement_corpus(dir: &Path) {
         write(
             &dir.join(format!("home{i}.jl")),
             &format!(
-                "h{i}a() = h{i}b()\nh{i}b() = h{i}a()\nstray{i}() = w{i}a() + w{i}b() + w{i}a()\n"
+                "h{i}a() = h{i}b()\nh{i}b() = h{i}a()\nstray{i}() = w{i}a() + w{i}b() + w{i}c()\n"
             ),
         );
         write(
             &dir.join(format!("away{i}.jl")),
-            &format!("w{i}a() = w{i}b()\nw{i}b() = w{i}a()\n"),
+            &format!("w{i}a() = w{i}b()\nw{i}b() = w{i}c()\nw{i}c() = w{i}a()\n"),
         );
     }
     let mut scatter = String::new();
