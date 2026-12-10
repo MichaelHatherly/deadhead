@@ -61,8 +61,9 @@ impl CorpusPass for Misplaced {
 /// `comm` is the community of each node of `graph` over its cross-file reading. The score is
 /// the envy percent, the share of a unit's coupling landing in the one other file it leans
 /// toward most; the finding's first location is the unit, its second the suggested home. A
-/// unit is a candidate only when its cross-file mass reaches `min_refs` and its community is
-/// anchored in a file other than its own. A unit in a file `tests` marks is never a
+/// unit is a candidate only when its cross-file mass reaches `min_refs`, its community is
+/// anchored in a file other than its own, and the suggested home is no provider: more other
+/// files use it than use the unit's own file. A unit in a file `tests` marks is never a
 /// candidate: a test couples to the code it exercises, and its test layout places it.
 pub fn cluster_misplaced(
     files: &[FileDigest],
@@ -76,6 +77,12 @@ pub fn cluster_misplaced(
     let own = own_affinity(files, graph);
     let paths = file_paths(files);
     let plurality = community_plurality(graph, comm, |u| paths[u.file].as_str());
+    let consumers = file_consumers(graph);
+    let users = |file: usize, besides: usize| {
+        consumers
+            .get(&file)
+            .map_or(0, |c| c.len() - usize::from(c.contains(&besides)))
+    };
     let mut scored = Vec::new();
     for (&src, mass) in &graph.file_mass {
         let total: f64 = mass.values().sum();
@@ -87,6 +94,9 @@ pub fn cluster_misplaced(
         };
         let unit = &graph.units[src];
         if tests[unit.file] || plurality[comm[src]] == paths[unit.file] {
+            continue;
+        }
+        if users(target, unit.file) > users(unit.file, target) {
             continue;
         }
         let envy = mass[&target] / (own[src] + total);
@@ -105,6 +115,18 @@ pub fn cluster_misplaced(
         reading.min_files,
         0,
     )
+}
+
+/// The other files whose units reference each file's definitions, keyed by file.
+fn file_consumers(graph: &CorpusGraph) -> BTreeMap<usize, BTreeSet<usize>> {
+    let mut consumers: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for (&src, mass) in &graph.file_mass {
+        let from = graph.units[src].file;
+        for &file in mass.keys().filter(|&&f| f != from) {
+            consumers.entry(file).or_default().insert(from);
+        }
+    }
+    consumers
 }
 
 /// A reference mass split into fractions sums with a rounding error that depends on the

@@ -42,7 +42,6 @@ Flux.jl	identical_operands	4
 Flux.jl	incoherent_package	1
 Flux.jl	local_count	77
 Flux.jl	low_cohesion	25
-Flux.jl	misplaced	2
 Flux.jl	near_duplicate	17
 Flux.jl	nesting_depth	3
 Flux.jl	npath	121
@@ -115,7 +114,7 @@ caddy	function_length	559
 caddy	hub	14
 caddy	local_count	256
 caddy	low_cohesion	9
-caddy	misplaced	18
+caddy	misplaced	3
 caddy	near_duplicate	71
 caddy	nesting_depth	548
 caddy	npath	340
@@ -199,7 +198,7 @@ libuv	hub	10
 libuv	incoherent_package	2
 libuv	local_count	1
 libuv	low_cohesion	49
-libuv	misplaced	18
+libuv	misplaced	12
 libuv	near_duplicate	93
 libuv	nesting_depth	561
 libuv	npath	185
@@ -311,7 +310,6 @@ zod	function_length	509
 zod	incoherent_package	1
 zod	local_count	637
 zod	low_cohesion	31
-zod	misplaced	1
 zod	near_duplicate	185
 zod	nesting_depth	24
 zod	npath	619

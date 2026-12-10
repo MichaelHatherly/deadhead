@@ -96,7 +96,9 @@ references say it belongs to.
 
 A reference matching several visible definitions splits its weight across them rather than
 picking one by dispatch. A definition many units reach for counts as infrastructure and loses
-its pull, so a shared helper does not drag every caller toward its file. A language with no
+its pull, so a shared helper does not drag every caller toward its file. A file that more
+other files use than use the unit's own is a provider, such as a dialog component or a
+queue header, and the unit stays where it is. A language with no
 linkage query contributes no cross-file edges, and so no placement findings.
 
 A test is the exception. It couples to the code it exercises and to the helpers it calls, so
