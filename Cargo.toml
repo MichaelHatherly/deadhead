@@ -26,6 +26,7 @@ fixedbitset = { version = "0.5.7", features = ["serde"] }
 git2 = { version = "0.21.0", default-features = false, features = ["vendored-libgit2"] }
 globset = "0.4.22"
 insta = "1.49.0"
+mdbook-driver = { version = "0.5.4", features = ["search"] }
 mlua = { version = "0.12.3", features = ["luajit", "vendored"] }
 rayon = "1.12.0"
 regex = "1.13.2"
@@ -77,6 +78,3 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 opt-level = 3
-
-[profile.dist]
-inherits = "release"

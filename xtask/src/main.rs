@@ -4,9 +4,8 @@
 //!   `$DEADHEAD_CORPORA` with every rule on, and diffs the per-corpus, per-metric finding
 //!   counts against `xtask/corpus-snapshot.tsv`. `--update` rewrites the file instead; a
 //!   change that moves findings on purpose commits the new file.
-//! - `docs` builds the mdBook under `docs/book` into `book` under cargo's target directory.
-//!   It needs `mdbook` on
-//!   `PATH`; `cargo nextest run -p deadhead docs::` checks the book's links and commands.
+//! - `docs` builds the mdBook under `docs/book` into `book` under cargo's target directory;
+//!   `cargo nextest run -p deadhead docs::` checks the book's links and commands.
 
 mod snapshot;
 
@@ -15,6 +14,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use deadhead_core::{BUILTIN_RULES, OPTIONAL_RULES, Rule, TOGGLEABLE_RELATIONAL};
+use mdbook_driver::MDBook;
 
 const USAGE: &str = "usage:
   cargo xtask snapshot [--update]
@@ -132,18 +132,12 @@ fn all_rules_toml() -> String {
 
 fn build_docs() -> Result<()> {
     let workspace = workspace_root();
-    let book = workspace.join("docs/book");
-    let status = Command::new("mdbook")
-        .arg("build")
-        .arg(&book)
-        .arg("--dest-dir")
-        .arg(target_dir(&workspace)?.join("book"))
-        .status()
-        .context("running mdbook; install it with `cargo install mdbook --locked`")?;
-    if !status.success() {
-        bail!("mdbook build {} failed: {status}", book.display());
-    }
-    Ok(())
+    let book_dir = workspace.join("docs/book");
+    let mut book = MDBook::load(&book_dir)
+        .with_context(|| format!("loading the mdBook at {}", book_dir.display()))?;
+    book.config.build.build_dir = target_dir(&workspace)?.join("book");
+    book.build()
+        .with_context(|| format!("building the mdBook at {}", book_dir.display()))
 }
 
 fn workspace_root() -> PathBuf {

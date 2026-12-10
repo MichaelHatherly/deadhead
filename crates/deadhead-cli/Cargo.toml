@@ -38,8 +38,5 @@ tempfile.workspace = true
 toml.workspace = true
 tree-sitter.workspace = true
 
-[package.metadata.dist]
-dist = true
-
 [lints]
 workspace = true
