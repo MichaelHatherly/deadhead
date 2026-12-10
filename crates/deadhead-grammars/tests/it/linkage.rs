@@ -175,6 +175,28 @@ fn a_spliced_definition_is_visible_under_the_module_it_splices_into() {
 }
 
 #[test]
+fn a_julia_include_through_joinpath_of_literals_splices_the_file() {
+    let files = digest(&[
+        (
+            "julia",
+            "mod.jl",
+            "include(joinpath(@__DIR__, \"sub\", \"a.jl\"))\n\
+             include(joinpath(\"sub\", \"b.jl\"))\n\
+             include(joinpath(@__DIR__, dir, \"c.jl\"))\n\
+             include(\"d.jl\")\n",
+        ),
+        ("julia", "sub/a.jl", "helper() = 1\n"),
+        ("julia", "sub/b.jl", "other() = 1\n"),
+        ("julia", "c.jl", "unseen() = 1\n"),
+        ("julia", "d.jl", "f() = 1\n"),
+    ]);
+    let names = visible_names(&files, 4);
+    assert!(names.contains("helper"));
+    assert!(names.contains("other"));
+    assert!(!names.contains("unseen"));
+}
+
+#[test]
 fn a_module_body_definition_is_visible_bare_to_the_files_it_splices_in() {
     let files = digest(&[
         (

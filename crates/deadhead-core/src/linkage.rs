@@ -689,7 +689,7 @@ pub static LINKAGES: [(&str, Linkage); 11] = {
                 }),
                 ..link(
                     Splice,
-                    splice_resolve,
+                    julia_resolve,
                     splice_exported,
                     in_export_list,
                     no_visibility,
@@ -1019,6 +1019,22 @@ fn splice_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> 
     let mut found = Vec::new();
     corpus.push_if_present(&mut found, &corpus_join(posix_dirname(from), rel));
     found
+}
+
+/// A Julia `include` names its file as a string, or as `joinpath` over string literals,
+/// whose argument list the imports query hands over whole: `(@__DIR__, "a", "b.jl")`.
+fn julia_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    let Some(args) = target.strip_prefix('(') else {
+        return splice_resolve(target, from, corpus);
+    };
+    let rel: Vec<&str> = args
+        .trim_end_matches(')')
+        .split(',')
+        .map(str::trim)
+        .filter(|arg| *arg != "@__DIR__")
+        .map(|arg| strip_quotes(arg, &['"']))
+        .collect();
+    splice_resolve(&rel.join("/"), from, corpus)
 }
 
 /// A quoted C or C++ `#include`: beside the including file first, as a compiler searches,
@@ -1418,6 +1434,28 @@ mod tests {
         assert_eq!(posix_dirname("/a.jl"), "/");
         assert_eq!(posix_basename("p/q/a.go"), "a.go");
         assert_eq!(to_posix(r"p\a.go"), "p/a.go");
+    }
+
+    #[test]
+    fn julia_resolves_a_joinpath_argument_list_relative_to_the_including_file() {
+        let c = corpus(&["src/a.jl", "src/sub/b.jl", "c.jl"]);
+        assert_eq!(
+            resolved(
+                julia_resolve,
+                "(@__DIR__, \"sub\", \"b.jl\")",
+                "src/a.jl",
+                &c
+            ),
+            ["src/sub/b.jl"]
+        );
+        assert_eq!(
+            resolved(julia_resolve, "(\"..\",\n  \"c.jl\")", "src/a.jl", &c),
+            ["c.jl"]
+        );
+        assert_eq!(
+            resolved(julia_resolve, "\"sub/b.jl\"", "src/a.jl", &c),
+            ["src/sub/b.jl"]
+        );
     }
 
     #[test]

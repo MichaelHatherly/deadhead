@@ -54,7 +54,7 @@ Flux.jl	split_audience	7
 Flux.jl	stub_marker	10
 Flux.jl	trivial_wrapper	527
 Flux.jl	unnatural	40
-Flux.jl	unreferenced	47
+Flux.jl	unreferenced	43
 Flux.jl	unused_local	17
 Flux.jl	unused_parameter	154
 axios	commit	1ac7a189c416c7ce37a3d876e3c04c20dcc79627

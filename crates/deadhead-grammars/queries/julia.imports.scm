@@ -18,3 +18,15 @@
   (identifier) @_inc
   (argument_list (string_literal) @include.path)
   (#eq? @_inc "include"))
+
+; --- include(joinpath(@__DIR__, "a", "b.jl")) splice: the argument list, when every
+; argument is a plain literal after an optional leading @__DIR__ ---
+(call_expression
+  (identifier) @_inc
+  (argument_list
+    (call_expression
+      (identifier) @_join
+      (argument_list) @include.path))
+  (#eq? @_inc "include")
+  (#eq? @_join "joinpath")
+  (#match? @include.path "^\\((@__DIR__\\s*,\\s*)?(\"[^\"$\\\\,]*\"\\s*,\\s*)*\"[^\"$\\\\,]*\"\\s*\\)$"))
