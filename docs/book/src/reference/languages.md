@@ -14,7 +14,7 @@ scanned.
 | `bash` | `.sh`, `.bash`, `.zsh` | yes | no | none |
 | `c` | `.c`, `.h` | yes | yes | splice |
 | `cpp` | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` | yes | yes | splice |
-| `go` | `.go` | yes | no | directory |
+| `go` | `.go` | yes | yes | directory |
 | `java` | `.java` | yes | yes | package |
 | `javascript` | `.js`, `.mjs`, `.cjs`, `.jsx` | yes | yes | import |
 | `julia` | `.jl` | yes | yes | splice |
