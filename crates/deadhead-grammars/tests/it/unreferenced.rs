@@ -357,16 +357,26 @@ fn unreferenced_reads_go_capitalisation_as_the_public_surface() {
     assert_eq!(sites(&[("go", "m.go", src)]), set(&[("m.go", "dead")]));
 }
 
-// The runtime calls every package's `init` and package `main`'s `main`; `main` elsewhere is
-// an ordinary name.
+// The runtime calls every package's `init` and package `main`'s `main`; `main` elsewhere, and
+// a method of either name, is an ordinary name.
 #[test]
 fn unreferenced_roots_a_go_init_and_main() {
     let app = "package main\nfunc init() { register(parse) }\nfunc main() { run() }\nfunc init() {}\n\
                func register(f func()) {}\nfunc parse() {}\nfunc run() {}\nfunc dead() {}\n";
     let lib = "package lib\nfunc init() {}\nfunc main() {}\n";
+    let methods = "package main\ntype T struct{}\nfunc (T) init() {}\nfunc (T) main() {}\n";
     assert_eq!(
-        sites(&[("go", "app/m.go", app), ("go", "lib/l.go", lib)]),
-        set(&[("app/m.go", "dead"), ("lib/l.go", "main")])
+        sites(&[
+            ("go", "app/m.go", app),
+            ("go", "lib/l.go", lib),
+            ("go", "t/t.go", methods)
+        ]),
+        set(&[
+            ("app/m.go", "dead"),
+            ("lib/l.go", "main"),
+            ("t/t.go", "init"),
+            ("t/t.go", "main")
+        ])
     );
 }
 
@@ -463,24 +473,31 @@ fn unreferenced_roots_a_java_method_or_class_an_annotation_registers() {
     );
 }
 
-// Serialization calls its private hooks by name.
+// Serialization calls its private hooks by name and signature; a method sharing only the
+// name is an ordinary one.
 #[test]
 fn unreferenced_roots_a_java_serialization_hook() {
     let src = "public class C implements java.io.Serializable {\n  private Object writeReplace() { return this; }\n  private Object readResolve() { return this; }\n  private void readObject(java.io.ObjectInputStream in) { }\n  private void writeObject(java.io.ObjectOutputStream out) { }\n  private void readObjectNoData() { }\n  private void dead() { }\n}\n";
+    let other = "public class D {\n  private Object readObject() { return null; }\n  private void writeObject(int x) { }\n  private Object writeReplace(int x) { return this; }\n}\n";
     assert_eq!(
-        sites(&[("java", "C.java", src)]),
-        set(&[("C.java", "dead")])
+        sites(&[("java", "C.java", src), ("java", "D.java", other)]),
+        set(&[
+            ("C.java", "dead"),
+            ("D.java", "readObject"),
+            ("D.java", "writeObject"),
+            ("D.java", "writeReplace")
+        ])
     );
 }
 
-// A runner reaches a test class through its annotated methods; a class whose methods carry
-// only `java.lang` annotations is not.
+// A test runner reaches a test class through its test methods; a class whose methods carry
+// other annotations, such as `@Override` or `@Nullable`, is not.
 #[test]
 fn unreferenced_roots_a_java_class_holding_a_registered_method() {
-    let src = "class CTest {\n  @Test\n  void checks() { }\n}\nclass Plain {\n  @Override\n  public String toString() { return \"\"; }\n}\n";
+    let src = "class CTest {\n  @Test\n  void checks() { }\n}\nclass PTest {\n  @org.junit.jupiter.params.ParameterizedTest\n  void each(int a) { }\n}\nclass Plain {\n  @Override\n  public String toString() { return \"\"; }\n}\nclass DeadHelper {\n  @Nullable String get() { return null; }\n}\n";
     assert_eq!(
         sites(&[("java", "CTest.java", src)]),
-        set(&[("CTest.java", "Plain")])
+        set(&[("CTest.java", "Plain"), ("CTest.java", "DeadHelper")])
     );
 }
 

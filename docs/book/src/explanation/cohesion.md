@@ -235,7 +235,7 @@ called from a file outside the scan reads as dead. And a runtime-only entry poin
 test function or a dispatch-table callback, carries no syntactic reference. Frameworks call
 definitions by registration, so a definition a decorator, annotation or attribute wraps is a
 root. The linkage query names the wrappers that only annotate ordinary code, such as Python's
-`functools.cache` or Rust's `#[inline]`, and those root nothing. A Java class holding such a
+`functools.cache` or Rust's `#[inline]`, and those root nothing. A Java class holding a test
 method is a root, as a test runner reaches a test class through its `@Test` methods. The
 runtime's own entry points are roots too: Go's `init` and package `main`'s `main`, Java's
 serialization hooks such as `readObject`, and a Rust crate root's `main`; [Differences from

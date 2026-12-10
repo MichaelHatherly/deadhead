@@ -27,20 +27,30 @@
      (annotation name: [(identifier) @_wrap (scoped_identifier name: (identifier) @_wrap)])])
   name: (identifier) @external_root
   (#not-any-of? @_wrap "Deprecated" "SuppressWarnings" "FunctionalInterface"))
-; The framework reaches a class through its registered methods, as a runner reaches a test
-; class through its `@Test` methods.
+; A test runner reaches a class through its test methods. Other method annotations, such as
+; `@Nullable` or `@JsonProperty`, register nothing that would reach the class.
 (class_declaration
   name: (identifier) @external_root
   body: (class_body
     (method_declaration
       (modifiers
-        [(marker_annotation name: [(identifier) @_wrap (scoped_identifier name: (identifier) @_wrap)])
-         (annotation name: [(identifier) @_wrap (scoped_identifier name: (identifier) @_wrap)])])))
-  (#not-any-of? @_wrap "Override" "Deprecated" "SuppressWarnings" "SafeVarargs"))
+        [(marker_annotation name: [(identifier) @_test (scoped_identifier name: (identifier) @_test)])
+         (annotation name: [(identifier) @_test (scoped_identifier name: (identifier) @_test)])])))
+  (#any-of? @_test "Test" "ParameterizedTest" "RepeatedTest" "TestFactory" "TestTemplate"))
 
 ; --- Serialization hooks ---
-; Serialization calls these private methods by name.
+; Serialization calls these private methods by name and signature.
 (method_declaration
   name: (identifier) @external_root
-  (#any-of? @external_root
-    "writeReplace" "readResolve" "readObject" "writeObject" "readObjectNoData"))
+  parameters: (formal_parameters "(" . ")")
+  (#any-of? @external_root "writeReplace" "readResolve" "readObjectNoData"))
+(method_declaration
+  name: (identifier) @external_root
+  parameters: (formal_parameters . (formal_parameter type: (_) @_stream) .)
+  (#eq? @external_root "readObject")
+  (#match? @_stream "ObjectInputStream$"))
+(method_declaration
+  name: (identifier) @external_root
+  parameters: (formal_parameters . (formal_parameter type: (_) @_stream) .)
+  (#eq? @external_root "writeObject")
+  (#match? @_stream "ObjectOutputStream$"))

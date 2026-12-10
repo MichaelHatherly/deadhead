@@ -21,8 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `unreferenced` no longer reports Go `init` functions, package `main`'s `main`, Java
-  serialization hooks, or a Java class holding an annotated method such as `@Test`, nor
-  what those reach.
+  serialization hooks, or a JUnit test class, nor what those reach.
 - The musllinux wheels no longer print a `libunwind: __unw_add_dynamic_fde` line on every scan.
 
 ## [0.1.0] - 2026-12-09

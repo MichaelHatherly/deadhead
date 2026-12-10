@@ -738,7 +738,7 @@ name. It is likely dead code.
 
 Name `roots` for entry points called from outside the scan. In Rust a crate root's `main`
 is a root, in Go every `init` and package `main`'s `main`, and in Java the serialization
-hooks and a class holding an annotated method; [Differences from
+hooks and a class holding a test method; [Differences from
 Dendro.jl](divergences.md#rust-format-strings-main-commented-attributes-and-associated-types)
 lists the other Rust differences.
 
