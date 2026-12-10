@@ -346,6 +346,14 @@ fn trivial_wrapper_skips_a_call_whose_block_holds_several_statements() {
             ),
             ("rust", "fn f() {\n    run(|| { a(); b(); });\n}\n", 0),
             ("rust", "fn f() {\n    run(|| { a(); });\n}\n", 1),
+            // A block's label or attribute is no statement.
+            (
+                "rust",
+                "fn f() {\n    run(|| { #[allow(unused)] a(); });\n}\n",
+                1,
+            ),
+            ("rust", "fn f() {\n    run('a: { a() });\n}\n", 1),
+            ("rust", "fn f() {\n    #[allow(unused)]\n    g();\n}\n", 1),
             (
                 "go",
                 "package p\nfunc f() {\n\trun(func() {\n\t\ta()\n\t\tb()\n\t})\n}\n",

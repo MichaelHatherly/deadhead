@@ -40,6 +40,8 @@
   (#not-match? @_previous "^#\\[\\s*(allow|expect)\\s*\\([^\\]]*unused"))
 
 (block) @body
+; A block's label and attributes annotate it and its statements; they run nothing.
+(block [(label) (attribute_item) (inner_attribute_item)] @trivial_body)
 
 [(line_comment) (block_comment)] @comment
 

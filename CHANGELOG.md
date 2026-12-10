@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Rust block's label or attribute no longer counts as a statement, so `trivial_wrapper`
+  reports a one-call body with an attribute on its call.
 - `unreferenced` no longer reports Go `init` functions, package `main`'s `main`, Java
   serialization hooks, or a JUnit test class, nor what those reach.
 - The musllinux wheels no longer print a `libunwind: __unw_add_dynamic_fde` line on every scan.

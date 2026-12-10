@@ -1722,3 +1722,12 @@ grab-bags (jackson-core's `JacksonTestUtilBase`, puma's `test/helper.rb`, axios'
 the percentile baseline as `scattered` does, so a source file is ranked against source files.
 `low_cohesion` fell from 822 to 340, losing only test-file findings. No remaining finding
 changed value or band, and their percentiles moved by at most 0.32.
+
+## A Rust block's label or attribute is not a statement
+
+tree-sitter-rust puts a block's label (`'a: { ... }`) and its attributes (`#[allow(...)]`,
+`#![...]`) among the block's statements. Dendro.jl counts them as statements, so a one-call
+body with an attribute on its call, or a closure holding a labelled block, read as more than
+one statement and `trivial_wrapper` let it pass. The port's Rust query tags them
+`@trivial_body`, as the C query tags a preprocessor line, so `trivial_wrapper`, `empty_body`,
+`empty_catch` and `unreachable_after_jump` read past them. The snapshot corpora do not move.
