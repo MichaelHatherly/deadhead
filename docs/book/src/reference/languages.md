@@ -54,6 +54,16 @@ corpus file whose path ends in it, since deadhead never sees the `-I` paths a bu
 several files end in it, the one sharing the most leading directories with the includer wins,
 then the one sharing the most trailing directories. A tie resolves to nothing.
 
+A JavaScript or TypeScript import of a relative specifier, `./panel`, resolves beside the
+importing file. A bare specifier, `@/components/panel`, resolves through the nearest
+`tsconfig.json` or `jsconfig.json` above the file: its `compilerOptions.paths` patterns
+first, the longest matching prefix winning, then its `baseUrl`. A relative `extends` chain
+is followed, and each setting resolves against the config that sets it. A bare specifier no
+config maps names a package, which the corpus does not hold. The search climbs only the
+directories the scanned path spells, so a relative scan stops at its own top. `--base` and
+`--since` read a base corpus carrying the configs above the scanned paths, but not one an
+`extends` reaches elsewhere in the repository.
+
 A `.tsx` file reports as `typescript`. It parses with the TSX grammar and reads TypeScript's
 queries with the JSX captures added. Every corpus-wide reading, the baseline and the clone
 pools included, takes `.tsx` and `.ts` files together. A `.jsx` file is JavaScript, whose grammar parses JSX.

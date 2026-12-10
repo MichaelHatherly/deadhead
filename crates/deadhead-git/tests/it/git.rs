@@ -118,6 +118,32 @@ fn base_corpus_writes_only_the_requested_paths() {
     assert!(whole.root().join("src/b.jl").is_file());
 }
 
+// A project config above a scanned path decides how its imports resolve, so the base corpus
+// carries it as the working tree does; a config off the path to the scan stays out.
+#[test]
+fn base_corpus_writes_the_project_configs_above_the_requested_paths() {
+    let (_dir, root, src) = gitrepo();
+    fs::create_dir_all(src.join("app")).unwrap();
+    fs::write(src.join("app/a.ts"), "export const a = 1;\n").unwrap();
+    fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    fs::write(root.join("tsconfig.base.json"), "{}\n").unwrap();
+    fs::write(src.join("jsconfig.json"), "{}\n").unwrap();
+    fs::create_dir(root.join("other")).unwrap();
+    fs::write(root.join("other/tsconfig.json"), "{}\n").unwrap();
+    fs::write(root.join("notes.json"), "{}\n").unwrap();
+    commit_all(&root, "init");
+
+    let base = open(&root)
+        .base_corpus("HEAD", &[src.join("app")], "base")
+        .unwrap();
+    assert_eq!(base.paths(), [base.root().join("src/app")]);
+    assert!(base.root().join("tsconfig.json").is_file());
+    assert!(base.root().join("tsconfig.base.json").is_file());
+    assert!(base.root().join("src/jsconfig.json").is_file());
+    assert!(!base.root().join("other").exists());
+    assert!(!base.root().join("notes.json").exists());
+}
+
 // A root that did not exist at the ref is the paths-are-new case, not a failure.
 #[test]
 fn base_corpus_drops_a_root_absent_at_the_ref() {

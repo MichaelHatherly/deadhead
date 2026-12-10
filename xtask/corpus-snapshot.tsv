@@ -309,6 +309,7 @@ zod	empty_body	33
 zod	empty_catch	33
 zod	fan_out	567
 zod	function_length	509
+zod	incoherent_package	1
 zod	local_count	637
 zod	low_cohesion	31
 zod	misplaced	1
@@ -320,7 +321,7 @@ zod	reimplementation	1177
 zod	return_count	175
 zod	scattered	2
 zod	shadowed_variable	67
-zod	split_audience	1
+zod	split_audience	3
 zod	stub_marker	9
 zod	trivial_wrapper	3303
 zod	unnatural	229

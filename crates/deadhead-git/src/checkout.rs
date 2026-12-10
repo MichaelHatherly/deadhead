@@ -84,9 +84,11 @@ fn under(path: &str, rel: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// Writes every blob of `tree` lying under one of `rels` into `dest`. A subtree that
-/// cannot hold a wanted path is skipped rather than walked, so scoping a scan to one
-/// folder does not read every blob in the repository.
+/// Writes every blob of `tree` lying under one of `rels` into `dest`, and every project
+/// config in a directory above one, since a TypeScript or JavaScript config there decides
+/// how the scanned files' imports resolve. A subtree that cannot hold a wanted path is
+/// skipped rather than walked, so scoping a scan to one folder does not read every blob in
+/// the repository.
 fn write_tree(
     repo: &git2::Repository,
     tree: &git2::Tree<'_>,
@@ -104,7 +106,9 @@ fn write_tree(
                 TreeWalkResult::Skip
             };
         }
-        if !rels.iter().any(|r| under(&path, r)) {
+        let parent = dir.strip_suffix('/').unwrap_or(".");
+        let config_above = is_project_config(&path) && rels.iter().any(|r| under(r, parent));
+        if !config_above && !rels.iter().any(|r| under(&path, r)) {
             return TreeWalkResult::Ok;
         }
         match write_entry(repo, entry, &dest.join(&path)) {
@@ -119,6 +123,16 @@ fn write_tree(
         Some(err) => Err(err),
         None => walked.map_err(backend),
     }
+}
+
+/// Whether `path` names a TypeScript or JavaScript project config, `tsconfig.json` and
+/// the `tsconfig.*.json` files such a config extends, or their `jsconfig` forms.
+fn is_project_config(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let json = Path::new(name)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    json && (name.starts_with("tsconfig") || name.starts_with("jsconfig"))
 }
 
 /// One tree entry written to `dest`. A symlink's blob is its target, so it is recreated
