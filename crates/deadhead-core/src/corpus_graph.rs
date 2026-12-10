@@ -41,9 +41,9 @@ pub type Adjacency = Vec<BTreeMap<usize, f64>>;
 /// The corpus unit graph. `units` are the nodes, ordered by file then unit. `edges` holds
 /// the directed cross-file reference weight between two units, and `within_edges` the
 /// within-file binding links keyed `(lower, higher)`, each weighted by how many file-local
-/// definitions both units reference. `file_mass` holds per source node the reference mass
-/// landing in each target file, which carries mass to a target even when the definition is
-/// a type or const outside any unit.
+/// definitions both units reference. `file_mass` holds per source node the mass of the
+/// distinct definitions it references in each target file, which carries mass to a target
+/// even when the definition is a type or const outside any unit.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CorpusGraph {
     pub units: Vec<CorpusUnit>,
@@ -150,8 +150,11 @@ pub fn definition_reach(files: &[FileDigest], visible: &[Visible], ndefs: usize)
 
 /// Resolves every cross-file reference `linkage` admits into a weighted edge between units,
 /// and records each file's within-file binding links. A reference matching `k` visible
-/// definitions splits its weight `1/k`, so each reference contributes mass 1 however many
-/// same-named definitions it could mean. A reference in top-level code couples no unit and
+/// definitions splits its weight `1/k`, so each reference contributes 1 however many
+/// same-named definitions it could mean. An edge weighs every reference, so a call made
+/// often binds two units tighter. `file_mass` weighs each (unit, definition) pair once,
+/// with the largest share any reference gave it: a unit depends on a definition once
+/// however often it names it. A reference in top-level code couples no unit and
 /// is skipped. References to a cross-cutting definition, one reached by more than
 /// [`CORPUS_UBIQUITY`] of the units that can see it, are dropped so a shared helper does not
 /// pull a unit toward its file.
@@ -194,32 +197,34 @@ pub fn build_corpus_graph_within(
         .map(|(di, _)| di)
         .collect();
 
+    let mut shares: BTreeMap<(usize, usize), f64> = BTreeMap::new();
     for (src, candidates) in resolved {
         let keep: Vec<usize> = candidates
             .iter()
             .copied()
             .filter(|di| !utility.contains(di))
             .collect();
-        if keep.is_empty() {
-            continue;
-        }
         #[allow(
             clippy::cast_precision_loss,
             reason = "a candidate count is far below 2^52"
         )]
         let weight = 1.0 / keep.len() as f64;
         for di in keep {
+            let share = shares.entry((src, di)).or_insert(0.0);
+            *share = share.max(weight);
             let d = &table.defs[di];
-            *graph
-                .file_mass
-                .entry(src)
-                .or_default()
-                .entry(d.file)
-                .or_insert(0.0) += weight;
             if let Some(dst) = d.unit.and_then(|u| graph.node(d.file, u)) {
                 *graph.edges.entry((src, dst)).or_insert(0.0) += weight;
             }
         }
+    }
+    for ((src, di), weight) in shares {
+        *graph
+            .file_mass
+            .entry(src)
+            .or_default()
+            .entry(table.defs[di].file)
+            .or_insert(0.0) += weight;
     }
 
     graph.within_edges = within_binding_edges(files, &graph, within_ubiquity);

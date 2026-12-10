@@ -5,7 +5,7 @@
 //! the deciding gate, the envy ratio the score, read against an absolute band and the corpus
 //! percentile, fired when either trips.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use rayon::prelude::*;
@@ -14,6 +14,7 @@ use crate::config::BandPair;
 use crate::corpus_cx::{CorpusCx, CorpusPass};
 use crate::corpus_graph::CorpusGraph;
 use crate::digest::FileDigest;
+use crate::flat_tree::NodeId;
 use crate::graph_edges::UnitLookup;
 use crate::report::{Finding, Location};
 use crate::resolution::SymbolTable;
@@ -123,8 +124,8 @@ pub(crate) fn file_paths(files: &[FileDigest]) -> Vec<String> {
         .collect()
 }
 
-/// Per graph node, how many of its references resolve in-file to a definition outside the
-/// unit: another function, a file-local type or const. Locals bind inside the unit and say
+/// Per graph node, how many distinct definitions outside the unit its references resolve to
+/// in-file: another function, a file-local type or const. Locals bind inside the unit and say
 /// nothing about where it belongs.
 fn own_affinity(files: &[FileDigest], graph: &CorpusGraph) -> Vec<f64> {
     let per_file: Vec<Vec<(usize, f64)>> = files
@@ -145,7 +146,7 @@ fn file_own_affinity(fi: usize, f: &FileDigest, graph: &CorpusGraph) -> Vec<(usi
         return Vec::new();
     }
     let lookup = UnitLookup::new(view);
-    let mut own: BTreeMap<usize, f64> = BTreeMap::new();
+    let mut named: BTreeSet<(usize, NodeId)> = BTreeSet::new();
     for &(r, d) in view.index.bindings() {
         let Some(ur) = lookup.containing_callable(&view.flat.byte_range(r), None) else {
             continue;
@@ -154,8 +155,12 @@ fn file_own_affinity(fi: usize, f: &FileDigest, graph: &CorpusGraph) -> Vec<(usi
             continue;
         }
         if let Some(node) = graph.node(fi, ur) {
-            *own.entry(node).or_insert(0.0) += 1.0;
+            named.insert((node, d));
         }
+    }
+    let mut own: BTreeMap<usize, f64> = BTreeMap::new();
+    for (node, _) in named {
+        *own.entry(node).or_insert(0.0) += 1.0;
     }
     own.into_iter().collect()
 }

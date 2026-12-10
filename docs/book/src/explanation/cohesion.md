@@ -77,9 +77,12 @@ A reference that leaves its file resolves to the definition it names in a file i
 exposes. The result is a corpus-wide graph of which unit references which.
 
 The score is the envy percent, the share of a unit's whole coupling that lands in the single
-other file it leans toward most. A unit devoted to one other file scores near 100, and a
-coordinator reaching into several files spreads its weight and stays low. The first location
-is the unit, the second its suggested home:
+other file it leans toward most. Coupling counts the distinct definitions a unit names, at
+home and away. A unit depends on a definition once however often it names it, so freeing
+memory in five places, or rendering one widget three times, is a single dependency. A unit
+devoted to one other file scores near 100, and a coordinator reaching into several files
+spreads its weight and stays low. The first location is the unit, the second its suggested
+home:
 
 ```console,excerpt
 $ deadhead check examples/layers

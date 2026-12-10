@@ -123,8 +123,21 @@ the evidence moves: the target file, the score and the gate key are the same.
 matching several definitions splits its weight. Three references then sum to
 2.9999999999999996 or to 3.0 depending on the order deadhead adds the fractions, which in
 Dendro.jl is hash order. The port compares to within 1e-9, so a unit with three
-references' worth of mass is always a candidate. On actionlint this admits one unit
+definitions' worth of mass is always a candidate. On actionlint this admits one unit
 Dendro.jl drops, which moves the percentile of every other candidate slightly.
+
+## A misplaced unit counts each definition it names once
+
+Dendro.jl weighs a unit's coupling by reference: a unit calling one helper in another file
+three times carries mass 3, reaches the floor, and scores 100 toward that file. A unit
+depends on a definition once however often it names it, so the port counts each definition
+a unit names once, at home and away. Repeated use of one helper (an allocator's `free`, a
+weight initialiser, a widget rendered several times) no longer reads as belonging beside
+it. The unit graph's edges still weigh every reference, so the communities that gate a
+candidate are unchanged. Over the snapshot corpora `misplaced` fell from 97 to 40: libuv
+49 to 18, 26 of its drops pulled toward `alloc.c` by `uv__free`; caddy 32 to 18; Flux.jl 10
+to 2; puma 4 to 0. Ten units joined, each naming several distinct helpers in one file, such
+as caddy's `CELLibrary` methods toward `celmatcher.go`.
 
 ## A near-miss reads its subtree hashes in true pre-order
 
