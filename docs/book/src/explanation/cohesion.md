@@ -67,7 +67,8 @@ each other's names, in four models:
   includes define, directly or through another include, and the linker joins a function
   without `static` across the files sharing a header. A header also sees what the files
   including it include, since it compiles inside each of them. A `static` function or a type
-  stays with the files including it.
+  stays with the files including it. Julia splices per root: a file sees the files including
+  it and everything they include, so two scripts including one setup file stay apart.
 - An import brings named definitions of a resolved module in. Python, Rust and PHP read
   imports, and so do JavaScript and TypeScript.
 - A directory shares a package's names across its files: Go.

@@ -197,6 +197,19 @@ fn a_julia_include_through_joinpath_of_literals_splices_the_file() {
 }
 
 #[test]
+fn julia_scripts_sharing_an_include_do_not_see_each_other() {
+    let files = digest(&[
+        ("julia", "a.jl", "include(\"setup.jl\")\nconst dev = 1\n"),
+        ("julia", "b.jl", "include(\"setup.jl\")\nf() = dev\n"),
+        ("julia", "setup.jl", "setup() = 1\n"),
+    ]);
+    let names = visible_names(&files, 1);
+    assert!(names.contains("setup"));
+    assert!(!names.contains("dev"));
+    assert!(visible_names(&files, 2).contains("dev"));
+}
+
+#[test]
 fn a_module_body_definition_is_visible_bare_to_the_files_it_splices_in() {
     let files = digest(&[
         (

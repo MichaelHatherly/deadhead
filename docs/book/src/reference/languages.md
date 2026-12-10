@@ -54,6 +54,10 @@ corpus file whose path ends in it, since deadhead never sees the `-I` paths a bu
 several files end in it, the one sharing the most leading directories with the includer wins,
 then the one sharing the most trailing directories. A tie resolves to nothing.
 
+Julia reads a splice per root, a file nothing includes. A file sees the files including it,
+directly or through another include, and everything those files and it include. Two scripts
+that include one setup file see the setup file, not each other.
+
 A Julia `include` resolves beside its file, whether it names the path as a string or as a
 `joinpath` of string literals, with or without a leading `@__DIR__`. A `joinpath` with any
 other argument resolves to nothing.

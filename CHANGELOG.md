@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   serialization hooks, or a JUnit test class, nor what those reach.
 - A Julia `include(joinpath(@__DIR__, "a", "b.jl"))` now joins the included file, so its
   helpers no longer report as `unreferenced`.
+- Two Julia scripts that include one shared file no longer see each other's definitions, so a
+  definition only a sibling script's namesake uses reports as `unreferenced`.
 - The musllinux wheels no longer print a `libunwind: __unw_add_dynamic_fde` line on every scan.
 
 ## [0.1.0] - 2026-12-09
