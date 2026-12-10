@@ -77,6 +77,3 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 opt-level = 3
-
-[profile.dist]
-inherits = "release"

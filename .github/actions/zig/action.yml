@@ -1,0 +1,15 @@
+name: Install zig
+description: Puts the pinned cargo-zigbuild and zig first on PATH and links libunwind into LuaJIT.
+runs:
+  using: composite
+  steps:
+    # The venv serves cargo-zigbuild's `python3 -m ziglang` and maturin-action's `python3 -m pip`.
+    - shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/zig"
+        "$RUNNER_TEMP/zig/bin/pip" install --requirement "$GITHUB_ACTION_PATH/requirements.txt"
+        echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+    # zig leaves the unwinder out of LuaJIT's `luajit` executable; luajit-src runs LuaJIT's
+    # `make -e`, which reads TARGET_LIBS from the environment.
+    - shell: bash
+      run: echo "TARGET_LIBS=-lunwind" >> "$GITHUB_ENV"
