@@ -18,6 +18,7 @@ use crate::digest::FileDigest;
 use crate::flat_tree::{FlatTree, NodeId};
 use crate::graph_edges::UnitLookup;
 use crate::suppress::line_of;
+use crate::tsconfig::JsAliases;
 
 /// A namespace region: its byte span and name, a Julia `module`, a Rust `mod`, a C++
 /// `namespace`. A class region also carries the name of the class it extends, empty when it
@@ -866,6 +867,7 @@ pub struct CorpusPaths {
     paths: Vec<String>,
     index: HashMap<String, usize>,
     by_basename: HashMap<String, Vec<usize>>,
+    js_aliases: JsAliases,
 }
 
 impl CorpusPaths {
@@ -887,9 +889,12 @@ impl CorpusPaths {
         out
     }
 
-    /// The corpus `files` form, indexed as `files`.
+    /// The corpus `files` form, indexed as `files`, with the module aliases the
+    /// TypeScript and JavaScript project configs above them declare.
     pub fn from_files(files: &[FileDigest]) -> Self {
-        Self::new(files.iter().map(|f| f.path().to_string_lossy()))
+        let mut out = Self::new(files.iter().map(|f| f.path().to_string_lossy()));
+        out.js_aliases = JsAliases::load(out.paths.iter().map(String::as_str));
+        out
     }
 
     /// The `/`-separated path of the `i`-th file.
@@ -970,7 +975,7 @@ pub fn posix_dirname(path: &str) -> &str {
 
 /// `dir` joined to `rel` and normalised, `.` and `..` folded, as a `/`-separated path. An
 /// absolute `rel` replaces `dir`.
-fn corpus_join(dir: &str, rel: &str) -> String {
+pub(crate) fn corpus_join(dir: &str, rel: &str) -> String {
     let joined = if dir.is_empty() || rel.starts_with('/') {
         rel.to_owned()
     } else if dir.ends_with('/') {
@@ -1096,23 +1101,28 @@ const JS_SOURCE_EXTENSIONS: [&str; 6] = [".js", ".jsx", ".mjs", ".cjs", ".ts", "
 /// with the extension dropped.
 const JS_OUTPUT_EXTENSIONS: [&str; 4] = [".js", ".jsx", ".mjs", ".cjs"];
 
-/// A JavaScript or TypeScript module specifier. Only a relative one names a corpus file; it
-/// is tried as written, under each source extension, as a directory's `index`, and with a
-/// compiled extension dropped. A specifier matching under several forms resolves to each.
+/// A JavaScript or TypeScript module specifier. A relative one names a path beside the
+/// importing file, and a bare one the paths its project config's `paths` or `baseUrl` map
+/// it to; a bare one no config maps names a package. Each path is tried as written, under
+/// each source extension, as a directory's `index`, and with a compiled extension dropped.
+/// A specifier matching under several forms resolves to each.
 fn js_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
     let spec = strip_quotes(target, &['"', '\'', '`']);
-    if !spec.starts_with('.') {
-        return Vec::new();
-    }
-    let base = corpus_join(posix_dirname(from), spec);
+    let bases = if spec.starts_with('.') {
+        vec![corpus_join(posix_dirname(from), spec)]
+    } else {
+        corpus.js_aliases.targets(from, spec)
+    };
     let mut found = Vec::new();
-    corpus.push_if_present(&mut found, &base);
-    js_candidates(&mut found, &base, corpus);
-    if let Some(stem) = JS_OUTPUT_EXTENSIONS
-        .iter()
-        .find_map(|ext| base.strip_suffix(ext))
-    {
-        js_candidates(&mut found, stem, corpus);
+    for base in bases {
+        corpus.push_if_present(&mut found, &base);
+        js_candidates(&mut found, &base, corpus);
+        if let Some(stem) = JS_OUTPUT_EXTENSIONS
+            .iter()
+            .find_map(|ext| base.strip_suffix(ext))
+        {
+            js_candidates(&mut found, stem, corpus);
+        }
     }
     found
 }

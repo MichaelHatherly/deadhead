@@ -796,3 +796,101 @@ fn resolution_is_identical_at_any_thread_count() {
         assert_eq!(run(threads), one);
     }
 }
+
+/// Writes `configs` under a fresh directory and digests `sources` at their paths there, so
+/// the corpus finds each file's nearest `tsconfig.json` on disk.
+fn aliased(
+    configs: &[(&str, &str)],
+    sources: &[(&str, &str)],
+) -> (tempfile::TempDir, Vec<FileDigest>) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    for (rel, text) in configs {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let paths: Vec<String> = sources
+        .iter()
+        .map(|(rel, _)| root.join(rel).to_string_lossy().into_owned())
+        .collect();
+    let spec: Vec<(&str, &str, &str)> = sources
+        .iter()
+        .zip(&paths)
+        .map(|((_, src), path)| ("typescript", path.as_str(), *src))
+        .collect();
+    (dir, digest(&spec))
+}
+
+const HELPER: &str = "export function helper(): number {\n  return 1;\n}\n";
+
+#[test]
+fn a_typescript_import_resolves_through_a_paths_alias() {
+    let config = "{\n  // aliases\n  \"compilerOptions\": {\n    \"paths\": { \"@/*\": [\"./src/*\"] },\n  },\n}\n";
+    let (_dir, files) = aliased(
+        &[("tsconfig.json", config)],
+        &[
+            ("src/lib/a.ts", HELPER),
+            (
+                "src/app/b.ts",
+                "import { helper } from '@/lib/a';\nexport function f(): number {\n  return helper();\n}\n",
+            ),
+        ],
+    );
+    assert!(visible_names(&files, 1).contains("helper"));
+}
+
+#[test]
+fn a_typescript_import_resolves_from_the_base_url() {
+    let config = "{ \"compilerOptions\": { \"baseUrl\": \"src\" } }\n";
+    let (_dir, files) = aliased(
+        &[("tsconfig.json", config)],
+        &[
+            ("src/lib/a.ts", HELPER),
+            (
+                "src/app/b.ts",
+                "import { helper } from 'lib/a';\nexport function f(): number {\n  return helper();\n}\n",
+            ),
+        ],
+    );
+    assert!(visible_names(&files, 1).contains("helper"));
+}
+
+// `paths` in an extended config resolve against the directory of the config that sets them.
+#[test]
+fn a_typescript_alias_from_an_extended_config_resolves() {
+    let base =
+        "{ \"compilerOptions\": { \"paths\": { \"~lib/*\": [\"./packages/app/src/lib/*\"] } } }\n";
+    let (_dir, files) = aliased(
+        &[
+            ("tsconfig.base.json", base),
+            (
+                "packages/app/tsconfig.json",
+                "{ \"extends\": \"../../tsconfig.base.json\" }\n",
+            ),
+        ],
+        &[
+            ("packages/app/src/lib/a.ts", HELPER),
+            (
+                "packages/app/src/b.ts",
+                "import { helper } from '~lib/a';\nexport function f(): number {\n  return helper();\n}\n",
+            ),
+        ],
+    );
+    assert!(visible_names(&files, 1).contains("helper"));
+}
+
+#[test]
+fn a_bare_typescript_specifier_without_a_config_names_a_package() {
+    let (_dir, files) = aliased(
+        &[],
+        &[
+            ("src/lib/a.ts", HELPER),
+            (
+                "src/b.ts",
+                "import { helper } from 'lib/a';\nexport function f(): number {\n  return helper();\n}\n",
+            ),
+        ],
+    );
+    assert!(!visible_names(&files, 1).contains("helper"));
+}

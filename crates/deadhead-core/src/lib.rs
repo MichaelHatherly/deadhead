@@ -55,6 +55,7 @@ mod scripts;
 mod split_audience;
 mod suppress;
 mod test_paths;
+mod tsconfig;
 mod union_find;
 mod units;
 mod unreferenced;
