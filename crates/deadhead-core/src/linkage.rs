@@ -625,7 +625,9 @@ pub enum LinkageModel {
 /// `external_linkage`, where set, makes a splice a translation unit. A definition is then
 /// visible from the files that reach its own along include edges, in the include direction,
 /// and across the rest of the inclusion component only when the linker joins it. Unset, a
-/// splice shares every file-scope name across its component.
+/// splice shares every file-scope name across its component, unless `splice_per_root` is
+/// set: then a file sees only the files it shares a root with, its includers and what they
+/// and it include, so two scripts including one setup file stay apart.
 ///
 /// Visible to another file and public are different questions: a Julia name is visible
 /// across an `include` splice without being exported.
@@ -642,6 +644,7 @@ pub struct Linkage {
     pub external_root: fn(&FlatTree, &str, NodeId) -> bool,
     pub access: Option<ModuleAccess>,
     pub external_linkage: Option<fn(&CorpusDef) -> bool>,
+    pub splice_per_root: bool,
     pub roots_namesake_dir: bool,
 }
 
@@ -670,6 +673,7 @@ const fn link(
         external_root: no_external_root,
         access: None,
         external_linkage: None,
+        splice_per_root: false,
         roots_namesake_dir: false,
     }
 }
@@ -683,6 +687,7 @@ pub static LINKAGES: [(&str, Linkage); 11] = {
             "julia",
             Linkage {
                 external_root: julia_external_root,
+                splice_per_root: true,
                 access: Some(ModuleAccess {
                     access: "field_expression",
                     separator: ".",
@@ -1318,12 +1323,14 @@ impl VisibilityIndex<'_> {
         let here = self.splice(at);
         let none = BTreeSet::new();
         let unit = link.external_linkage.map(|linked| (linked, self.reach(at)));
+        let namespace = link.splice_per_root.then(|| self.namespace(at));
         for &di in members {
             let d = &self.defs[di];
             if d.file == at
                 || unit
                     .as_ref()
                     .is_some_and(|(linked, reach)| !linked(d) && !reach.contains(&d.file))
+                || namespace.as_ref().is_some_and(|ns| !ns.contains(&d.file))
             {
                 continue;
             }
@@ -1343,6 +1350,15 @@ impl VisibilityIndex<'_> {
     fn reach(&self, at: usize) -> BTreeSet<usize> {
         let units = closure(self.included_by, [at]);
         closure(self.includes, units.iter().copied().chain([at]))
+    }
+
+    /// The files sharing a namespace with `at`: every file including it, directly or
+    /// through another include, and whatever those files and `at` include.
+    fn namespace(&self, at: usize) -> BTreeSet<usize> {
+        let mut includers = closure(self.included_by, [at]);
+        let included = closure(self.includes, includers.iter().copied().chain([at]));
+        includers.extend(included);
+        includers
     }
 
     /// The cross-file names an importing file sees: per import statement, the definitions

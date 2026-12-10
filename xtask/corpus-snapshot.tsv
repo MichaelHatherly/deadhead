@@ -37,7 +37,7 @@ Flux.jl	divisible_package	1
 Flux.jl	duplicate	68
 Flux.jl	fan_out	103
 Flux.jl	function_length	71
-Flux.jl	hub	3
+Flux.jl	hub	2
 Flux.jl	identical_operands	4
 Flux.jl	incoherent_package	1
 Flux.jl	local_count	77
@@ -50,11 +50,11 @@ Flux.jl	reimplementation	97
 Flux.jl	return_count	4
 Flux.jl	scattered	2
 Flux.jl	shadowed_variable	28
-Flux.jl	split_audience	7
+Flux.jl	split_audience	8
 Flux.jl	stub_marker	10
 Flux.jl	trivial_wrapper	527
 Flux.jl	unnatural	40
-Flux.jl	unreferenced	43
+Flux.jl	unreferenced	44
 Flux.jl	unused_local	17
 Flux.jl	unused_parameter	154
 axios	commit	1ac7a189c416c7ce37a3d876e3c04c20dcc79627
