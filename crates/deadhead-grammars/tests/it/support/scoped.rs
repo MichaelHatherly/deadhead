@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use deadhead_core::{BaseCorpus, ChangedRanges, LineRange, Repository, RepositoryError};
+use deadhead_core::{
+    BaseCorpus, ChangedRanges, IgnoredPaths, LineRange, Repository, RepositoryError,
+};
 
 /// A repository rooted at `root` whose working tree changed exactly `ranges`, keyed by
 /// root-relative path.
@@ -40,5 +42,9 @@ impl Repository for StubRepository {
 
     fn base_corpus(&self, _: &str, _: &[PathBuf], _: &str) -> Result<BaseCorpus, RepositoryError> {
         unimplemented!("scoping never reads a base corpus")
+    }
+
+    fn ignored_paths(&self) -> Result<Box<dyn IgnoredPaths + '_>, RepositoryError> {
+        Ok(Box::new(|_: &Path, _: bool| false))
     }
 }

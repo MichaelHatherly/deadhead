@@ -553,6 +553,7 @@ fn a_top_level_ignore_excludes_paths_from_collection() {
         &TestGrammars::new(),
         None,
         None,
+        None,
     )
     .unwrap();
     assert_eq!(corpus.files, [root.path().join("m.jl")]);
@@ -1474,4 +1475,15 @@ fn a_metric_band_reads_the_override_else_the_default() {
     );
     assert_eq!(config.band("empty_catch"), None);
     assert_eq!(config.band("duplicate"), None);
+}
+
+#[test]
+fn scan_gitignored_is_off_by_default_and_configured_at_the_top_level() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(!SourceLimits::default().scan_gitignored);
+    let config = load(root.path(), "scan_gitignored = true\n").config;
+    assert!(config.source_limits().scan_gitignored);
+    let shown = config.to_toml();
+    assert!(shown.contains("scan_gitignored = true"), "{shown}");
+    assert!(load_error("scan_gitignored = 1\n").contains("scan_gitignored"));
 }

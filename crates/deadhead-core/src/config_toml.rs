@@ -52,6 +52,10 @@ impl Config {
         );
         out.insert("scan_vendored".into(), Value::Boolean(limits.scan_vendored));
         out.insert(
+            "scan_gitignored".into(),
+            Value::Boolean(limits.scan_gitignored),
+        );
+        out.insert(
             "max_file_bytes".into(),
             Value::Integer(i64::try_from(limits.max_file_bytes).unwrap_or(i64::MAX)),
         );

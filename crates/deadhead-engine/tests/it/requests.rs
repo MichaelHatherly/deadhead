@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use deadhead_core::{
     AnalyzeRequest, BaseCorpus, ChangedRanges, Focus, Granularity, GraphKind, GraphRequest,
-    Repository, RepositoryError, analyze, mermaid,
+    IgnoredPaths, Repository, RepositoryError, analyze, mermaid,
 };
 use deadhead_engine::{Diagram, Engine};
 use deadhead_grammars::Registry;
@@ -38,6 +38,10 @@ impl Repository for StubRepository {
 
     fn base_corpus(&self, _: &str, _: &[PathBuf], _: &str) -> Result<BaseCorpus, RepositoryError> {
         unimplemented!("scoping never reads a base corpus")
+    }
+
+    fn ignored_paths(&self) -> Result<Box<dyn IgnoredPaths + '_>, RepositoryError> {
+        Ok(Box::new(|_: &Path, _: bool| false))
     }
 }
 

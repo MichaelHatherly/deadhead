@@ -70,7 +70,7 @@ pub const TOGGLEABLE_RELATIONAL: [&str; 6] = [
 /// The order top-level keys apply in. `[bands]` and `[rules]` check a name against the
 /// scalar rules, and a project's own `[patterns]` and `[scripts]` are among them, so those
 /// land first whatever order the file writes them in.
-const CONFIG_KEY_ORDER: [&str; 16] = [
+const CONFIG_KEY_ORDER: [&str; 17] = [
     "patterns",
     "scripts",
     "languages",
@@ -84,6 +84,7 @@ const CONFIG_KEY_ORDER: [&str; 16] = [
     "ignore",
     "scan_generated",
     "scan_vendored",
+    "scan_gitignored",
     "max_file_bytes",
     "bands",
     "rules",
@@ -724,6 +725,7 @@ impl Loader {
             "ignore" => c.ignore = string_list(value, key, source)?,
             "scan_generated" => c.source_limits.scan_generated = boolean(value, key, source)?,
             "scan_vendored" => c.source_limits.scan_vendored = boolean(value, key, source)?,
+            "scan_gitignored" => c.source_limits.scan_gitignored = boolean(value, key, source)?,
             "max_file_bytes" => {
                 let bytes = integer(value, key, source)?;
                 c.source_limits.max_file_bytes = u64::try_from(bytes).unwrap_or(u64::MAX);

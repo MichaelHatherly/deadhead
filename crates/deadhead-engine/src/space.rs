@@ -204,17 +204,22 @@ impl Space<'_> {
     }
 
     /// Per one of `paths`, why the last update read no file under it, or `None` when it read
-    /// or listed one: the walk from the root never reached the path, `ignore` left out every
-    /// file under it, or no language claims what it holds. An agent would otherwise read the empty answer as clean code.
+    /// or listed one: the walk from the root never reached the path, `ignore` or a
+    /// `.gitignore` left out every file under it, or no language claims what it holds. An agent would otherwise read the empty answer as clean code.
     pub fn unread(&self, paths: &[String]) -> Result<Vec<Option<String>>, String> {
         let scopes = self.scopes(paths)?;
         let analysis = self.engine.analysis();
         let read = self.engine.paths();
-        let ignore = self
-            .engine
-            .config()
+        let config = self.engine.config();
+        let ignore = config
             .and_then(|c| IgnoreSet::new(c.ignore()).ok())
             .unwrap_or_default();
+        let scans_ignored = config.is_some_and(|c| c.source_limits().scan_gitignored);
+        let git = self
+            .engine
+            .repository()
+            .filter(|_| !scans_ignored)
+            .and_then(|r| r.ignored_paths().ok());
         let notes = paths.iter().zip(&scopes).map(|(path, scope)| {
             let under = |p: &Path| p.starts_with(scope);
             let held = read.iter().any(|p| under(p))
@@ -228,7 +233,7 @@ impl Space<'_> {
                 return None;
             }
             let shown = |p: &Path| self.relative_path(p).display().to_string();
-            let why = match left_out(&self.root, scope, &ignore) {
+            let why = match left_out(&self.root, scope, &ignore, git.as_deref()) {
                 Some(LeftOut::NestedRepository { dir }) => format!(
                     "it is inside `{}`, another repository, which the walk leaves out",
                     shown(&dir)
@@ -238,8 +243,9 @@ impl Space<'_> {
                     shown(&dir)
                 ),
                 Some(LeftOut::Ignored { path }) => format!("`ignore` matches `{}`", shown(&path)),
+                Some(LeftOut::GitIgnored { path }) => format!("git ignores `{}`", shown(&path)),
                 None if scope.is_dir() && self.listed_but_for_ignore(scope) => {
-                    "the `ignore` patterns left nothing to read".to_owned()
+                    "the `ignore` patterns and `.gitignore` files left nothing to read".to_owned()
                 }
                 None if scope.is_dir() => "it holds no file a language claims".to_owned(),
                 None => "no language claims it".to_owned(),
@@ -249,8 +255,9 @@ impl Space<'_> {
         Ok(notes.collect())
     }
 
-    /// Whether a walk of `dir` would list a file if no `ignore` pattern applied. The walk
-    /// reached `dir` and listed nothing, so a file listed here is one `ignore` dropped.
+    /// Whether a walk of `dir` would list a file if no `ignore` pattern or `.gitignore`
+    /// applied. The walk reached `dir` and listed nothing, so a file listed here is one they
+    /// dropped.
     fn listed_but_for_ignore(&self, dir: &Path) -> bool {
         let limits = SourceLimits::default();
         collect_corpus(
@@ -258,6 +265,7 @@ impl Space<'_> {
             &IgnoreSet::default(),
             &limits,
             &self.registry,
+            None,
             None,
             None,
         )

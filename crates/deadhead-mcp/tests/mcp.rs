@@ -1026,9 +1026,16 @@ async fn check_names_a_path_the_scan_never_read_and_why() {
         ("pkg/a_test.jl", BRANCHY),
         ("docs/guide.txt", "guide\n"),
         (".deadhead.toml", "ignore = [\"test/\", \"*_test.jl\"]\n"),
+        (".gitignore", "build/\n"),
+        ("build/out.jl", BRANCHY),
     ]);
+    git2::Repository::init(world.root()).unwrap();
     let session = Session::start(&world).await;
     let cases = [
+        (
+            "build/out.jl",
+            "`build/out.jl` holds no file the scan read: git ignores `build`",
+        ),
         (
             "vendor/sub/b.jl",
             "`vendor/sub/b.jl` holds no file the scan read: it is inside `vendor/sub`, \
@@ -1049,7 +1056,8 @@ async fn check_names_a_path_the_scan_never_read_and_why() {
         ),
         (
             "pkg",
-            "`pkg` holds no file the scan read: the `ignore` patterns left nothing to read",
+            "`pkg` holds no file the scan read: the `ignore` patterns and `.gitignore` files left \
+             nothing to read",
         ),
         (
             "docs",

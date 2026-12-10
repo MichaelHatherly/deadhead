@@ -440,7 +440,9 @@ pub(crate) fn library_grain(config: &Config) -> LibraryGrain {
     }
 }
 
-/// The files of `library` a scan indexes, in collection order.
+/// The files of `library` a scan indexes, in collection order. Git's ignore rules are not
+/// read: a library's own `.gitignore` often names what its release ships, such as built
+/// output.
 fn library_paths(
     library: &Library,
     profiles: &impl GrammarSource,
@@ -448,7 +450,16 @@ fn library_paths(
 ) -> Result<Vec<PathBuf>, AnalyzeError> {
     let ignore = IgnoreSet::new(library.ignore())?;
     let limits = SourceLimits::default();
-    let mut paths = collect_corpus(library.roots(), &ignore, &limits, profiles, None, None)?.files;
+    let mut paths = collect_corpus(
+        library.roots(),
+        &ignore,
+        &limits,
+        profiles,
+        None,
+        None,
+        None,
+    )?
+    .files;
     paths.retain(|p| dunce::canonicalize(p).map_or(true, |real| !exclude.contains(&real)));
     Ok(paths)
 }

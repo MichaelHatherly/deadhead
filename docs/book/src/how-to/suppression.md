@@ -152,7 +152,9 @@ A generated or vendored file needs no pattern either: deadhead skips a file `.gi
 marks `linguist-generated` or `linguist-vendored`, or whose header says it was generated, and
 lists it in the report. [Generated, vendored and oversized
 files](../reference/configuration.md#generated-vendored-and-oversized-files) gives the markers. A git submodule needs no pattern: deadhead never walks into a directory holding a `.git`
-entry, so another repository's code is left out on its own.
+entry, so another repository's code is left out on its own. Nor does a path git ignores:
+inside a repository the walk skips what git's ignore rules leave out, `node_modules/`
+included.
 
 Patterns apply to the files inside a scanned directory. deadhead always scans a file you
 name on the command line. It also scans a directory you name directly: `deadhead check

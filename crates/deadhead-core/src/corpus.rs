@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
+use crate::diff::IgnoredPaths;
 use crate::digest_cache::DigestCache;
 use crate::generated::{CommentSyntax, SkipReason, SkippedFile, SourceLimits, screen};
 use crate::gitattributes::{Linguist, LinguistAttributes, marked_by_attributes};
@@ -45,10 +46,11 @@ pub struct Corpus {
 
 /// Resolves `roots` into the unique files to parse, in a fixed order. A directory is walked
 /// for source a grammar claims, pruning dot-directories, other repositories nested in it,
-/// and the paths `ignore` matches relative to that directory, and leaving out the files
-/// `limits` withholds. A named file is taken as-is, ignore patterns and limits included, but
-/// only when its language can be inferred or `language` forces one. `cache` keeps each file's
-/// generated-marker verdict, so a later walk of an unchanged file reads no bytes of it.
+/// the paths `git` ignores, and the paths `ignore` matches relative to that directory, and
+/// leaving out the files `limits` withholds. A named file is taken as-is, ignore patterns and
+/// limits included, but only when its language can be inferred or `language` forces one.
+/// `cache` keeps each file's generated-marker verdict, so a later walk of an unchanged file
+/// reads no bytes of it.
 pub fn collect_corpus<P: AsRef<Path>>(
     roots: &[P],
     ignore: &IgnoreSet,
@@ -56,6 +58,7 @@ pub fn collect_corpus<P: AsRef<Path>>(
     grammars: &impl GrammarSource,
     language: Option<&str>,
     cache: Option<&DigestCache>,
+    git: Option<&dyn IgnoredPaths>,
 ) -> Result<Corpus, CorpusError> {
     if roots.is_empty() {
         return Err(CorpusError::NoPaths);
@@ -72,6 +75,7 @@ pub fn collect_corpus<P: AsRef<Path>>(
             let walk = Walk {
                 root: path,
                 ignore,
+                git: GitView::new(git, path),
                 limits,
                 grammars,
             };
@@ -155,6 +159,7 @@ fn screen_files(
 struct Walk<'a, G> {
     root: &'a Path,
     ignore: &'a IgnoreSet,
+    git: Option<GitView<'a>>,
     limits: &'a SourceLimits,
     grammars: &'a G,
 }
@@ -195,7 +200,9 @@ impl<G: GrammarSource> Walk<'_, G> {
                 self.file(path, file_type.is_symlink(), attributes, out);
                 continue;
             }
-            if pruned_dir(self.root, &path, self.ignore).is_none() {
+            if pruned_dir(self.root, &path, self.ignore).is_none()
+                && !git_ignores(self.git.as_ref(), &relative(self.root, &path), true)
+            {
                 subdirs.push(path);
             }
         }
@@ -236,7 +243,8 @@ impl<G: GrammarSource> Walk<'_, G> {
     }
 
     /// Lists `path`, a directory entry that is not a directory, as a file to parse or one
-    /// to report skipped, unless no grammar knows its extension or `ignore` matches it. A
+    /// to report skipped, unless no grammar knows its extension, `ignore` matches it or git
+    /// ignores it. A
     /// symlink counts only when it resolves to a file, so a dangling one holds no source.
     /// A file `attributes` marks generated or vendored is skipped with that reason.
     fn file(
@@ -254,7 +262,7 @@ impl<G: GrammarSource> Walk<'_, G> {
             return;
         }
         let rel = relative(self.root, &path);
-        if self.ignore.is_ignored(&rel, false) {
+        if self.ignore.is_ignored(&rel, false) || git_ignores(self.git.as_ref(), &rel, false) {
             return;
         }
         if !claimed {
@@ -291,27 +299,63 @@ pub enum LeftOut {
     Hidden { dir: PathBuf },
     /// `ignore` matches `path`, at or above the path.
     Ignored { path: PathBuf },
+    /// Git ignores `path`, at or above the path.
+    GitIgnored { path: PathBuf },
 }
 
-/// Why a walk from `root` never reaches `path`, or `None` when it does: the walk may still
-/// skip the file for what it holds, which it lists, or because no language claims it.
-pub fn left_out(root: &Path, path: &Path, ignore: &IgnoreSet) -> Option<LeftOut> {
+/// Why a walk from `root` that consults `git` never reaches `path`, or `None` when it does:
+/// the walk may still skip the file for what it holds, which it lists, or because no
+/// language claims it.
+pub fn left_out(
+    root: &Path,
+    path: &Path,
+    ignore: &IgnoreSet,
+    git: Option<&dyn IgnoredPaths>,
+) -> Option<LeftOut> {
     let rel = path.strip_prefix(root).ok()?;
+    let git = GitView::new(git, root);
     let mut at = root.to_path_buf();
     for component in rel.components() {
         at.push(component);
-        if !at.is_dir() {
-            let ignored = ignore.is_ignored(&relative(root, &at), false);
-            return ignored.then_some(LeftOut::Ignored { path: at });
+        let is_dir = at.is_dir();
+        let rel = relative(root, &at);
+        if !is_dir && ignore.is_ignored(&rel, false) {
+            return Some(LeftOut::Ignored { path: at });
         }
-        if let Some(why) = pruned_dir(root, &at, ignore) {
+        if is_dir && let Some(why) = pruned_dir(root, &at, ignore) {
             return Some(why);
+        }
+        if git_ignores(git.as_ref(), &rel, is_dir) {
+            return Some(LeftOut::GitIgnored { path: at });
+        }
+        if !is_dir {
+            return None;
         }
         if fs::symlink_metadata(at.join(GIT_ENTRY)).is_ok() {
             return Some(LeftOut::NestedRepository { dir: at });
         }
     }
     None
+}
+
+/// The ignore rules a walk from one root consults, asked about each path under `real_root`,
+/// the root resolved as the working tree's paths are.
+struct GitView<'a> {
+    paths: &'a dyn IgnoredPaths,
+    real_root: PathBuf,
+}
+
+impl<'a> GitView<'a> {
+    fn new(paths: Option<&'a dyn IgnoredPaths>, root: &Path) -> Option<Self> {
+        let paths = paths?;
+        let real_root = dunce::canonicalize(root).ok()?;
+        Some(Self { paths, real_root })
+    }
+}
+
+/// Whether `git` ignores `rel`, a path relative to the walk's root.
+fn git_ignores(git: Option<&GitView<'_>>, rel: &str, is_dir: bool) -> bool {
+    git.is_some_and(|g| g.paths.is_ignored(&g.real_root.join(rel), is_dir))
 }
 
 /// Why a walk from `root` does not descend into `dir`, a directory below it, by its name and

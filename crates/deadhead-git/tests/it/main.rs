@@ -6,4 +6,5 @@ mod support {
 
 mod gate;
 mod git;
+mod ignore;
 mod mermaid;

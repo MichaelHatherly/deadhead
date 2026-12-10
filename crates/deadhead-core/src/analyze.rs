@@ -444,15 +444,22 @@ pub fn prepare_scan(
     let profiles = resolve_profiles(&config, grammars)?;
     drop(config_span);
     let ignore = IgnoreSet::new(config.ignore())?;
+    let limits = config.source_limits();
     let corpus = info_span!("walk").in_scope(|| {
+        let git = match request.repository {
+            Some(repo) if !limits.scan_gitignored => Some(repo.ignored_paths()?),
+            _ => None,
+        };
         collect_corpus(
             &request.roots,
             &ignore,
-            &config.source_limits(),
+            &limits,
             &profiles,
             request.language.as_deref(),
             request.digest_cache.filter(|_| !request.checkout),
+            git.as_deref(),
         )
+        .map_err(AnalyzeError::from)
     })?;
     let patterns = PatternSource {
         dirs: resolve_pattern_dirs(request, &config),

@@ -15,6 +15,7 @@ fn marked(root: &Path) -> Vec<(String, usize)> {
         &Registry::new(),
         None,
         None,
+        None,
     )
     .unwrap();
     corpus

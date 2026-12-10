@@ -99,8 +99,8 @@ pub use dependency_cycle::{
     strong_components,
 };
 pub use diff::{
-    BaseCorpus, ChangedRanges, LineRange, Repository, RepositoryError, coalesce_lines, in_ranges,
-    intersects,
+    BaseCorpus, ChangedRanges, IgnoredPaths, LineRange, Repository, RepositoryError,
+    coalesce_lines, in_ranges, intersects,
 };
 pub use digest::{
     CompiledLanguage, DigestDecodeError, DigestError, DigestKey, FileDigest, decode_digest,

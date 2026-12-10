@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use deadhead_core::{
     AnalyzeError, AnalyzeRequest, AnalyzeWarning, Band, BaseCorpus, ChangedRanges, Config,
-    ConfigChoice, ConfigSources, CorpusCx, Finding, Hosted, MIN_RANK_SAMPLES, MatchTest, Measure,
-    Overrides, PassReading, PassSite, Predicate, PredicateArg, Repository, RepositoryError, Rule,
-    RuleCx, RuleError, RuleKind, ScriptHost, ScriptPass, ScriptSpec, UnitScope, analyze,
-    builtin_rules,
+    ConfigChoice, ConfigSources, CorpusCx, Finding, Hosted, IgnoredPaths, MIN_RANK_SAMPLES,
+    MatchTest, Measure, Overrides, PassReading, PassSite, Predicate, PredicateArg, Repository,
+    RepositoryError, Rule, RuleCx, RuleError, RuleKind, ScriptHost, ScriptPass, ScriptSpec,
+    UnitScope, analyze, builtin_rules,
 };
 use deadhead_lua::LuaHost;
 use support::grammars::TestGrammars;
@@ -403,6 +403,10 @@ impl Repository for StubRepository {
 
     fn base_corpus(&self, _: &str, _: &[PathBuf], _: &str) -> Result<BaseCorpus, RepositoryError> {
         unimplemented!("scoping never reads a base corpus")
+    }
+
+    fn ignored_paths(&self) -> Result<Box<dyn IgnoredPaths + '_>, RepositoryError> {
+        Ok(Box::new(|_: &Path, _: bool| false))
     }
 }
 
