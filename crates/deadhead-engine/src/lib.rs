@@ -21,7 +21,7 @@ use std::sync::Arc;
 use deadhead_core::{
     Analysis, AnalyzeError, AnalyzeRequest, Config, CorpusCache, DigestCache, DigestSource,
     FileDigest, Focus, GrammarSource, Granularity, GraphKind, GraphRequest, PreparedScan,
-    Repository, ScanInputs, ScriptHost, analyze_digests, mermaid_digests, prepare_scan,
+    QueryCache, Repository, ScanInputs, ScriptHost, analyze_digests, mermaid_digests, prepare_scan,
 };
 use rayon::prelude::*;
 
@@ -60,6 +60,7 @@ pub struct Engine<'a, G> {
     digested: usize,
     loaded: usize,
     scans: usize,
+    queries: QueryCache,
 }
 
 /// Which of the scan's graphs to draw and how, as `deadhead graph`'s flags name it.
@@ -89,6 +90,8 @@ pub struct Stats {
     /// Updates that ran the corpus stages, rather than keeping the last analysis because
     /// nothing they read had changed.
     pub scans: usize,
+    /// Language profiles compiled across updates.
+    pub query_compilations: usize,
 }
 
 impl<'a, G: GrammarSource + Send + Sync> Engine<'a, G> {
@@ -115,6 +118,7 @@ impl<'a, G: GrammarSource + Send + Sync> Engine<'a, G> {
             digested: 0,
             loaded: 0,
             scans: 0,
+            queries: QueryCache::default(),
         })
     }
 
@@ -170,7 +174,7 @@ impl<'a, G: GrammarSource + Send + Sync> Engine<'a, G> {
             None => self.request.clone(),
         };
         let draw = || {
-            let scan = prepare_scan(&request, &self.grammars)?;
+            let scan = prepare_scan(&request, &self.grammars, &mut self.queries.clone())?;
             let files = self.refreshed(&scan, &self.reusable(&scan), &[])?;
             let request = GraphRequest {
                 scan: request.clone(),
@@ -255,6 +259,7 @@ impl<'a, G: GrammarSource + Send + Sync> Engine<'a, G> {
             near_queries: self.cache.pairs.queries(),
             tokenised: self.cache.naturalness.tokenised(),
             scans: self.scans,
+            query_compilations: self.queries.compilations(),
         }
     }
 
@@ -295,7 +300,7 @@ impl<'a, G: GrammarSource + Send + Sync> Engine<'a, G> {
     }
 
     fn rescan(&mut self, changed: &[PathBuf]) -> Result<(), AnalyzeError> {
-        let scan = prepare_scan(&self.request, &self.grammars)?;
+        let scan = prepare_scan(&self.request, &self.grammars, &mut self.queries)?;
         let rule_names: Vec<String> = scan.rules().iter().map(|r| r.name().to_owned()).collect();
         let refreshed = self.refreshed(&scan, &self.reusable(&scan), changed)?;
         let config = scan.config().clone();

@@ -25,6 +25,42 @@ fn the_first_update_digests_every_file_and_equals_a_cold_scan() {
 }
 
 #[test]
+fn updates_reuse_compiled_queries_even_when_a_source_changes() {
+    let world = World::new();
+    let mut engine = Engine::new(world.request(None), Registry::new()).unwrap();
+    engine.update(&[]).unwrap();
+    assert_eq!(engine.stats().query_compilations, 2);
+    engine.update(&engine.paths()).unwrap();
+    assert_eq!(engine.stats().query_compilations, 2);
+    let edited = world.path("julia/complexity.jl");
+    append(&edited, EXTRA_JULIA);
+    engine.update(&[edited]).unwrap();
+    assert_eq!(engine.stats().query_compilations, 2);
+}
+
+#[test]
+fn changing_a_profile_query_recompiles_only_its_language() {
+    let world = World::new();
+    fs::write(
+        world.root().join(".deadhead.toml"),
+        r#"[languages.python]
+queries = "queries"
+"#,
+    )
+    .unwrap();
+    let dir = world.root().join("queries");
+    fs::create_dir(&dir).unwrap();
+    let query = dir.join("python.scm");
+    fs::write(&query, "(function_definition) @function\n").unwrap();
+    let mut engine = Engine::new(world.request(None), Registry::new()).unwrap();
+    engine.update(&[]).unwrap();
+    fs::write(&query, "(lambda) @function\n").unwrap();
+    engine.update(&[query]).unwrap();
+    assert_eq!(engine.stats().query_compilations, 3);
+    assert_same(engine.analysis(), &world.cold(None));
+}
+
+#[test]
 fn editing_one_file_redigests_only_that_file() {
     let world = World::new();
     let mut engine = Engine::new(world.request(None), Registry::new()).unwrap();

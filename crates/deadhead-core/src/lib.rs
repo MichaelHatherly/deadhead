@@ -104,8 +104,8 @@ pub use diff::{
     coalesce_lines, in_ranges, intersects,
 };
 pub use digest::{
-    CompiledLanguage, DigestDecodeError, DigestError, DigestKey, FileDigest, decode_digest,
-    digest_file, digest_reference, encode_digest,
+    CompiledLanguage, DigestDecodeError, DigestError, DigestKey, FileDigest, QueryCache,
+    decode_digest, digest_file, digest_reference, encode_digest,
 };
 pub use digest_cache::{
     CacheInfo, CacheNote, CacheStats, DIGEST_CACHE_MAX_BYTES, DIGEST_FORMAT, DIGEST_MAGIC,

@@ -49,7 +49,7 @@ pub(crate) fn digest_key(
 ) -> DigestKey {
     DigestKey {
         content,
-        language: language.profile.name.clone(),
+        language: language.profile().name.clone(),
         queries: language.queries_hash,
         config,
         scripts: rules.iter().filter_map(|r| r.script_hash()).collect(),
@@ -80,14 +80,43 @@ pub enum DigestError {
     },
 }
 
-/// A language's queries, compiled once per scan and shared by every file in it.
+/// The last scan's language queries. Pattern rules depend on the current script host.
+#[derive(Clone, Default)]
+pub struct QueryCache {
+    profiles: Vec<Arc<CompiledProfile>>,
+    compilations: usize,
+}
+
+impl QueryCache {
+    pub fn compilations(&self) -> usize {
+        self.compilations
+    }
+
+    pub(crate) fn lookup(&mut self, profile: &LanguageProfile) -> Option<CompiledLanguage> {
+        let found = self.profiles.iter().find(|p| p.profile == *profile);
+        if found.is_none() {
+            self.compilations += 1;
+        }
+        found.map(|p| CompiledLanguage::from_profile(Arc::clone(p)))
+    }
+
+    pub(crate) fn remember(&mut self, languages: &[CompiledLanguage]) {
+        self.profiles = languages.iter().map(|l| Arc::clone(&l.compiled)).collect();
+    }
+}
+
+#[derive(Debug)]
+struct CompiledProfile {
+    profile: LanguageProfile,
+    queries: FileQuery,
+    kind_hashes: Box<[u64]>,
+    queries_hash: blake3::Hash,
+}
+
+/// The profile and pattern queries shared by every file of a language in one scan.
 #[derive(Debug)]
 pub struct CompiledLanguage {
-    profile: LanguageProfile,
-    /// The concept, scopes and imports queries as one, walked once per file.
-    queries: FileQuery,
-    /// A structural hash per grammar symbol id, what every subtree hash starts from.
-    kind_hashes: Box<[u64]>,
+    compiled: Arc<CompiledProfile>,
     /// The pattern-rule queries for the language, lowest priority first.
     patterns: Vec<PatternQuery>,
     queries_hash: blake3::Hash,
@@ -101,20 +130,27 @@ impl CompiledLanguage {
             profile.scopes.as_deref(),
             profile.imports.as_deref(),
         )?;
-        Ok(Self {
+        Ok(Self::from_profile(Arc::new(CompiledProfile {
             kind_hashes: kind_hashes(&profile.language),
             queries_hash: profile_queries_hash(&profile),
             queries,
             profile,
+        })))
+    }
+
+    fn from_profile(compiled: Arc<CompiledProfile>) -> Self {
+        Self {
+            queries_hash: compiled.queries_hash,
+            compiled,
             patterns: Vec::new(),
-        })
+        }
     }
 
     /// This language with `patterns` run over every file it digests for a scan.
     #[must_use]
     pub fn with_patterns(mut self, patterns: Vec<PatternQuery>) -> Self {
         let mut hasher = blake3::Hasher::new();
-        hasher.update(profile_queries_hash(&self.profile).as_bytes());
+        hasher.update(self.compiled.queries_hash.as_bytes());
         for p in &patterns {
             hasher.update(p.text_hash().as_bytes());
         }
@@ -124,7 +160,7 @@ impl CompiledLanguage {
     }
 
     pub fn profile(&self) -> &LanguageProfile {
-        &self.profile
+        &self.compiled.profile
     }
 
     /// The pattern-rule queries the language runs, lowest priority first.
@@ -295,9 +331,10 @@ fn digest(
 ) -> Result<FileDigest, DigestError> {
     let source = String::from_utf8_lossy(bytes);
     let native =
-        info_span!("parse").in_scope(|| parse(&language.profile.language, &source, path))?;
+        info_span!("parse").in_scope(|| parse(&language.profile().language, &source, path))?;
     let tree = info_span!("flatten").in_scope(|| FlatTree::from_tree(&native));
-    let read = info_span!("queries").in_scope(|| language.queries.run(&native, &tree, &source));
+    let read =
+        info_span!("queries").in_scope(|| language.compiled.queries.run(&native, &tree, &source));
     let bind = matches!(reading, Reading::Scan(_));
     let mut index = QueryIndex::from_captures(&tree, read.concepts, read.scopes, bind, &source);
     let linkage = read.linkage;
@@ -312,7 +349,7 @@ fn digest(
     }
     info_span!("drop_tree").in_scope(|| drop(native));
     let subtrees = info_span!("subtrees")
-        .in_scope(|| SubtreeHashes::compute(&tree, &index, &language.kind_hashes));
+        .in_scope(|| SubtreeHashes::compute(&tree, &index, &language.compiled.kind_hashes));
     let view = FileView::new(&tree, &index, &source);
     let measures = info_span!("measure")
         .in_scope(|| measure_file(&view, rules))
@@ -433,7 +470,7 @@ pub fn decode_digest(
         mut suppressions,
     } = stored;
     let text = String::from_utf8_lossy(source);
-    let tree = FlatTree::from_stored(language.profile.language.clone(), &tree, text.as_bytes())
+    let tree = FlatTree::from_stored(language.profile().language.clone(), &tree, text.as_bytes())
         .ok_or(DigestDecodeError::Mismatch)?;
     if !index.restore(tree.node_count()) {
         return Err(DigestDecodeError::Mismatch);
@@ -442,7 +479,7 @@ pub fn decode_digest(
     for warning in &mut suppressions.warnings {
         warning.file = file.clone().into_owned();
     }
-    let subtrees = SubtreeHashes::compute(&tree, &index, &language.kind_hashes);
+    let subtrees = SubtreeHashes::compute(&tree, &index, &language.compiled.kind_hashes);
     Ok(FileDigest(Arc::new(Digest {
         path: path.to_owned(),
         key,
