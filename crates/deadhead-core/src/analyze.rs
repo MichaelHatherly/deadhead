@@ -30,7 +30,7 @@ use crate::corpus_cx::{CorpusCache, CorpusCx, CorpusPass};
 use crate::dependency_cycle::DependencyCycle;
 use crate::diff::{Repository, RepositoryError};
 use crate::digest::{
-    CompiledLanguage, DigestError, DigestKey, FileDigest, digest_file, digest_key,
+    CompiledLanguage, DigestError, DigestKey, FileDigest, QueryCache, digest_file, digest_key,
 };
 use crate::digest_cache::DigestCache;
 use crate::distant_definition::DistantDefinition;
@@ -428,6 +428,7 @@ impl PreparedScan {
 pub fn prepare_scan(
     request: &AnalyzeRequest<'_>,
     grammars: &impl GrammarSource,
+    queries: &mut QueryCache,
 ) -> Result<PreparedScan, AnalyzeError> {
     let _span = info_span!("prepare_scan").entered();
     let config_span = info_span!("config").entered();
@@ -466,8 +467,14 @@ pub fn prepare_scan(
         specs: config.patterns().to_vec(),
         registry: Arc::clone(&predicates),
     };
+    let compiled = CompiledSet {
+        patterns: Some(&patterns),
+        queries: Some(queries),
+        ..CompiledSet::default()
+    };
     let (languages, entries) = info_span!("compile")
-        .in_scope(|| assign_languages(&corpus.files, request, &profiles, &patterns))?;
+        .in_scope(|| assign_languages(&corpus.files, request, &profiles, compiled))?;
+    queries.remember(&languages);
     let declined = declined_patterns(&languages, &predicates);
     rules.retain(|r| declined.iter().all(|d| d.rule != r.name()));
     let declined_patterns: BTreeSet<String> = declined.iter().map(|d| d.rule.clone()).collect();
@@ -513,7 +520,7 @@ pub(crate) fn digest_corpus(
     request: &AnalyzeRequest<'_>,
     grammars: &impl GrammarSource,
 ) -> Result<Digested, AnalyzeError> {
-    let scan = prepare_scan(request, grammars)?;
+    let scan = prepare_scan(request, grammars, &mut QueryCache::default())?;
     let digest_span = info_span!("digest");
     let _entered = digest_span.enter();
     let results: Vec<Result<FileDigest, AnalyzeError>> = (0..scan.len())
@@ -842,7 +849,7 @@ fn assign_languages(
     files: &[PathBuf],
     request: &AnalyzeRequest<'_>,
     profiles: &impl GrammarSource,
-    patterns: &PatternSource,
+    mut compiled: CompiledSet<'_>,
 ) -> Result<(Vec<CompiledLanguage>, Vec<Entry>), AnalyzeError> {
     let forced = match request.language.as_deref() {
         Some(name) => Some(
@@ -851,10 +858,6 @@ fn assign_languages(
                 .ok_or_else(|| AnalyzeError::UnknownLanguage(name.to_owned()))?,
         ),
         None => None,
-    };
-    let mut compiled = CompiledSet {
-        patterns: Some(patterns),
-        ..CompiledSet::default()
     };
     let mut entries = Vec::new();
     for path in files {
@@ -881,6 +884,7 @@ pub(crate) struct CompiledSet<'p> {
     slots: BTreeMap<(String, Option<String>), usize>,
     /// The pattern rules a scanned file runs; `None` for a library, which runs none.
     patterns: Option<&'p PatternSource>,
+    queries: Option<&'p mut QueryCache>,
 }
 
 impl CompiledSet<'_> {
@@ -891,7 +895,14 @@ impl CompiledSet<'_> {
         if let Some(&slot) = self.slots.get(&key) {
             return Ok(slot);
         }
-        let mut language = compile(profile)?;
+        let cached = self
+            .queries
+            .as_mut()
+            .and_then(|cache| cache.lookup(profile));
+        let mut language = match cached {
+            Some(language) => language,
+            None => compile(profile)?,
+        };
         if let Some(patterns) = self.patterns {
             language = language.with_patterns(patterns.queries_for(profile)?);
         }

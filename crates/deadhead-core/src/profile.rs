@@ -17,7 +17,7 @@ use std::path::Path;
 /// report under the language's name, so they share its baseline, clone pools and linkage,
 /// while each dialect compiles its queries against its own grammar. [`Self::id`] is the
 /// identity a scan compiles once per.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LanguageProfile {
     pub name: Cow<'static, str>,
