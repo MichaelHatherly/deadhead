@@ -105,6 +105,35 @@ fn lines(lang: &str, src: &str, rule: &str, query: &str) -> Vec<usize> {
     out
 }
 
+/// Asserts the texts the `hit` capture of `query` reports in `src`.
+#[track_caller]
+fn assert_hits(lang: &str, src: &str, query: &str, expected: &[&str]) {
+    assert_eq!(
+        texts(lang, src, "hit", query),
+        expected,
+        "{query} over {src}"
+    );
+}
+
+/// Asserts the lines the `hit` capture of `query` reports in `src`.
+#[track_caller]
+fn assert_hit_lines(lang: &str, src: &str, query: &str, expected: &[usize]) {
+    assert_eq!(
+        lines(lang, src, "hit", query),
+        expected,
+        "{query} over {src}"
+    );
+}
+
+/// Asserts the `hit` texts a predicate's query reports in C `src`, and its negation's, each
+/// a `(query, expected)` pair.
+#[track_caller]
+fn assert_predicate_and_negation(src: &str, with: (&str, &[&str]), without: (&str, &[&str])) {
+    for (query, expected) in [with, without] {
+        assert_hits("c", src, query, expected);
+    }
+}
+
 /// A repository root holding `.deadhead.toml`, `.deadhead/patterns/<lang>.patterns.scm` per
 /// `queries` entry, and `src/<name>` per `files` entry.
 fn project(toml: &str, queries: &[(&str, &str)], files: &[(&str, &str)]) -> TempDir {
@@ -117,6 +146,11 @@ fn project(toml: &str, queries: &[(&str, &str)], files: &[(&str, &str)]) -> Temp
     }
     write_files(&root.path().join("src"), files);
     root
+}
+
+/// A [`project`] holding one Julia query and one Julia file, `src/f.jl`.
+fn julia_project(toml: &str, query: &str, src: &str) -> TempDir {
+    project(toml, &[("julia", query)], &[("f.jl", src)])
 }
 
 /// A request over `root/src` reading the repo config at `root` and no user-global one.
@@ -155,41 +189,41 @@ const ABSTRACT_FIELD: &str = "((struct_definition (block (typed_expression (iden
 fn structure_eq_compares_trees_not_spelling() {
     let q = "((if_statement . (_) @_a (elseif_clause . (_) @_b)) @hit (#structure-eq? @_a @_b))";
     let respelled = "if x > 0\n    a()\nelseif x>0\n    b()\nend\n";
-    assert_eq!(lines("julia", respelled, "hit", q), [1]);
+    assert_hit_lines("julia", respelled, q, &[1]);
     // A renamed operand is a different condition: leaf text is compared.
     let renamed = "if x > 0\n    a()\nelseif y > 0\n    b()\nend\n";
-    assert_eq!(lines("julia", renamed, "hit", q), [] as [usize; 0]);
+    assert_hit_lines("julia", renamed, q, &[]);
     // A different operator differs in an anonymous token, so anonymous children count.
     let operator = "if x > 0\n    a()\nelseif x >= 0\n    b()\nend\n";
-    assert_eq!(lines("julia", operator, "hit", q), [] as [usize; 0]);
+    assert_hit_lines("julia", operator, q, &[]);
 }
 
 #[test]
 fn not_structure_eq_is_the_negation() {
     let q =
         "((if_statement . (_) @_a (elseif_clause . (_) @_b)) @hit (#not-structure-eq? @_a @_b))";
-    assert_eq!(
-        lines("julia", "if x > 0\n a()\nelseif x>0\n b()\nend\n", "hit", q),
-        [] as [usize; 0]
-    );
-    assert_eq!(
-        lines(
-            "julia",
-            "if x > 0\n a()\nelseif y > 0\n b()\nend\n",
-            "hit",
-            q
-        ),
-        [1]
+    assert_hit_lines("julia", "if x > 0\n a()\nelseif x>0\n b()\nend\n", q, &[]);
+    assert_hit_lines(
+        "julia",
+        "if x > 0\n a()\nelseif y > 0\n b()\nend\n",
+        q,
+        &[1],
     );
 }
 
 #[test]
 fn has_ancestor_and_its_negation() {
-    let src = "int g;\nint f(void) { int x; return x; }\n";
-    let outside = "((identifier) @hit (#not-has-ancestor? @hit \"function_definition\"))";
-    assert_eq!(texts("c", src, "hit", outside), ["g"]);
-    let inside = "((identifier) @hit (#has-ancestor? @hit \"function_definition\"))";
-    assert_eq!(texts("c", src, "hit", inside), ["f", "x", "x"]);
+    assert_predicate_and_negation(
+        "int g;\nint f(void) { int x; return x; }\n",
+        (
+            "((identifier) @hit (#has-ancestor? @hit \"function_definition\"))",
+            &["f", "x", "x"],
+        ),
+        (
+            "((identifier) @hit (#not-has-ancestor? @hit \"function_definition\"))",
+            &["g"],
+        ),
+    );
 }
 
 #[test]
@@ -199,55 +233,72 @@ fn nearest_ancestor_names_the_closest_enclosure() {
         "((return_statement) @hit (#nearest-ancestor? @hit \"do_clause\" \"function_definition\"))";
     let nearest_fun =
         "((return_statement) @hit (#nearest-ancestor? @hit \"function_definition\" \"do_clause\"))";
-    assert_eq!(texts("julia", src, "hit", nearest_do), ["return x"]);
-    assert_eq!(texts("julia", src, "hit", nearest_fun), ["return 1"]);
+    assert_hits("julia", src, nearest_do, &["return x"]);
+    assert_hits("julia", src, nearest_fun, &["return 1"]);
     let not_do = "((return_statement) @hit (#not-nearest-ancestor? @hit \"do_clause\" \"function_definition\"))";
-    assert_eq!(texts("julia", src, "hit", not_do), ["return 1"]);
+    assert_hits("julia", src, not_do, &["return 1"]);
 }
 
 #[test]
 fn ancestor_match_reads_the_enclosing_text() {
     let src = "function unsafe_get(p)\n    load(p)\nend\nfunction get(p)\n    load(p)\nend\n";
     let q = "((block (call_expression) @hit) (#ancestor-match? @hit \"function_definition\" \"^function\\\\s+unsafe_\"))";
-    assert_eq!(lines("julia", src, "hit", q), [2]);
+    assert_hit_lines("julia", src, q, &[2]);
     let not = "((block (call_expression) @hit) (#not-ancestor-match? @hit \"function_definition\" \"^function\\\\s+unsafe_\"))";
-    assert_eq!(lines("julia", src, "hit", not), [5]);
+    assert_hit_lines("julia", src, not, &[5]);
 }
 
 #[test]
 fn has_descendant_and_its_negation() {
-    let src = "int f(void) { return 1; }\nint g(void) { }\n";
-    let with = "((function_definition) @hit (#has-descendant? @hit \"return_statement\"))";
-    let without = "((function_definition) @hit (#not-has-descendant? @hit \"return_statement\"))";
-    assert_eq!(texts("c", src, "hit", with), ["int f(void) { return 1; }"]);
-    assert_eq!(texts("c", src, "hit", without), ["int g(void) { }"]);
+    assert_predicate_and_negation(
+        "int f(void) { return 1; }\nint g(void) { }\n",
+        (
+            "((function_definition) @hit (#has-descendant? @hit \"return_statement\"))",
+            &["int f(void) { return 1; }"],
+        ),
+        (
+            "((function_definition) @hit (#not-has-descendant? @hit \"return_statement\"))",
+            &["int g(void) { }"],
+        ),
+    );
 }
 
 // The parent alone is read: an identifier nested deeper inside a call is not its child.
 #[test]
 fn has_parent_and_its_negation() {
-    let src = "int f(void) { g(h + 1); }\n";
-    let with = "((identifier) @hit (#has-parent? @hit \"call_expression\"))";
-    let without =
-        "((identifier) @hit (#not-has-parent? @hit \"call_expression\" \"function_declarator\"))";
-    assert_eq!(texts("c", src, "hit", with), ["g"]);
-    assert_eq!(texts("c", src, "hit", without), ["h"]);
+    assert_predicate_and_negation(
+        "int f(void) { g(h + 1); }\n",
+        (
+            "((identifier) @hit (#has-parent? @hit \"call_expression\"))",
+            &["g"],
+        ),
+        (
+            "((identifier) @hit (#not-has-parent? @hit \"call_expression\" \"function_declarator\"))",
+            &["h"],
+        ),
+    );
 }
 
 // The sibling just before the node is read, named or anonymous: `.` in `a.b`, `(` in `g(h)`.
 #[test]
 fn has_previous_sibling_and_its_negation() {
-    let src = "int f(void) { g(h); a.b; }\n";
-    let with = "((field_identifier) @hit (#has-previous-sibling? @hit \".\"))";
-    let without = "((identifier) @hit (#not-has-previous-sibling? @hit \"(\" \"primitive_type\"))";
-    assert_eq!(texts("c", src, "hit", with), ["b"]);
-    assert_eq!(texts("c", src, "hit", without), ["f", "g", "a"]);
+    assert_predicate_and_negation(
+        "int f(void) { g(h); a.b; }\n",
+        (
+            "((field_identifier) @hit (#has-previous-sibling? @hit \".\"))",
+            &["b"],
+        ),
+        (
+            "((identifier) @hit (#not-has-previous-sibling? @hit \"(\" \"primitive_type\"))",
+            &["f", "g", "a"],
+        ),
+    );
 }
 
 #[test]
 fn not_any_of_passes_the_unlisted() {
     let q = "((identifier) @hit (#not-any-of? @hit \"a\" \"b\"))";
-    assert_eq!(texts("c", "int a; int b; int c;\n", "hit", q), ["c"]);
+    assert_hits("c", "int a; int b; int c;\n", q, &["c"]);
 }
 
 /// Functions whose bodies are bare names, in Python and JavaScript. Each binds its body's
@@ -367,19 +418,15 @@ fn is_and_is_not_read_node_properties() {
         texts("c", src, "hit", "((identifier) @hit (#is-not? named))"),
         [] as [std::string::String; 0]
     );
-    assert_eq!(
-        texts("c", src, "hit", "((identifier) @hit (#is-not? missing))"),
-        ["x"]
-    );
-    assert_eq!(
-        texts("c", src, "hit", "((identifier) @hit (#is? @hit \"named\"))"),
-        ["x"]
+    assert_hits("c", src, "((identifier) @hit (#is-not? missing))", &["x"]);
+    assert_hits(
+        "c",
+        src,
+        "((identifier) @hit (#is? @hit \"named\"))",
+        &["x"],
     );
     // An unknown property is a no-op that keeps the match.
-    assert_eq!(
-        texts("c", src, "hit", "((identifier) @hit (#is? local))"),
-        ["x"]
-    );
+    assert_hits("c", src, "((identifier) @hit (#is? local))", &["x"]);
 }
 
 #[test]
@@ -509,10 +556,15 @@ fn an_unimplemented_predicate_is_rejected_at_load() {
 
 #[test]
 fn pattern_negation_excludes_the_more_specific_match() {
-    let src =
-        "try r() catch; h() end\ntry r() catch # a note\n    h() end\ntry r() catch e; h(e) end\n";
-    let q = "(catch_clause) @empty_catch_binding\n(catch_clause (identifier)) @empty_catch_binding.not\n";
-    assert_eq!(lines("julia", src, "empty_catch_binding", q), [1, 2]);
+    assert_eq!(
+        lines(
+            "julia",
+            "try r() catch; h() end\ntry r() catch # a note\n    h() end\ntry r() catch e; h(e) end\n",
+            "empty_catch_binding",
+            "(catch_clause) @empty_catch_binding\n(catch_clause (identifier)) @empty_catch_binding.not\n",
+        ),
+        [1, 2]
+    );
 }
 
 #[test]
@@ -525,9 +577,15 @@ fn a_helper_capture_never_becomes_a_rule() {
 
 #[test]
 fn two_patterns_share_one_capture_name() {
-    let src = "console.log(\"a\");\nlogger.log(\"b\");\ndebugger;\n";
-    let q = "((call_expression function: (member_expression object: (identifier) @_o))\n @debug_output (#eq? @_o \"console\"))\n(debugger_statement) @debug_output\n";
-    assert_eq!(lines("javascript", src, "debug_output", q), [1, 3]);
+    assert_eq!(
+        lines(
+            "javascript",
+            "console.log(\"a\");\nlogger.log(\"b\");\ndebugger;\n",
+            "debug_output",
+            "((call_expression function: (member_expression object: (identifier) @_o))\n @debug_output (#eq? @_o \"console\"))\n(debugger_statement) @debug_output\n",
+        ),
+        [1, 3]
+    );
 }
 
 #[test]
@@ -668,10 +726,10 @@ fn a_repo_rule_shadows_even_where_it_matches_nothing() {
 
 #[test]
 fn a_warn_pattern_rule_reports_but_does_not_gate() {
-    let root = project(
+    let root = julia_project(
         "[patterns.abstract_field]\nmessage = \"field typed Any forces a boxed load\"\n",
-        &[("julia", ABSTRACT_FIELD)],
-        &[("f.jl", "struct S\n    a::Any\n    b::Int\nend\n")],
+        ABSTRACT_FIELD,
+        "struct S\n    a::Any\n    b::Int\nend\n",
     );
     let found = scan(root.path());
     let hits: Vec<_> = found
@@ -689,16 +747,10 @@ fn a_warn_pattern_rule_reports_but_does_not_gate() {
 
 #[test]
 fn a_high_pattern_rule_reaches_the_gate() {
-    let root = project(
+    let root = julia_project(
         "[patterns.empty_catch_binding]\nmessage = \"catch with no binding\"\nseverity = \"high\"\n",
-        &[(
-            "julia",
-            "(catch_clause) @empty_catch_binding\n(catch_clause (identifier)) @empty_catch_binding.not\n",
-        )],
-        &[(
-            "f.jl",
-            "function f(x)\n    try\n        g(x)\n    catch\n    end\nend\n",
-        )],
+        "(catch_clause) @empty_catch_binding\n(catch_clause (identifier)) @empty_catch_binding.not\n",
+        "function f(x)\n    try\n        g(x)\n    catch\n    end\nend\n",
     );
     let gate = errors(&request(root.path()), &Registry::new(), None).unwrap();
     assert!(
@@ -710,13 +762,10 @@ fn a_high_pattern_rule_reaches_the_gate() {
 
 #[test]
 fn a_pattern_rule_suppresses_by_name() {
-    let root = project(
+    let root = julia_project(
         "[patterns.abstract_field]\nmessage = \"m\"\n",
-        &[("julia", ABSTRACT_FIELD)],
-        &[(
-            "f.jl",
-            "struct S\n    # deadhead-ignore: abstract_field -- heterogeneous by design\n    a::Any\nend\n",
-        )],
+        ABSTRACT_FIELD,
+        "struct S\n    # deadhead-ignore: abstract_field -- heterogeneous by design\n    a::Any\nend\n",
     );
     let found = scan(root.path());
     assert!(found.warnings.is_empty(), "{:?}", found.warnings);
@@ -738,10 +787,10 @@ fn a_pattern_rule_suppresses_by_name() {
 
 #[test]
 fn a_pattern_rule_toggles_off_through_rules() {
-    let root = project(
+    let root = julia_project(
         "[patterns.abstract_field]\nmessage = \"m\"\n\n[rules]\nabstract_field = false\n",
-        &[("julia", ABSTRACT_FIELD)],
-        &[("f.jl", "struct S\n    a::Any\nend\n")],
+        ABSTRACT_FIELD,
+        "struct S\n    a::Any\nend\n",
     );
     assert_eq!(
         metric_lines(&scan(root.path()), "abstract_field"),
@@ -749,48 +798,48 @@ fn a_pattern_rule_toggles_off_through_rules() {
     );
 }
 
-#[test]
-fn a_rule_that_matched_nothing_is_reported() {
-    let root = project(
-        "[patterns.loop_rule]\nmessage = \"m\"\n\n[patterns.never_fires]\nmessage = \"m\"\n",
-        &[(
-            "julia",
-            "(while_statement) @loop_rule\n(macro_definition) @never_fires\n",
-        )],
-        &[(
-            "f.jl",
-            "function f(x)\n    while x\n        g()\n    end\nend\n",
-        )],
-    );
+/// Asserts a scan of `root` finds only `never_fires` matching nothing, and that its text
+/// report names `rule` exactly when `named`.
+#[track_caller]
+fn assert_only_never_fires_unmatched(root: &TempDir, rule: &str, named: bool) {
     let found = scan(root.path());
     assert_eq!(found.findings.unmatched(), ["never_fires"]);
-    assert!(text_report(&found.findings, true).contains("never_fires"));
+    let report = text_report(&found.findings, true);
+    assert_eq!(report.contains(rule), named, "{rule} in {report}");
+}
+
+#[test]
+fn a_rule_that_matched_nothing_is_reported() {
+    assert_only_never_fires_unmatched(
+        &julia_project(
+            "[patterns.loop_rule]\nmessage = \"m\"\n\n[patterns.never_fires]\nmessage = \"m\"\n",
+            "(while_statement) @loop_rule\n(macro_definition) @never_fires\n",
+            "function f(x)\n    while x\n        g()\n    end\nend\n",
+        ),
+        "never_fires",
+        true,
+    );
 }
 
 #[test]
 fn a_guard_rule_matching_nothing_is_not_reported() {
-    let root = project(
-        "[patterns.never_fires]\nmessage = \"m\"\n\n[patterns.no_loops]\nmessage = \"m\"\nguard   = true\n",
-        &[(
-            "julia",
+    assert_only_never_fires_unmatched(
+        &julia_project(
+            "[patterns.never_fires]\nmessage = \"m\"\n\n[patterns.no_loops]\nmessage = \"m\"\nguard   = true\n",
             "(macro_definition) @never_fires\n(while_statement) @no_loops\n",
-        )],
-        &[("f.jl", "f(x) = x\n")],
+            "f(x) = x\n",
+        ),
+        "no_loops",
+        false,
     );
-    let found = scan(root.path());
-    assert_eq!(found.findings.unmatched(), ["never_fires"]);
-    assert!(!text_report(&found.findings, true).contains("no_loops"));
 }
 
 #[test]
 fn a_guard_rule_still_reports_what_it_matches() {
-    let root = project(
+    let root = julia_project(
         "[patterns.no_loops]\nmessage = \"m\"\nguard = true\n",
-        &[("julia", "(while_statement) @no_loops\n")],
-        &[(
-            "f.jl",
-            "function f(x)\n    while x\n        g()\n    end\nend\n",
-        )],
+        "(while_statement) @no_loops\n",
+        "function f(x)\n    while x\n        g()\n    end\nend\n",
     );
     let found = scan(root.path());
     assert_eq!(found.findings.unmatched(), [] as [String; 0]);
@@ -811,13 +860,10 @@ fn a_rule_with_no_query_for_the_corpus_is_not_reported() {
 fn a_rule_matched_only_by_its_exclusion_still_counts_as_matched() {
     // The query found its shape; the `.not` pattern then cancelled it. The rule is not
     // broken, so it is not reported as matching nothing.
-    let root = project(
+    let root = julia_project(
         "[patterns.empty_catch_binding]\nmessage = \"m\"\n",
-        &[(
-            "julia",
-            "(catch_clause) @empty_catch_binding\n(catch_clause (identifier)) @empty_catch_binding.not\n",
-        )],
-        &[("f.jl", "try r() catch e; h(e) end\n")],
+        "(catch_clause) @empty_catch_binding\n(catch_clause (identifier)) @empty_catch_binding.not\n",
+        "try r() catch e; h(e) end\n",
     );
     let found = scan(root.path());
     assert_eq!(found.findings.unmatched(), [] as [String; 0]);
@@ -877,16 +923,10 @@ fn one_rule_name_realised_in_two_grammars() {
 
 #[test]
 fn a_scalar_pattern_rule_counts_per_unit() {
-    let root = project(
+    let root = julia_project(
         "cut = 1.01\n[patterns.magic_number]\nmessage = \"unnamed literal\"\nkind = \"scalar\"\nband = [3, 5]\n",
-        &[(
-            "julia",
-            "(integer_literal) @magic_number\n((integer_literal) @magic_number.not (#any-of? @magic_number.not \"0\" \"1\"))\n",
-        )],
-        &[(
-            "f.jl",
-            "function busy(x)\n    return x + 0 + 1 + 7 + 8 + 9\nend\nfunction calm(x)\n    return x + 0 + 1\nend\n",
-        )],
+        "(integer_literal) @magic_number\n((integer_literal) @magic_number.not (#any-of? @magic_number.not \"0\" \"1\"))\n",
+        "function busy(x)\n    return x + 0 + 1 + 7 + 8 + 9\nend\nfunction calm(x)\n    return x + 0 + 1\nend\n",
     );
     let found = scan(root.path());
     let hits: Vec<_> = found
@@ -928,10 +968,10 @@ fn a_scalar_pattern_rule_stops_at_a_nested_callable() {
 
 #[test]
 fn a_scalar_pattern_band_is_retunable_through_bands() {
-    let root = project(
+    let root = julia_project(
         "cut = 1.01\n[patterns.magic_number]\nmessage = \"unnamed literal\"\nkind = \"scalar\"\nband = [50, 99]\n\n[bands]\nmagic_number = [2, 3]\n",
-        &[("julia", "(integer_literal) @magic_number\n")],
-        &[("f.jl", "function f(x)\n    return x + 1 + 2 + 3\nend\n")],
+        "(integer_literal) @magic_number\n",
+        "function f(x)\n    return x + 1 + 2 + 3\nend\n",
     );
     let found = scan(root.path());
     let hit = found
@@ -945,23 +985,20 @@ fn a_scalar_pattern_band_is_retunable_through_bands() {
 
 #[test]
 fn a_scalar_pattern_rule_with_no_matches_stays_ok() {
-    let root = project(
+    let root = julia_project(
         "cut = 1.01\n[patterns.loops]\nmessage = \"m\"\nkind = \"scalar\"\nband = [1, 2]\n",
-        &[("julia", "(while_statement) @loops\n")],
-        &[("f.jl", "function f(x)\n    return x\nend\n")],
+        "(while_statement) @loops\n",
+        "function f(x)\n    return x\nend\n",
     );
     assert_eq!(metric_lines(&scan(root.path()), "loops"), [] as [usize; 0]);
 }
 
 #[test]
 fn a_callable_scoped_scalar_skips_top_level_code() {
-    let root = project(
+    let root = julia_project(
         "cut = 1.01\n[patterns.magic_number]\nmessage = \"m\"\nkind = \"scalar\"\nband = [1, 2]\nscope = \"callable\"\n",
-        &[("julia", "(integer_literal) @magic_number\n")],
-        &[(
-            "f.jl",
-            "x = 7 + 8 + 9\nfunction f(y)\n    return y + 7\nend\n",
-        )],
+        "(integer_literal) @magic_number\n",
+        "x = 7 + 8 + 9\nfunction f(y)\n    return y + 7\nend\n",
     );
     let found = scan(root.path());
     let units: Vec<_> = found

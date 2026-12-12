@@ -32,6 +32,12 @@ pub fn digest(files: &[(&str, &str, &str)]) -> Vec<FileDigest> {
         .collect()
 }
 
+/// [`digest`] of `(path, source)` pairs all in `lang`.
+pub fn digest_in(lang: &str, files: &[(&str, &str)]) -> Vec<FileDigest> {
+    let spec: Vec<_> = files.iter().map(|&(path, src)| (lang, path, src)).collect();
+    digest(&spec)
+}
+
 /// [`digest`] of Julia `(path, source)` pairs.
 pub fn digest_julia(spec: &[(String, String)]) -> Vec<FileDigest> {
     let spec: Vec<_> = spec

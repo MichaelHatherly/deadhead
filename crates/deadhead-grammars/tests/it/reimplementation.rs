@@ -2,7 +2,7 @@
 //! Dendro.jl's `test/reimplementation.jl` and the reimplementation item of
 //! `test/clones.jl`.
 
-use crate::support::findings::scanned;
+use crate::support::findings::{assert_none, assert_some, scanned};
 use deadhead_testkit::write;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -12,9 +12,9 @@ use std::path::Path;
 use crate::support::digests;
 
 use deadhead_core::{
-    Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind, NearSettings, Vocabulary,
-    cluster_duplicates, cluster_near_duplicates, cluster_reimplementations, reimpl_candidates,
-    reimpl_score, reimpl_units, subtokens,
+    Band, Config, ConfigChoice, ConfigSources, FileDigest, Finding, FindingKind, NearSettings,
+    Vocabulary, cluster_duplicates, cluster_near_duplicates, cluster_reimplementations,
+    reimpl_candidates, reimpl_score, reimpl_units, subtokens,
 };
 use tempfile::TempDir;
 
@@ -53,6 +53,12 @@ function sum_lengths(items)
     return total
 end
 ";
+
+/// The reimplementation findings over `spec` at a minimum size of 5 and a threshold of 0.1,
+/// with no clone findings to defer to.
+fn reimplementations(spec: &[(&str, &str, &str)]) -> Vec<Finding> {
+    cluster_reimplementations(&digests::digest(spec), 5, 0.1, &[])
+}
 
 fn set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
@@ -224,15 +230,11 @@ function fetch_wrapper(url)
     return response
 end
 ";
-    let files = digests::digest(&[
+    assert_none(&reimplementations(&[
         ("julia", "w.jl", caller),
         ("julia", "o.jl", FETCH_ONCE),
         ("julia", "c.jl", BACKGROUND),
-    ]);
-    assert_eq!(
-        cluster_reimplementations(&files, 5, 0.1, &[]),
-        [] as [deadhead_core::Finding; 0]
-    );
+    ]));
 
     // Same-named units never pair: overloads and interface methods share vocabulary.
     let other = "\
@@ -244,27 +246,19 @@ function fetch_once(url, retries)
     return result
 end
 ";
-    let files = digests::digest(&[
+    assert_none(&reimplementations(&[
         ("julia", "o.jl", FETCH_ONCE),
         ("julia", "p.jl", other),
         ("julia", "c.jl", BACKGROUND),
-    ]);
-    assert_eq!(
-        cluster_reimplementations(&files, 5, 0.1, &[]),
-        [] as [deadhead_core::Finding; 0]
-    );
+    ]));
 
     // Renamed, the same pair fires, so the gates above silenced the cases, not the score.
     let renamed = other.replace("fetch_once", "fetch_again");
-    let files = digests::digest(&[
+    assert_some(&reimplementations(&[
         ("julia", "o.jl", FETCH_ONCE),
         ("julia", "p.jl", &renamed),
         ("julia", "c.jl", BACKGROUND),
-    ]);
-    assert_ne!(
-        cluster_reimplementations(&files, 5, 0.1, &[]),
-        [] as [deadhead_core::Finding; 0]
-    );
+    ]));
 }
 
 #[test]
@@ -347,9 +341,7 @@ fn cluster_reimplementations_marks_a_suppressed_pair() {
     assert!(findings.iter().all(|f| f.suppressed));
 }
 
-#[test]
-fn cluster_reimplementations_stays_within_one_language() {
-    let py_once = "\
+const PY_FETCH_ONCE: &str = "\
 def fetch_once(url):
     delay = backoff_delay(url)
     jitter = compute_jitter(delay)
@@ -357,21 +349,24 @@ def fetch_once(url):
     check_status(response)
     return response
 ";
-    let py_background = "\
+
+const PY_BACKGROUND: &str = "\
 def sum_lengths(items):
     total = 0
     for item in items:
         total += len(item)
     return total
 ";
-    let py_count = "\
+
+const PY_COUNT_WORDS: &str = "\
 def count_words(lines):
     words = 0
     for line in lines:
         words += len(line.split())
     return words
 ";
-    let jl_count = "\
+
+const COUNT_WORDS: &str = "\
 function count_words(lines)
     words = 0
     for line in lines
@@ -380,30 +375,25 @@ function count_words(lines)
     return words
 end
 ";
+
+#[test]
+fn cluster_reimplementations_stays_within_one_language() {
     // Three units a side keep the twins' shared terms rare within either language, so
     // pooling the languages would pair them.
-    let files = digests::digest(&[
+    assert_none(&reimplementations(&[
         ("julia", "a.jl", FETCH_RETRYING),
         ("julia", "c.jl", BACKGROUND),
-        ("julia", "d.jl", jl_count),
-        ("python", "a.py", py_once),
-        ("python", "c.py", py_background),
-        ("python", "d.py", py_count),
-    ]);
-    assert_eq!(
-        cluster_reimplementations(&files, 5, 0.1, &[]),
-        [] as [deadhead_core::Finding; 0]
-    );
-    let pooled = digests::digest(&[
+        ("julia", "d.jl", COUNT_WORDS),
+        ("python", "a.py", PY_FETCH_ONCE),
+        ("python", "c.py", PY_BACKGROUND),
+        ("python", "d.py", PY_COUNT_WORDS),
+    ]));
+    assert_some(&reimplementations(&[
         ("julia", "a.jl", FETCH_RETRYING),
         ("julia", "b.jl", FETCH_ONCE),
         ("julia", "c.jl", BACKGROUND),
-        ("julia", "d.jl", jl_count),
-    ]);
-    assert_ne!(
-        cluster_reimplementations(&pooled, 5, 0.1, &[]),
-        [] as [deadhead_core::Finding; 0]
-    );
+        ("julia", "d.jl", COUNT_WORDS),
+    ]));
 }
 
 fn twins(dir: &Path) {
@@ -482,18 +472,7 @@ fn reimplementation_findings_are_suppressible_end_to_end() {
     assert!(found[0].suppressed);
 }
 
-// Two vocabulary families, each written twice, once straight-line and once around a loop,
-// so no structural pass claims either pair. The first family is split across two
-// directories that reference nothing of each other's, the second sits in one file.
-#[test]
-fn the_rank_orders_reimplementation_pairs_without_rescoring_them() {
-    let dir = TempDir::new().unwrap();
-    let d = dir.path();
-    write(&d.join("net/a.jl"), FETCH_ONCE);
-    write(&d.join("web/b.jl"), FETCH_RETRYING);
-    write(
-        &d.join("net/c.jl"),
-        "\
+const ENCODE_FRAMES: &str = "\
 function encode_frame(frame)
     header = frame_header(frame)
     checksum = frame_checksum(header)
@@ -515,27 +494,41 @@ function encode_frame_stream(frames)
     end
     return nothing
 end
-",
-    );
+";
+
+/// Writes the two vocabulary families under `d`, `FETCH_ONCE` and `FETCH_RETRYING` split
+/// across `net` and `web` and the frame encoders together in `net/c.jl`, and digests them.
+fn two_families(d: &Path) -> Vec<FileDigest> {
+    write(&d.join("net/a.jl"), FETCH_ONCE);
+    write(&d.join("web/b.jl"), FETCH_RETRYING);
+    write(&d.join("net/c.jl"), ENCODE_FRAMES);
     write(&d.join("web/d.jl"), BACKGROUND);
 
+    let paths = ["net/a.jl", "net/c.jl", "web/b.jl", "web/d.jl"];
+    let sources: Vec<(String, String)> = paths
+        .iter()
+        .map(|p| {
+            let path = d.join(p).to_string_lossy().into_owned();
+            let text = fs::read_to_string(&path).unwrap();
+            (path, text)
+        })
+        .collect();
+    let triples: Vec<(&str, &str, &str)> = sources
+        .iter()
+        .map(|(p, t)| ("julia", p.as_str(), t.as_str()))
+        .collect();
+    digests::digest(&triples)
+}
+
+// Two vocabulary families, each written twice, once straight-line and once around a loop,
+// so no structural pass claims either pair. The first family is split across two
+// directories that reference nothing of each other's, the second sits in one file.
+#[test]
+fn the_rank_orders_reimplementation_pairs_without_rescoring_them() {
+    let dir = TempDir::new().unwrap();
+    let d = dir.path();
+    let files = two_families(d);
     let config = enabled();
-    let files = {
-        let paths = ["net/a.jl", "net/c.jl", "web/b.jl", "web/d.jl"];
-        let sources: Vec<(String, String)> = paths
-            .iter()
-            .map(|p| {
-                let path = d.join(p).to_string_lossy().into_owned();
-                let text = fs::read_to_string(&path).unwrap();
-                (path, text)
-            })
-            .collect();
-        let triples: Vec<(&str, &str, &str)> = sources
-            .iter()
-            .map(|(p, t)| ("julia", p.as_str(), t.as_str()))
-            .collect();
-        digests::digest(&triples)
-    };
     let c = config.clones();
     let mut clones = cluster_duplicates(&files, c.min_size);
     clones.extend(cluster_near_duplicates(&files, c.near(), None));

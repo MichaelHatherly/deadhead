@@ -42,6 +42,35 @@ fn set(items: &[(&str, &str)]) -> BTreeSet<(String, String)> {
     owned_pairs(items).into_iter().collect()
 }
 
+/// Asserts that the `(file, unit)` sites `spec` flags are exactly `expected`.
+#[track_caller]
+fn assert_sites(spec: &[(&str, &str, &str)], expected: &[(&str, &str)]) {
+    assert_eq!(sites(spec), set(expected), "{spec:?}");
+}
+
+/// Asserts that the units flagged in the one file `src` are exactly `dead`.
+#[track_caller]
+fn assert_unreferenced(lang: &str, file: &str, src: &str, dead: &[&str]) {
+    let expected: Vec<(&str, &str)> = dead.iter().map(|&unit| (file, unit)).collect();
+    assert_sites(&[(lang, file, src)], &expected);
+}
+
+/// [`assert_unreferenced`] over `src` as JavaScript `a.js` and as TypeScript `a.ts`.
+#[track_caller]
+fn assert_unreferenced_ecmascript(src: &str, dead: &[&str]) {
+    for (lang, file) in [("javascript", "a.js"), ("typescript", "a.ts")] {
+        assert_unreferenced(lang, file, src, dead);
+    }
+}
+
+/// [`assert_sites`] over a corpus of `(file, src)` files all in `lang`.
+#[track_caller]
+fn assert_sites_in(lang: &str, files: &[(&str, &str)], expected: &[(&str, &str)]) {
+    let spec: Vec<(&str, &str, &str)> =
+        files.iter().map(|&(file, src)| (lang, file, src)).collect();
+    assert_sites(&spec, expected);
+}
+
 // `entry` is public; it calls `helper` within the file, so neither is flagged.
 #[test]
 fn unreferenced_leaves_a_privately_called_helper_alone() {
@@ -69,14 +98,8 @@ fn unreferenced_leaves_an_exported_typescript_type_alias_alone() {
 // exported one is public.
 #[test]
 fn unreferenced_reads_a_generator_declaration_ecmascript() {
-    for (lang, file) in [("javascript", "a.js"), ("typescript", "a.ts")] {
-        let src = "export function* kept() {\n  yield 1;\n}\nfunction* dead() {\n  yield 2;\n}\n";
-        assert_eq!(
-            sites(&[(lang, file, src)]),
-            set(&[(file, "dead")]),
-            "{lang}"
-        );
-    }
+    let src = "export function* kept() {\n  yield 1;\n}\nfunction* dead() {\n  yield 2;\n}\n";
+    assert_unreferenced_ecmascript(src, &["dead"]);
 }
 
 #[test]
@@ -98,13 +121,11 @@ fn unreferenced_flags_a_private_definition_nothing_names() {
 // `foo` and `bar` reference each other, but no path reaches them from a root.
 #[test]
 fn unreferenced_flags_a_dead_mutually_recursive_private_cluster() {
-    assert_eq!(
-        sites(&[(
-            "julia",
-            "a.jl",
-            "export entry\nentry() = 1\nfoo() = bar()\nbar() = foo()\n"
-        )]),
-        set(&[("a.jl", "foo"), ("a.jl", "bar")])
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "export entry\nentry() = 1\nfoo() = bar()\nbar() = foo()\n",
+        &["foo", "bar"],
     );
 }
 
@@ -112,131 +133,130 @@ fn unreferenced_flags_a_dead_mutually_recursive_private_cluster() {
 // edge.
 #[test]
 fn unreferenced_flags_a_dead_cluster_split_across_files() {
-    assert_eq!(
-        sites(&[
-            ("julia", "mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
-            (
-                "julia",
-                "a.jl",
-                "export entry\nentry() = shared()\nfoo() = bar()\n"
-            ),
-            ("julia", "b.jl", "shared() = 1\nbar() = foo()\n"),
-        ]),
-        set(&[("a.jl", "foo"), ("b.jl", "bar")])
+    assert_sites_in(
+        "julia",
+        &[
+            ("mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
+            ("a.jl", "export entry\nentry() = shared()\nfoo() = bar()\n"),
+            ("b.jl", "shared() = 1\nbar() = foo()\n"),
+        ],
+        &[("a.jl", "foo"), ("b.jl", "bar")],
     );
 }
 
 // `entry` names `B.wrapper`, which names `A.callee`: both submodule definitions are live.
 #[test]
 fn unreferenced_follows_a_reference_qualified_by_its_module() {
-    assert!(sites(&[
-        (
-            "julia",
-            "mod.jl",
-            "module M\npublic entry\ninclude(\"a.jl\")\ninclude(\"b.jl\")\nentry() = B.wrapper()\nend\n"
-        ),
-        ("julia", "a.jl", "module A\ncallee() = 1\nend\n"),
-        ("julia", "b.jl", "module B\nwrapper() = A.callee()\nend\n"),
-    ])
-    .is_empty());
+    assert_sites_in(
+        "julia",
+        &[
+            (
+                "mod.jl",
+                "module M\npublic entry\ninclude(\"a.jl\")\ninclude(\"b.jl\")\nentry() = B.wrapper()\nend\n",
+            ),
+            ("a.jl", "module A\ncallee() = 1\nend\n"),
+            ("b.jl", "module B\nwrapper() = A.callee()\nend\n"),
+        ],
+        &[],
+    );
 }
 
 // Qualified resolution carries liveness to the name written, not to the whole module.
 #[test]
 fn unreferenced_flags_a_module_nested_definition_nothing_qualifies() {
-    assert_eq!(
-        sites(&[
+    assert_sites_in(
+        "julia",
+        &[
             (
-                "julia",
                 "mod.jl",
-                "module M\npublic entry\ninclude(\"a.jl\")\nentry() = A.callee()\nend\n"
+                "module M\npublic entry\ninclude(\"a.jl\")\nentry() = A.callee()\nend\n",
             ),
-            ("julia", "a.jl", "module A\ncallee() = 1\ndead() = 2\nend\n"),
-        ]),
-        set(&[("a.jl", "dead")])
+            ("a.jl", "module A\ncallee() = 1\ndead() = 2\nend\n"),
+        ],
+        &[("a.jl", "dead")],
     );
 }
 
 // A nested module is reached by either the whole path or its innermost name.
 #[test]
 fn unreferenced_reads_a_full_module_path_as_a_qualifier() {
-    assert!(sites(&[
-        (
-            "julia",
-            "mod.jl",
-            "module M\npublic entry\ninclude(\"a.jl\")\nentry() = Outer.Inner.deep() + Inner.shallow()\nend\n"
-        ),
-        (
-            "julia",
-            "a.jl",
-            "module Outer\nmodule Inner\ndeep() = 1\nshallow() = 2\nend\nend\n"
-        ),
-    ])
-    .is_empty());
+    assert_sites_in(
+        "julia",
+        &[
+            (
+                "mod.jl",
+                "module M\npublic entry\ninclude(\"a.jl\")\nentry() = Outer.Inner.deep() + Inner.shallow()\nend\n",
+            ),
+            (
+                "a.jl",
+                "module Outer\nmodule Inner\ndeep() = 1\nshallow() = 2\nend\nend\n",
+            ),
+        ],
+        &[],
+    );
 }
 
 // `helper` joins M's namespace through the splice, so `M.helper` reaches it.
 #[test]
 fn unreferenced_follows_a_reference_qualified_by_the_module_a_file_splices_into() {
-    assert!(sites(&[
-        (
-            "julia",
-            "mod.jl",
-            "module M\npublic entry\ninclude(\"a.jl\")\ninclude(\"b.jl\")\nentry() = B.wrapper()\nend\n"
-        ),
-        ("julia", "a.jl", "helper() = 1\n"),
-        ("julia", "b.jl", "module B\nwrapper() = M.helper()\nend\n"),
-    ])
-    .is_empty());
+    assert_sites_in(
+        "julia",
+        &[
+            (
+                "mod.jl",
+                "module M\npublic entry\ninclude(\"a.jl\")\ninclude(\"b.jl\")\nentry() = B.wrapper()\nend\n",
+            ),
+            ("a.jl", "helper() = 1\n"),
+            ("b.jl", "module B\nwrapper() = M.helper()\nend\n"),
+        ],
+        &[],
+    );
 }
 
 // `SCALE` sits in `M`'s own body and `a.jl` is spliced into `M`, so its bare name reaches it.
 #[test]
 fn unreferenced_follows_a_bare_reference_back_into_the_module_body() {
-    assert!(
-        sites(&[
+    assert_sites_in(
+        "julia",
+        &[
             (
-                "julia",
                 "mod.jl",
-                "module M\npublic entry\nconst SCALE = 2\ninclude(\"a.jl\")\nend\n"
+                "module M\npublic entry\nconst SCALE = 2\ninclude(\"a.jl\")\nend\n",
             ),
-            ("julia", "a.jl", "entry(x) = x * SCALE\n"),
-        ])
-        .is_empty()
+            ("a.jl", "entry(x) = x * SCALE\n"),
+        ],
+        &[],
     );
 }
 
 // `y.jl` is spliced into `X`, itself spliced into `M`, so `deep` answers to `X.deep`.
 #[test]
 fn unreferenced_reads_a_nested_splice_as_the_innermost_module() {
-    assert!(
-        sites(&[
+    assert_sites_in(
+        "julia",
+        &[
             (
-                "julia",
                 "mod.jl",
-                "module M\npublic entry\ninclude(\"x.jl\")\nentry() = X.deep()\nend\n"
+                "module M\npublic entry\ninclude(\"x.jl\")\nentry() = X.deep()\nend\n",
             ),
-            ("julia", "x.jl", "module X\ninclude(\"y.jl\")\nend\n"),
-            ("julia", "y.jl", "deep() = 1\n"),
-        ])
-        .is_empty()
+            ("x.jl", "module X\ninclude(\"y.jl\")\nend\n"),
+            ("y.jl", "deep() = 1\n"),
+        ],
+        &[],
     );
 }
 
 // `row.total` reads a field; the same-named definition in another file stays dead.
 #[test]
 fn unreferenced_does_not_read_a_field_access_as_a_bare_reference() {
-    assert_eq!(
-        sites(&[
-            ("julia", "mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
-            ("julia", "a.jl", "total() = 1\n"),
-            (
-                "julia",
-                "b.jl",
-                "read_total(row) = row.total\nread_total(nothing)\n"
-            ),
-        ]),
-        set(&[("a.jl", "total")])
+    assert_sites_in(
+        "julia",
+        &[
+            ("mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
+            ("a.jl", "total() = 1\n"),
+            ("b.jl", "read_total(row) = row.total\nread_total(nothing)\n"),
+        ],
+        &[("a.jl", "total")],
     );
 }
 
@@ -276,14 +296,14 @@ fn unreferenced_keeps_a_method_defined_in_another_file_of_the_module_alive() {
         ("julia", "a.jl", "entry() = render(1)\nrender(x::Int) = 1\n"),
         ("julia", "b.jl", "render(x::String) = 2\n"),
     ];
-    assert!(sites(&module).is_empty());
+    assert_sites(&module, &[]);
     let mut with_other = module.to_vec();
     with_other.push((
         "julia",
         "other.jl",
         "module Other\nrender(x::Float64) = 3\nend\n",
     ));
-    assert_eq!(sites(&with_other), set(&[("other.jl", "render")]));
+    assert_sites(&with_other, &[("other.jl", "render")]);
 }
 
 // A route macro registers `handler`, so it roots the search, and `helper` lives through it.
@@ -297,38 +317,32 @@ fn unreferenced_roots_a_macro_consumed_definition() {
 // `@inline` annotates ordinary code, so it does not root.
 #[test]
 fn unreferenced_flags_a_definition_under_a_transparent_macro() {
-    assert_eq!(
-        sites(&[(
-            "julia",
-            "a.jl",
-            "export keep\nkeep() = 1\n@inline dead() = 2\n"
-        )]),
-        set(&[("a.jl", "dead")])
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "export keep\nkeep() = 1\n@inline dead() = 2\n",
+        &["dead"],
     );
 }
 
 // The macro consumes the `begin` block, not the definition inside it.
 #[test]
 fn unreferenced_does_not_root_a_helper_nested_in_a_macro_block() {
-    assert_eq!(
-        sites(&[(
-            "julia",
-            "a.jl",
-            "@testitem \"t\" begin\n    inner() = 1\nend\n"
-        )]),
-        set(&[("a.jl", "inner")])
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "@testitem \"t\" begin\n    inner() = 1\nend\n",
+        &["inner"],
     );
 }
 
 #[test]
 fn unreferenced_flags_a_dead_private_type_and_const() {
-    assert_eq!(
-        sites(&[(
-            "julia",
-            "a.jl",
-            "export keep\nkeep() = 1\nstruct Dead end\nconst GONE = 1\n"
-        )]),
-        set(&[("a.jl", "Dead"), ("a.jl", "GONE")])
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "export keep\nkeep() = 1\nstruct Dead end\nconst GONE = 1\n",
+        &["Dead", "GONE"],
     );
 }
 
@@ -341,30 +355,15 @@ fn unreferenced_reads_a_class_bodys_references_as_the_classs() {
                       class Dead {\n  f = viaField();\n  static s = viaStatic();\n\
                       m() { return viaMethod(); }\n  get g() { return viaGetter(); }\n}\n\
                       export const live = 1;\n";
-    let expected = |file| {
-        set(&[
-            (file, "Dead"),
-            (file, "viaMethod"),
-            (file, "viaField"),
-            (file, "viaStatic"),
-            (file, "viaGetter"),
-        ])
-    };
-    assert_eq!(
-        sites(&[("typescript", "a.ts", ecmascript)]),
-        expected("a.ts")
+    assert_unreferenced_ecmascript(
+        ecmascript,
+        &["Dead", "viaMethod", "viaField", "viaStatic", "viaGetter"],
     );
-    assert_eq!(
-        sites(&[("javascript", "a.js", ecmascript)]),
-        expected("a.js")
-    );
-    assert_eq!(
-        sites(&[(
-            "python",
-            "a.py",
-            "def _helper():\n    return 1\nclass _Dead:\n    x = _helper()\n"
-        )]),
-        set(&[("a.py", "_Dead"), ("a.py", "_helper")])
+    assert_unreferenced(
+        "python",
+        "a.py",
+        "def _helper():\n    return 1\nclass _Dead:\n    x = _helper()\n",
+        &["_Dead", "_helper"],
     );
 }
 
@@ -381,14 +380,13 @@ fn unreferenced_reads_a_module_level_const_as_a_definition_ecmascript() {
                    export const live = 1;\nconst shared = 2;\nexport { shared };\n\
                    export function f() { const local = 1; return local; }\n";
         let uses = "import { shared } from './a';\nexport const g = () => shared;\n";
-        assert_eq!(
-            sites(&[(lang, file, src), (lang, user, uses)]),
-            set(&[
+        assert_sites(
+            &[(lang, file, src), (lang, user, uses)],
+            &[
                 (file, "deadArrow"),
                 (file, "deadTable"),
-                (file, "helperOfDeadArrow")
-            ]),
-            "{lang}"
+                (file, "helperOfDeadArrow"),
+            ],
         );
     }
 }
@@ -397,15 +395,9 @@ fn unreferenced_reads_a_module_level_const_as_a_definition_ecmascript() {
 // keeps a same-named function alive. A shorthand key reads the variable it names.
 #[test]
 fn unreferenced_reads_an_object_literal_key_as_no_use_ecmascript() {
-    for (lang, file) in [("javascript", "a.js"), ("typescript", "a.ts")] {
-        let src = "function keyed() { return 1; }\nfunction shorthand() { return 2; }\n\
-                   export function f(start) { return start({ keyed: 1, shorthand }); }\n";
-        assert_eq!(
-            sites(&[(lang, file, src)]),
-            set(&[(file, "keyed")]),
-            "{lang}"
-        );
-    }
+    let src = "function keyed() { return 1; }\nfunction shorthand() { return 2; }\n\
+               export function f(start) { return start({ keyed: 1, shorthand }); }\n";
+    assert_unreferenced_ecmascript(src, &["keyed"]);
 }
 
 // A const's initializer runs when the module loads, so what it names is reached from
@@ -415,12 +407,9 @@ fn unreferenced_reads_an_object_literal_key_as_no_use_ecmascript() {
 fn unreferenced_roots_what_a_consts_initializer_names() {
     let ts = "function handler() { return 1; }\nconst server = createServer(handler);\n\
               export const live = 1;\n";
-    assert_eq!(
-        sites(&[("typescript", "a.ts", ts)]),
-        set(&[("a.ts", "server")])
-    );
+    assert_unreferenced("typescript", "a.ts", ts, &["server"]);
     let jl = "export keep\nkeep() = 1\nhelper() = 2\nconst TABLE = helper()\n";
-    assert_eq!(sites(&[("julia", "a.jl", jl)]), set(&[("a.jl", "TABLE")]));
+    assert_unreferenced("julia", "a.jl", jl, &["TABLE"]);
 }
 
 // A type declaration's references are its edges: a live type keeps the types it names
@@ -431,21 +420,18 @@ fn unreferenced_reads_a_type_declarations_references_as_its_own() {
                type InAlias = { n: number };\ninterface A { m: InMember }\n\
                interface B extends Extended { k: number }\ntype C = InAlias;\n\
                export function keep(b: B): number { return b.k; }\n";
-    assert_eq!(
-        sites(&[("typescript", "a.ts", src)]),
-        set(&[
-            ("a.ts", "A"),
-            ("a.ts", "InMember"),
-            ("a.ts", "C"),
-            ("a.ts", "InAlias")
-        ])
+    assert_unreferenced(
+        "typescript",
+        "a.ts",
+        src,
+        &["A", "InMember", "C", "InAlias"],
     );
 }
 
 #[test]
 fn unreferenced_reads_go_capitalisation_as_the_public_surface() {
     let src = "package m\nfunc Entry() int { return helper() }\nfunc helper() int { return 1 }\nfunc dead() int { return 2 }\n";
-    assert_eq!(sites(&[("go", "m.go", src)]), set(&[("m.go", "dead")]));
+    assert_unreferenced("go", "m.go", src, &["dead"]);
 }
 
 // The runtime calls every package's `init` and package `main`'s `main`; `main` elsewhere, and
@@ -456,50 +442,44 @@ fn unreferenced_roots_a_go_init_and_main() {
                func register(f func()) {}\nfunc parse() {}\nfunc run() {}\nfunc dead() {}\n";
     let lib = "package lib\nfunc init() {}\nfunc main() {}\n";
     let methods = "package main\ntype T struct{}\nfunc (T) init() {}\nfunc (T) main() {}\n";
-    assert_eq!(
-        sites(&[
-            ("go", "app/m.go", app),
-            ("go", "lib/l.go", lib),
-            ("go", "t/t.go", methods)
-        ]),
-        set(&[
+    assert_sites_in(
+        "go",
+        &[("app/m.go", app), ("lib/l.go", lib), ("t/t.go", methods)],
+        &[
             ("app/m.go", "dead"),
             ("lib/l.go", "main"),
             ("t/t.go", "init"),
-            ("t/t.go", "main")
-        ])
+            ("t/t.go", "main"),
+        ],
     );
 }
 
 #[test]
 fn unreferenced_reads_a_python_leading_underscore_as_private() {
     let src = "def public_fn():\n    return 1\ndef _dead():\n    return 2\n";
-    assert_eq!(sites(&[("python", "m.py", src)]), set(&[("m.py", "_dead")]));
+    assert_unreferenced("python", "m.py", src, &["_dead"]);
 }
 
 // The cross-file import edge keeps the underscore-private name alive.
 #[test]
 fn unreferenced_reaches_a_private_python_name_through_an_import() {
-    assert_eq!(
-        sites(&[
-            ("python", "main.py", "from helper import _used\n_used()\n"),
+    assert_sites_in(
+        "python",
+        &[
+            ("main.py", "from helper import _used\n_used()\n"),
             (
-                "python",
                 "helper.py",
-                "def _used():\n    return 1\ndef _dead():\n    return 2\n"
+                "def _used():\n    return 1\ndef _dead():\n    return 2\n",
             ),
-        ]),
-        set(&[("helper.py", "_dead")])
+        ],
+        &[("helper.py", "_dead")],
     );
 }
 
 #[test]
 fn unreferenced_reads_a_js_export_list_as_the_public_surface() {
     let src = "export function keep() { return used(); }\nfunction used() { return 1; }\nfunction dead() { return 2; }\n";
-    assert_eq!(
-        sites(&[("javascript", "m.js", src)]),
-        set(&[("m.js", "dead")])
-    );
+    assert_unreferenced("javascript", "m.js", src, &["dead"]);
 }
 
 // `Shape` is exported and named only in type positions elsewhere; it is public, and the
@@ -518,7 +498,7 @@ fn unreferenced_reads_an_exported_typescript_interface_as_public() {
             "import type { Shape } from './shapes';\nexport class Box implements Shape { size = 1; }\nexport const all: Array<Shape> = [];\n",
         ),
     ];
-    assert!(sites(&spec).is_empty());
+    assert_sites(&spec, &[]);
     let files = digest(&spec);
     let table = corpus_symbols(&files);
     let reached: BTreeSet<&str> = resolve_linkage(&files, &table)
@@ -530,27 +510,21 @@ fn unreferenced_reads_an_exported_typescript_interface_as_public() {
     assert!(reached.contains("Shape"));
 
     let local = "interface Options { n: number }\ninterface Unused { m: number }\nexport function make(o: Options): number { return o.n; }\n";
-    assert_eq!(
-        sites(&[("typescript", "m.ts", local)]),
-        set(&[("m.ts", "Unused")])
-    );
+    assert_unreferenced("typescript", "m.ts", local, &["Unused"]);
 }
 
 // A property key binds no file-scope name, so it is never judged, and `boot` is live.
 #[test]
 fn unreferenced_reads_an_object_literal_method_as_a_property() {
     let src = "export const hooks = {\n  start() { boot(); },\n};\nfunction boot() { }\nfunction dead() { }\n";
-    assert_eq!(
-        sites(&[("typescript", "hooks.ts", src)]),
-        set(&[("hooks.ts", "dead")])
-    );
+    assert_unreferenced("typescript", "hooks.ts", src, &["dead"]);
 }
 
 // `@app.route` hands `_handler` to a route table; `functools.cache` only annotates.
 #[test]
 fn unreferenced_roots_a_python_definition_a_decorator_registers() {
     let src = "@app.route('/')\ndef _handler():\n    return _helper()\ndef _helper():\n    return 1\n@functools.cache\ndef _dead():\n    return 2\n@register\nclass _Plugin:\n    pass\n";
-    assert_eq!(sites(&[("python", "m.py", src)]), set(&[("m.py", "_dead")]));
+    assert_unreferenced("python", "m.py", src, &["_dead"]);
 }
 
 // A lifecycle or injection annotation hands its method to the framework; a `java.lang`
@@ -558,10 +532,7 @@ fn unreferenced_roots_a_python_definition_a_decorator_registers() {
 #[test]
 fn unreferenced_roots_a_java_method_or_class_an_annotation_registers() {
     let src = "public class C {\n  @PostConstruct\n  private void init() { }\n  @javax.inject.Inject private void wire(int a) { }\n  @SuppressWarnings(\"x\")\n  private void dead() { }\n}\n@Component\nclass Registered { }\nclass Unused { }\n";
-    assert_eq!(
-        sites(&[("java", "C.java", src)]),
-        set(&[("C.java", "dead"), ("C.java", "Unused")])
-    );
+    assert_unreferenced("java", "C.java", src, &["dead", "Unused"]);
 }
 
 // Serialization calls its private hooks by name and signature; a method sharing only the
@@ -570,14 +541,15 @@ fn unreferenced_roots_a_java_method_or_class_an_annotation_registers() {
 fn unreferenced_roots_a_java_serialization_hook() {
     let src = "public class C implements java.io.Serializable {\n  private Object writeReplace() { return this; }\n  private Object readResolve() { return this; }\n  private void readObject(java.io.ObjectInputStream in) { }\n  private void writeObject(java.io.ObjectOutputStream out) { }\n  private void readObjectNoData() { }\n  private void dead() { }\n}\n";
     let other = "public class D {\n  private Object readObject() { return null; }\n  private void writeObject(int x) { }\n  private Object writeReplace(int x) { return this; }\n}\n";
-    assert_eq!(
-        sites(&[("java", "C.java", src), ("java", "D.java", other)]),
-        set(&[
+    assert_sites_in(
+        "java",
+        &[("C.java", src), ("D.java", other)],
+        &[
             ("C.java", "dead"),
             ("D.java", "readObject"),
             ("D.java", "writeObject"),
-            ("D.java", "writeReplace")
-        ])
+            ("D.java", "writeReplace"),
+        ],
     );
 }
 
@@ -586,30 +558,21 @@ fn unreferenced_roots_a_java_serialization_hook() {
 #[test]
 fn unreferenced_roots_a_java_class_holding_a_registered_method() {
     let src = "class CTest {\n  @Test\n  void checks() { }\n}\nclass PTest {\n  @org.junit.jupiter.params.ParameterizedTest\n  void each(int a) { }\n}\nclass Plain {\n  @Override\n  public String toString() { return \"\"; }\n}\nclass DeadHelper {\n  @Nullable String get() { return null; }\n}\n";
-    assert_eq!(
-        sites(&[("java", "CTest.java", src)]),
-        set(&[("CTest.java", "Plain"), ("CTest.java", "DeadHelper")])
-    );
+    assert_unreferenced("java", "CTest.java", src, &["Plain", "DeadHelper"]);
 }
 
 #[test]
 fn unreferenced_roots_a_php_method_function_or_class_an_attribute_registers() {
     let src = "<?php\n#[AsCommand('x')]\nclass Cmd {\n  #[Route('/x')]\n  private function handler() { }\n  #[\\Override]\n  private function dead() { }\n}\n";
-    assert_eq!(sites(&[("php", "C.php", src)]), set(&[("C.php", "dead")]));
+    assert_unreferenced("php", "C.php", src, &["dead"]);
 }
 
 // An injector constructs a decorated class by registration, so nothing need name it.
 #[test]
 fn unreferenced_roots_a_typescript_or_javascript_class_a_decorator_registers() {
     let src = "@injectable()\nclass Service { }\nclass Dead { }\n";
-    assert_eq!(
-        sites(&[("typescript", "s.ts", src)]),
-        set(&[("s.ts", "Dead")])
-    );
-    assert_eq!(
-        sites(&[("javascript", "s.js", src)]),
-        set(&[("s.js", "Dead")])
-    );
+    assert_unreferenced("typescript", "s.ts", src, &["Dead"]);
+    assert_unreferenced("javascript", "s.js", src, &["Dead"]);
 }
 
 // `#[test]` roots `checks` through a further attribute; `#[inline]` only annotates; an
@@ -617,10 +580,7 @@ fn unreferenced_roots_a_typescript_or_javascript_class_a_decorator_registers() {
 #[test]
 fn unreferenced_roots_a_rust_item_an_attribute_registers() {
     let src = "#[test]\n#[allow(unused)]\nfn checks() { helper(); }\nfn helper() {}\n#[inline]\nfn dead() {}\n#[test]\nfn other() {}\nfn after() {}\n";
-    assert_eq!(
-        sites(&[("rust", "m.rs", src)]),
-        set(&[("m.rs", "dead"), ("m.rs", "after")])
-    );
+    assert_unreferenced("rust", "m.rs", src, &["dead", "after"]);
 }
 
 // `View#render` overrides `Base#render`; `View#dead` matches nothing in `Base`; `Ext`
@@ -628,60 +588,48 @@ fn unreferenced_roots_a_rust_item_an_attribute_registers() {
 #[test]
 fn unreferenced_roots_a_ruby_method_its_base_class_plausibly_calls() {
     let src = "class Base\n  def run\n    render\n  end\n  def render\n  end\nend\nclass View < Base\n  private\n  def render\n    1\n  end\n  def dead\n  end\nend\nclass Ext < Outside::Thing\n  private\n  def hook\n  end\nend\n";
-    assert_eq!(sites(&[("ruby", "v.rb", src)]), set(&[("v.rb", "dead")]));
+    assert_unreferenced("ruby", "v.rb", src, &["dead"]);
 }
 
 // A Python, C++, TypeScript, or JavaScript class body is no namespace, so its methods are
 // never judged. A Java or PHP private method cannot override, so it is judged.
 #[test]
 fn unreferenced_leaves_a_subclass_method_alone_where_it_is_no_reachability_node() {
-    assert!(
-        sites(&[(
-            "python",
-            "v.py",
-            "class V(Base):\n    def render(self):\n        pass\n"
-        )])
-        .is_empty()
+    assert_unreferenced(
+        "python",
+        "v.py",
+        "class V(Base):\n    def render(self):\n        pass\n",
+        &[],
     );
-    assert!(
-        sites(&[(
-            "cpp",
-            "v.cpp",
-            "class V : public Base {\n  void render() { }\n};\nint main() { V v; return 0; }\n"
-        )])
-        .is_empty()
+    assert_unreferenced(
+        "cpp",
+        "v.cpp",
+        "class V : public Base {\n  void render() { }\n};\nint main() { V v; return 0; }\n",
+        &[],
     );
-    assert!(
-        sites(&[(
-            "typescript",
-            "v.ts",
-            "export class V extends Base {\n  render(): void { }\n}\n"
-        )])
-        .is_empty()
+    assert_unreferenced(
+        "typescript",
+        "v.ts",
+        "export class V extends Base {\n  render(): void { }\n}\n",
+        &[],
     );
-    assert!(
-        sites(&[(
-            "javascript",
-            "v.js",
-            "export class V extends Base {\n  render() { }\n}\n"
-        )])
-        .is_empty()
+    assert_unreferenced(
+        "javascript",
+        "v.js",
+        "export class V extends Base {\n  render() { }\n}\n",
+        &[],
     );
-    assert_eq!(
-        sites(&[(
-            "java",
-            "V.java",
-            "public class V extends Base {\n  private void render() { }\n}\n"
-        )]),
-        set(&[("V.java", "render")])
+    assert_unreferenced(
+        "java",
+        "V.java",
+        "public class V extends Base {\n  private void render() { }\n}\n",
+        &["render"],
     );
-    assert_eq!(
-        sites(&[(
-            "php",
-            "V.php",
-            "<?php\nclass V extends Base {\n  private function render() { }\n}\n"
-        )]),
-        set(&[("V.php", "render")])
+    assert_unreferenced(
+        "php",
+        "V.php",
+        "<?php\nclass V extends Base {\n  private function render() { }\n}\n",
+        &["render"],
     );
 }
 
@@ -689,52 +637,49 @@ fn unreferenced_leaves_a_subclass_method_alone_where_it_is_no_reachability_node(
 #[test]
 fn unreferenced_reads_a_python_quoted_annotation_as_a_reference() {
     let src = "class _Node:\n    pass\nclass _Dead:\n    pass\ndef run(o: \"_Node\") -> None:\n    pass\n";
-    assert_eq!(sites(&[("python", "m.py", src)]), set(&[("m.py", "_Dead")]));
+    assert_unreferenced("python", "m.py", src, &["_Dead"]);
 }
 
 #[test]
 fn unreferenced_reads_rust_pub_as_the_public_surface() {
     let src = "pub fn entry() -> i32 { used() }\nfn used() -> i32 { 1 }\nfn dead() -> i32 { 2 }\n";
-    assert_eq!(sites(&[("rust", "m.rs", src)]), set(&[("m.rs", "dead")]));
+    assert_unreferenced("rust", "m.rs", src, &["dead"]);
 }
 
 #[test]
 fn unreferenced_reads_a_c_static_function_as_private() {
     let src = "int entry() { return used(); }\nstatic int used() { return 1; }\nstatic int dead() { return 2; }\n";
-    assert_eq!(sites(&[("c", "m.c", src)]), set(&[("m.c", "dead")]));
+    assert_unreferenced("c", "m.c", src, &["dead"]);
 }
 
 #[test]
 fn unreferenced_reads_a_cpp_static_function_as_private() {
     let src = "int entry() { return 1; }\nstatic int dead() { return 2; }\n";
-    assert_eq!(sites(&[("cpp", "m.cpp", src)]), set(&[("m.cpp", "dead")]));
+    assert_unreferenced("cpp", "m.cpp", src, &["dead"]);
 }
 
 #[test]
 fn unreferenced_reads_a_ruby_private_method_as_private() {
     let src = "class C\n  def entry\n    used\n  end\n  private\n  def used\n    1\n  end\n  def dead\n    2\n  end\nend\n";
-    assert_eq!(sites(&[("ruby", "m.rb", src)]), set(&[("m.rb", "dead")]));
+    assert_unreferenced("ruby", "m.rb", src, &["dead"]);
 }
 
 #[test]
 fn unreferenced_reads_a_ruby_protected_method_as_private() {
     let src = "class C\n  def entry\n    helper\n  end\n  protected\n  def helper\n    1\n  end\n  def dead\n    2\n  end\nend\n";
-    assert_eq!(sites(&[("ruby", "m.rb", src)]), set(&[("m.rb", "dead")]));
+    assert_unreferenced("ruby", "m.rb", src, &["dead"]);
 }
 
 #[test]
 fn unreferenced_reads_a_java_private_method_as_private() {
     let src = "public class C {\n  public int e() { return used(); }\n  private int used() { return 1; }\n  private int dead() { return 2; }\n}\n";
-    assert_eq!(
-        sites(&[("java", "C.java", src)]),
-        set(&[("C.java", "dead")])
-    );
+    assert_unreferenced("java", "C.java", src, &["dead"]);
 }
 
 #[test]
 fn unreferenced_reads_a_php_private_method_as_private() {
     let src = "<?php\nclass C {\n  public function e() { return $this->used(); }\n  private function used() { return 1; }\n  private function dead() { return 2; }\n}\n";
-    assert_eq!(sites(&[("php", "C.php", src)]), set(&[("C.php", "dead")]));
+    assert_unreferenced("php", "C.php", src, &["dead"]);
 }
 
 // The `:package` linkage resolves `Helper` without an import.
@@ -756,46 +701,38 @@ fn unreferenced_resolves_a_java_class_across_its_package() {
 
 #[test]
 fn unreferenced_flags_a_dead_package_private_java_class() {
-    assert_eq!(
-        sites(&[
+    assert_sites_in(
+        "java",
+        &[
             (
-                "java",
                 "p/Main.java",
-                "package p;\npublic class Main { int run() { return 1; } }\n"
+                "package p;\npublic class Main { int run() { return 1; } }\n",
             ),
             (
-                "java",
                 "p/Dead.java",
-                "package p;\nclass Dead { public int work() { return 1; } }\n"
+                "package p;\nclass Dead { public int work() { return 1; } }\n",
             ),
-        ]),
-        set(&[("p/Dead.java", "Dead")])
+        ],
+        &[("p/Dead.java", "Dead")],
     );
 }
 
 // The runtime calls `__init__` by name; only that exact name is the runtime's.
 #[test]
 fn unreferenced_roots_a_modules_init() {
-    assert!(
-        sites(&[(
-            "julia",
-            "a.jl",
-            "module M\nfunction __init__()\n    setup()\nend\nsetup() = 1\nend\n"
-        )])
-        .is_empty()
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "module M\nfunction __init__()\n    setup()\nend\nsetup() = 1\nend\n",
+        &[],
     );
-    assert!(
-        sites(&[(
-            "julia",
-            "ext.jl",
-            "module FooExt\n__init__() = nothing\nend\n"
-        )])
-        .is_empty()
+    assert_unreferenced(
+        "julia",
+        "ext.jl",
+        "module FooExt\n__init__() = nothing\nend\n",
+        &[],
     );
-    assert_eq!(
-        sites(&[("julia", "b.jl", "module M\ninit() = 1\nend\n")]),
-        set(&[("b.jl", "init")])
-    );
+    assert_unreferenced("julia", "b.jl", "module M\ninit() = 1\nend\n", &["init"]);
 }
 
 const ENTRY_SRC: &str =
@@ -805,14 +742,11 @@ const ENTRY_SRC: &str =
 // naming it a root reaches it and everything it reaches.
 #[test]
 fn unreferenced_roots_the_entry_points_a_config_names() {
-    assert_eq!(
-        sites(&[("julia", "a.jl", ENTRY_SRC)]),
-        set(&[
-            ("a.jl", "connect"),
-            ("a.jl", "serve"),
-            ("a.jl", "helper"),
-            ("a.jl", "dead")
-        ])
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        ENTRY_SRC,
+        &["connect", "serve", "helper", "dead"],
     );
     let flagged = unreferenced_with(&[("julia", "a.jl", ENTRY_SRC)], &["connect".to_owned()]);
     let units: Vec<&str> = flagged
@@ -855,28 +789,28 @@ fn unreferenced_reads_its_roots_from_the_config_through_analyze() {
 #[test]
 fn unreferenced_roots_a_rust_main() {
     let src = "fn main() { run(); }\nfn run() {}\nfn dead() { fn main() {} }\n";
-    assert_eq!(sites(&[("rust", "m.rs", src)]), set(&[("m.rs", "dead")]));
+    assert_unreferenced("rust", "m.rs", src, &["dead"]);
 }
 
 // Comments, doc comments included, may sit among an item's attributes.
 #[test]
 fn unreferenced_roots_a_rust_test_with_comments_among_its_attributes() {
     let src = "#[test]\n#[allow(unused)] // why\nfn checks() {}\n#[bench]\n/// Times it.\nfn times() {}\n";
-    assert!(sites(&[("rust", "m.rs", src)]).is_empty());
+    assert_unreferenced("rust", "m.rs", src, &[]);
 }
 
 // A trait impl's associated type is consumed through the trait, never named bare.
 #[test]
 fn unreferenced_leaves_a_rust_associated_type_alone() {
     let src = "pub struct S;\nimpl Iterator for S {\n  type Item = u8;\n  fn next(&mut self) -> Option<u8> { None }\n}\n";
-    assert!(sites(&[("rust", "m.rs", src)]).is_empty());
+    assert_unreferenced("rust", "m.rs", src, &[]);
 }
 
 // A const named only by a format string's placeholder is used.
 #[test]
 fn unreferenced_follows_a_rust_format_string_placeholder() {
     let src = "const ODD: &str = \"x\";\npub fn f() -> String { format!(\"{ODD}\") }\n";
-    assert!(sites(&[("rust", "m.rs", src)]).is_empty());
+    assert_unreferenced("rust", "m.rs", src, &[]);
 }
 
 // A named function expression is a scope, as a declaration is: what it declares inside stays
@@ -916,5 +850,5 @@ fn unreferenced_reads_a_tagged_templates_type_argument_as_a_use() {
 fn unreferenced_never_binds_a_bare_rust_name_to_a_field() {
     let src = "struct M { trigrams: u8 }\nfn trigrams(t: u8) -> u8 { t }\n\
                pub fn run(m: M) -> u8 { trigrams(m.trigrams) }\n";
-    assert!(sites(&[("rust", "m.rs", src)]).is_empty());
+    assert_unreferenced("rust", "m.rs", src, &[]);
 }

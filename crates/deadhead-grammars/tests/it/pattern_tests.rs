@@ -36,13 +36,19 @@ fn check(toml: &str, dirs: &[PathBuf]) -> Vec<PatternTestFailure> {
     .failures
 }
 
+/// Asserts `loop_rule`, matched by `query`, passes its Julia `fixture`, or passes with none.
+#[track_caller]
+fn assert_loop_rule_passes(query: &str, fixture: Option<&str>) {
+    let (_tmp, dir) = pattern_dir(query, fixture);
+    assert_eq!(check(LOOP_RULE, &[dir]), Vec::new(), "{fixture:?}");
+}
+
 #[test]
 fn a_fixture_pins_what_a_rule_must_and_must_not_match() {
     // Every `while` is marked and nothing else is, so the rule and the fixture agree.
     let fixture = "function ok(x)\n    while x    # deadhead-expect: loop_rule\n        g()\n    \
                    end\n    for i in x\n    end\nend\n";
-    let (_tmp, dir) = pattern_dir("(while_statement) @loop_rule\n", Some(fixture));
-    assert_eq!(check(LOOP_RULE, &[dir]), Vec::new());
+    assert_loop_rule_passes("(while_statement) @loop_rule\n", Some(fixture));
 }
 
 #[test]
@@ -86,16 +92,14 @@ fn a_fixture_comment_about_the_marker_is_not_a_marker() {
     // otherwise expect a match on the line under it.
     let fixture = "# This file marks a line with `deadhead-expect: loop_rule` where the rule must \
                    fire.\nfunction ok(x)\n    while x    # deadhead-expect: loop_rule\n    end\nend\n";
-    let (_tmp, dir) = pattern_dir("(while_statement) @loop_rule\n", Some(fixture));
-    assert_eq!(check(LOOP_RULE, &[dir]), Vec::new());
+    assert_loop_rule_passes("(while_statement) @loop_rule\n", Some(fixture));
 }
 
 #[test]
 fn a_rule_with_no_fixture_is_not_a_failure() {
     // Requiring one would be friction on a two-line house rule, and the zero-match report
     // already covers the rule that never fires.
-    let (_tmp, dir) = pattern_dir("(while_statement) @loop_rule\n", None);
-    assert_eq!(check(LOOP_RULE, &[dir]), Vec::new());
+    assert_loop_rule_passes("(while_statement) @loop_rule\n", None);
 }
 
 #[test]

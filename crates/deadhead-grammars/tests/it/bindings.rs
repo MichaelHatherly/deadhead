@@ -25,6 +25,52 @@ fn helper(ref_line: usize, def_line: usize) -> (Site, Site) {
     )
 }
 
+/// The `(reference, definition)` sites of each binding in `src`, read as `lang`.
+fn bindings(lang: &str, src: &str) -> Vec<(Site, Site)> {
+    let (flat, i) = index(Registry::new().language(lang).unwrap(), src);
+    pairs(&flat, i.bindings(), src)
+}
+
+/// The binding of `name` on line `r` to its definition on line `d`.
+fn bind(name: &str, r: usize, d: usize) -> (Site, Site) {
+    ((name.to_owned(), r), (name.to_owned(), d))
+}
+
+/// Asserts `src` holds each `(name, reference line, definition line)` binding of `present`
+/// and none of `absent`.
+#[track_caller]
+fn assert_binds(
+    lang: &str,
+    src: &str,
+    present: &[(&str, usize, usize)],
+    absent: &[(&str, usize, usize)],
+) {
+    let found = bindings(lang, src);
+    for &(name, r, d) in present {
+        assert!(
+            found.contains(&bind(name, r, d)),
+            "{name} {r} {d} in {found:?}"
+        );
+    }
+    for &(name, r, d) in absent {
+        assert!(
+            !found.contains(&bind(name, r, d)),
+            "{name} {r} {d} not in {found:?}"
+        );
+    }
+}
+
+/// Asserts the bindings in `src` of the names `expected` lists are `expected`, in order.
+#[track_caller]
+fn assert_bindings_of(lang: &str, src: &str, expected: &[(&str, usize, usize)]) {
+    let found: Vec<_> = bindings(lang, src)
+        .into_iter()
+        .filter(|((n, _), _)| expected.iter().any(|&(name, _, _)| name == n))
+        .collect();
+    let want: Vec<_> = expected.iter().map(|&(n, r, d)| bind(n, r, d)).collect();
+    assert_eq!(found, want, "{src}");
+}
+
 const LANGUAGE_BINDING_CASES: [(&str, &str, usize, usize); 11] = [
     (
         "bash",
@@ -218,14 +264,13 @@ fn the_scopes_pass_runs_on_every_fixture() {
 // the method, and a bare `name` neither.
 #[test]
 fn a_rust_field_access_and_method_call_bind_apart() {
-    let src = "struct S { name: u8 }\nimpl S {\n    fn name(&self) -> u8 { self.name }\n    \
-               fn twice(&self) -> u8 { self.name() * 2 }\n}\n";
-    let (flat, i) = index(Registry::new().language("rust").unwrap(), src);
-    let found = pairs(&flat, i.bindings(), src);
-    let name = |r, d| (("name".to_owned(), r), ("name".to_owned(), d));
-    assert!(found.contains(&name(3, 1)), "{found:?}");
-    assert!(found.contains(&name(4, 3)), "{found:?}");
-    assert!(!found.contains(&name(4, 1)), "{found:?}");
+    assert_binds(
+        "rust",
+        "struct S { name: u8 }\nimpl S {\n    fn name(&self) -> u8 { self.name }\n    \
+               fn twice(&self) -> u8 { self.name() * 2 }\n}\n",
+        &[("name", 3, 1), ("name", 4, 3)],
+        &[("name", 4, 1)],
+    );
 }
 
 // A bare name never reaches a Rust method or associated const: only `self.name()` and a
@@ -238,7 +283,6 @@ fn a_rust_impl_item_is_reached_only_through_self_or_a_path() {
                fn nested(&self) -> u8 {\n        fn inner() -> u8 { 1 }\n        inner()\n    }\n}\n";
     let (flat, i) = index(Registry::new().language("rust").unwrap(), src);
     let found = pairs(&flat, i.bindings(), src);
-    let bind = |n: &str, r, d| ((n.to_owned(), r), (n.to_owned(), d));
     assert!(found.contains(&bind("name", 4, 1)), "{found:?}");
     assert!(!found.contains(&bind("name", 4, 4)), "{found:?}");
     assert!(found.contains(&bind("name", 6, 4)), "{found:?}");
@@ -256,37 +300,28 @@ fn a_rust_impl_item_is_reached_only_through_self_or_a_path() {
 // a method never answers, and the token after another receiver's `.` is no use at all.
 #[test]
 fn a_rust_macro_reaches_a_method_only_through_self_or_a_path() {
-    let src = "struct S { v: u32 }\nimpl S {\n    fn a(&self) -> bool {\n        let b = 1;\n        \
+    assert_bindings_of(
+        "rust",
+        "struct S { v: u32 }\nimpl S {\n    fn a(&self) -> bool {\n        let b = 1;\n        \
                assert!(self.b());\n        assert!(b > 0);\n        format!(\"{}\", Self::c()).is_empty()\n    \
                }\n    fn b(&self) -> bool { self.v > 0 }\n    fn c() -> u32 { 3 }\n    \
                fn d(&self, other: &S) -> bool {\n        assert!(c > 0);\n        let b = 2;\n        \
-               assert!(other.b());\n        true\n    }\n}\n";
-    let (flat, i) = index(Registry::new().language("rust").unwrap(), src);
-    let found: Vec<_> = pairs(&flat, i.bindings(), src)
-        .into_iter()
-        .filter(|((n, _), _)| n == "b" || n == "c")
-        .collect();
-    let bind = |n: &str, r, d| ((n.to_owned(), r), (n.to_owned(), d));
-    assert_eq!(found, [bind("b", 5, 9), bind("b", 6, 4), bind("c", 7, 10)]);
+               assert!(other.b());\n        true\n    }\n}\n",
+        &[("b", 5, 9), ("b", 6, 4), ("c", 7, 10)],
+    );
 }
 
 // A turbofish call reads as the plain call does: `self.get::<T>()` and `Self::make::<T>()`
 // reach the methods, never a same-named local.
 #[test]
 fn a_rust_turbofish_call_reaches_the_method() {
-    let src = "struct S;\nimpl S {\n    fn a(&self) -> u32 {\n        let get = 0;\n        \
+    assert_bindings_of(
+        "rust",
+        "struct S;\nimpl S {\n    fn a(&self) -> u32 {\n        let get = 0;\n        \
                self.get::<u32>() + Self::make::<u32>() + get\n    }\n    \
                fn get<T: Default>(&self) -> T { T::default() }\n    \
-               fn make<T: Default>() -> T { T::default() }\n}\n";
-    let (flat, i) = index(Registry::new().language("rust").unwrap(), src);
-    let found: Vec<_> = pairs(&flat, i.bindings(), src)
-        .into_iter()
-        .filter(|((n, _), _)| n == "get" || n == "make")
-        .collect();
-    let bind = |n: &str, r, d| ((n.to_owned(), r), (n.to_owned(), d));
-    assert_eq!(
-        found,
-        [bind("get", 5, 7), bind("make", 5, 8), bind("get", 5, 4)]
+               fn make<T: Default>() -> T { T::default() }\n}\n",
+        &[("get", 5, 7), ("make", 5, 8), ("get", 5, 4)],
     );
 }
 
@@ -294,41 +329,44 @@ fn a_rust_turbofish_call_reaches_the_method() {
 // methods reading them: `name: x` and the shorthand `name` both bind the field.
 #[test]
 fn a_rust_struct_expression_binds_the_fields_it_names() {
-    let src = "struct S { a: u8, b: u8 }\nimpl S {\n    fn new(a: u8, x: u8) -> Self {\n        \
-               Self { a, b: x }\n    }\n    fn sum(&self) -> u8 { self.a + self.b }\n}\n";
-    let (flat, i) = index(Registry::new().language("rust").unwrap(), src);
-    let found = pairs(&flat, i.bindings(), src);
-    let bind = |n: &str, r, d| ((n.to_owned(), r), (n.to_owned(), d));
-    assert!(found.contains(&bind("a", 4, 1)), "{found:?}");
-    assert!(found.contains(&bind("b", 4, 1)), "{found:?}");
+    assert_binds(
+        "rust",
+        "struct S { a: u8, b: u8 }\nimpl S {\n    fn new(a: u8, x: u8) -> Self {\n        \
+               Self { a, b: x }\n    }\n    fn sum(&self) -> u8 { self.a + self.b }\n}\n",
+        &[("a", 4, 1), ("b", 4, 1)],
+        &[],
+    );
 }
 
 // A Rust `let` binds from the end of its statement to the end of its block: a call written
 // before it, inside its initializer, or outside its block names the enclosing definition.
 #[test]
 fn a_rust_let_binds_only_after_its_statement_within_its_block() {
-    let src = "fn explain(xs: &[u32]) {\n    sites(xs);\n    let ours = |e: &u32| {\n        \
+    assert_binds(
+        "rust",
+        "fn explain(xs: &[u32]) {\n    sites(xs);\n    let ours = |e: &u32| {\n        \
                let mut sites = xs.iter();\n        sites.any(|l| l == e)\n    };\n    \
                let granularity = granularity(ours);\n    granularity.len();\n}\n\
-               fn sites(xs: &[u32]) {}\nfn granularity(f: u8) {}\n";
-    let (flat, i) = index(Registry::new().language("rust").unwrap(), src);
-    let found = pairs(&flat, i.bindings(), src);
-    let bind = |n: &str, r, d| ((n.to_owned(), r), (n.to_owned(), d));
-    assert!(found.contains(&bind("sites", 2, 10)), "{found:?}");
-    assert!(found.contains(&bind("sites", 5, 4)), "{found:?}");
-    assert!(found.contains(&bind("granularity", 7, 11)), "{found:?}");
-    assert!(found.contains(&bind("granularity", 8, 7)), "{found:?}");
+               fn sites(xs: &[u32]) {}\nfn granularity(f: u8) {}\n",
+        &[
+            ("sites", 2, 10),
+            ("sites", 5, 4),
+            ("granularity", 7, 11),
+            ("granularity", 8, 7),
+        ],
+        &[],
+    );
 }
 
 // A shadowing `let` takes over from its statement on: uses before it read the first.
 #[test]
 fn a_rust_shadowing_let_binds_the_uses_after_it() {
-    let src = "fn f() {\n    let x = 1;\n    let x = x + 1;\n    x;\n}\n";
-    let (flat, i) = index(Registry::new().language("rust").unwrap(), src);
-    let found = pairs(&flat, i.bindings(), src);
-    let bind = |r, d| (("x".to_owned(), r), ("x".to_owned(), d));
-    assert!(found.contains(&bind(3, 2)), "{found:?}");
-    assert!(found.contains(&bind(4, 3)), "{found:?}");
+    assert_binds(
+        "rust",
+        "fn f() {\n    let x = 1;\n    let x = x + 1;\n    x;\n}\n",
+        &[("x", 3, 2), ("x", 4, 3)],
+        &[],
+    );
 }
 
 // Where a local binds from its declaration on, within its block, a same-named call before
@@ -502,7 +540,6 @@ fn a_python_class_body_name_is_reached_only_through_an_attribute() {
                x = K\n";
     let (flat, i) = index(Registry::new().language("python").unwrap(), src);
     let found = pairs(&flat, i.bindings(), src);
-    let bind = |n: &str, r, d| ((n.to_owned(), r), (n.to_owned(), d));
     let want = [
         bind("name", 5, 1),
         bind("name", 8, 4),
@@ -529,7 +566,6 @@ fn a_python_method_header_reads_the_class_body() {
         .into_iter()
         .filter(|((n, _), _)| ["DEFAULT", "Kind", "name"].contains(&n.as_str()))
         .collect();
-    let bind = |n: &str, r, d| ((n.to_owned(), r), (n.to_owned(), d));
     let want = [
         bind("DEFAULT", 10, 5),
         bind("Kind", 10, 6),
@@ -549,7 +585,6 @@ fn a_rust_inline_mod_defines_its_items() {
         "mod m {\n    const K: u8 = 1;\n    fn f() -> u8 { K }\n    fn g() -> u8 { f() }\n}\n";
     let (flat, i) = index(Registry::new().language("rust").unwrap(), src);
     let found = pairs(&flat, i.bindings(), src);
-    let bind = |n: &str, r, d| ((n.to_owned(), r), (n.to_owned(), d));
     assert_eq!(found, [bind("K", 3, 2), bind("f", 4, 3)]);
 }
 
@@ -581,7 +616,6 @@ fn an_ecmascript_member_is_reached_only_through_a_property() {
             .into_iter()
             .filter(|((n, _), _)| ["regex", "width", "g", "h"].contains(&n.as_str()))
             .collect();
-        let bind = |n: &str, r, d| ((n.to_owned(), r), (n.to_owned(), d));
         let want = [
             bind("regex", 4, 1),
             bind("regex", 6, 4),
@@ -603,30 +637,26 @@ fn an_ecmascript_member_is_reached_only_through_a_property() {
 // catches the call. A field stays a variable, reached bare or through `this`.
 #[test]
 fn a_java_method_is_reached_only_by_a_call_or_method_reference() {
-    let src = "class S {\n  int width;\n  int size() { return 0; }\n  S other() { return this; }\n  \
+    assert_bindings_of(
+        "java",
+        "class S {\n  int width;\n  int size() { return 0; }\n  S other() { return this; }\n  \
                int f() {\n    int size = this.size() + size();\n    Runnable r = () -> size();\n    \
                IntSupplier s = this::size;\n    int g = this.<Integer>size() + other().size() + S.this.size();\n    \
-               int width = this.width;\n    return size + width + g;\n  }\n}\n";
-    let (flat, i) = index(Registry::new().language("java").unwrap(), src);
-    let found: Vec<_> = pairs(&flat, i.bindings(), src)
-        .into_iter()
-        .filter(|((n, _), _)| ["size", "width", "other"].contains(&n.as_str()))
-        .collect();
-    let bind = |n: &str, r, d| ((n.to_owned(), r), (n.to_owned(), d));
-    let want = [
-        bind("size", 6, 3),
-        bind("size", 6, 3),
-        bind("size", 7, 3),
-        bind("size", 8, 3),
-        bind("size", 9, 3),
-        bind("other", 9, 4),
-        bind("size", 9, 3),
-        bind("size", 9, 3),
-        bind("width", 10, 2),
-        bind("size", 11, 6),
-        bind("width", 11, 10),
-    ];
-    assert_eq!(found, want);
+               int width = this.width;\n    return size + width + g;\n  }\n}\n",
+        &[
+            ("size", 6, 3),
+            ("size", 6, 3),
+            ("size", 7, 3),
+            ("size", 8, 3),
+            ("size", 9, 3),
+            ("other", 9, 4),
+            ("size", 9, 3),
+            ("size", 9, 3),
+            ("width", 10, 2),
+            ("size", 11, 6),
+            ("width", 11, 10),
+        ],
+    );
 }
 
 // A Go method is reached only through a selector, on any receiver, however the selector is
@@ -634,26 +664,22 @@ fn a_java_method_is_reached_only_by_a_call_or_method_reference() {
 // operand. A bare name reaches a function, never a method.
 #[test]
 fn a_go_method_is_reached_only_through_a_selector() {
-    let src = "package m\nfunc size() int { return 0 }\ntype S struct{}\nfunc (s S) size() int { return size() }\n\
+    assert_bindings_of(
+        "go",
+        "package m\nfunc size() int { return 0 }\ntype S struct{}\nfunc (s S) size() int { return size() }\n\
                func (s S) self() S { return s }\nfunc (s S) f() int {\n\tsize := s.size() + s.self().size()\n\
                \tg := func() int { return s.size() }\n\th := s.size\n\tk := S.size\n\
-               \treturn size + g() + h() + k(s) + Map[int](s.size)\n}\n";
-    let (flat, i) = index(Registry::new().language("go").unwrap(), src);
-    let found: Vec<_> = pairs(&flat, i.bindings(), src)
-        .into_iter()
-        .filter(|((n, _), _)| ["size", "self"].contains(&n.as_str()))
-        .collect();
-    let bind = |n: &str, r, d| ((n.to_owned(), r), (n.to_owned(), d));
-    let want = [
-        bind("size", 4, 2),
-        bind("size", 7, 4),
-        bind("self", 7, 5),
-        bind("size", 7, 4),
-        bind("size", 8, 4),
-        bind("size", 9, 4),
-        bind("size", 10, 4),
-        bind("size", 11, 7),
-        bind("size", 11, 4),
-    ];
-    assert_eq!(found, want);
+               \treturn size + g() + h() + k(s) + Map[int](s.size)\n}\n",
+        &[
+            ("size", 4, 2),
+            ("size", 7, 4),
+            ("self", 7, 5),
+            ("size", 7, 4),
+            ("size", 8, 4),
+            ("size", 9, 4),
+            ("size", 10, 4),
+            ("size", 11, 7),
+            ("size", 11, 4),
+        ],
+    );
 }

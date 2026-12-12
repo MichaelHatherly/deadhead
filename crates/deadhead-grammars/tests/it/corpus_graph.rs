@@ -54,6 +54,17 @@ impl Built {
     }
 }
 
+/// The units of `lib` that the first unit of `user` has an edge to, over a corpus of the
+/// two `(path, source)` files, both in `lang`.
+fn linked_units(lang: &str, lib: (&str, &str), user: (&str, &str)) -> Vec<usize> {
+    let g = Built::new(&[(lang, lib.0, lib.1), (lang, user.0, user.1)]);
+    let from = g.unit(user.0, 0);
+    (0..g.graph.units.len())
+        .filter(|&to| g.graph.units[to].file == 0 && g.has_edge(from, to))
+        .map(|to| g.graph.units[to].unit)
+        .collect()
+}
+
 fn approx(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
@@ -107,38 +118,35 @@ fn corpus_graph_resolves_a_python_from_import_across_files() {
 
 #[test]
 fn corpus_graph_honours_a_python_imports_name_list() {
-    let g = Built::new(&[
-        (
+    assert_eq!(
+        linked_units(
             "python",
-            "u.py",
-            "def helper(x):\n    return x\ndef other(y):\n    return y\n",
+            (
+                "u.py",
+                "def helper(x):\n    return x\ndef other(y):\n    return y\n"
+            ),
+            (
+                "m.py",
+                "from .u import helper\ndef use(a):\n    return helper(a) + other(a)\n"
+            ),
         ),
-        (
-            "python",
-            "m.py",
-            "from .u import helper\ndef use(a):\n    return helper(a) + other(a)\n",
-        ),
-    ]);
-    let use_ = g.unit("m.py", 0);
-    assert!(g.has_edge(use_, g.unit("u.py", 0)));
-    assert!(!g.has_edge(use_, g.unit("u.py", 1)));
+        [0]
+    );
 }
 
 #[test]
 fn corpus_graph_resolves_a_javascript_named_import() {
-    let g = Built::new(&[
-        (
+    assert_eq!(
+        linked_units(
             "javascript",
-            "util.js",
-            "export function helper(x) { return x; }\n",
+            ("util.js", "export function helper(x) { return x; }\n"),
+            (
+                "main.js",
+                "import { helper } from './util';\nfunction use(a) { return helper(a); }\n"
+            ),
         ),
-        (
-            "javascript",
-            "main.js",
-            "import { helper } from './util';\nfunction use(a) { return helper(a); }\n",
-        ),
-    ]);
-    assert!(g.has_edge(g.unit("main.js", 0), g.unit("util.js", 0)));
+        [0]
+    );
 }
 
 // A call to a function bound to a `const` reaches the arrow's unit, from a function and
@@ -167,82 +175,84 @@ fn corpus_graph_resolves_a_call_to_an_arrow_function_const() {
 
 #[test]
 fn corpus_graph_hides_a_javascript_name_that_is_not_exported() {
-    let g = Built::new(&[
-        (
+    assert_eq!(
+        linked_units(
             "javascript",
-            "u.js",
-            "export function helper(x) { return x; }\nfunction secret(y) { return y; }\n",
+            (
+                "u.js",
+                "export function helper(x) { return x; }\nfunction secret(y) { return y; }\n"
+            ),
+            (
+                "m.js",
+                "import { helper, secret } from './u';\nfunction use(a) { return helper(a) + secret(a); }\n"
+            ),
         ),
-        (
-            "javascript",
-            "m.js",
-            "import { helper, secret } from './u';\nfunction use(a) { return helper(a) + secret(a); }\n",
-        ),
-    ]);
-    let use_ = g.unit("m.js", 0);
-    assert!(g.has_edge(use_, g.unit("u.js", 0)));
-    assert!(!g.has_edge(use_, g.unit("u.js", 1)));
+        [0]
+    );
 }
 
 #[test]
 fn corpus_graph_keeps_a_javascript_default_import_from_importing_names() {
-    let g = Built::new(&[
-        (
-            "javascript",
-            "u.js",
-            "export function helper(x) { return x; }\nexport default function () {}\n",
-        ),
-        (
-            "javascript",
-            "m.js",
-            "import thing from './u';\nfunction use(a) { return helper(a); }\n",
-        ),
-    ]);
     // A default import binds the default export; its empty name set is no wildcard.
-    assert!(!g.has_edge(g.unit("m.js", 0), g.unit("u.js", 0)));
+    assert!(
+        !linked_units(
+            "javascript",
+            (
+                "u.js",
+                "export function helper(x) { return x; }\nexport default function () {}\n"
+            ),
+            (
+                "m.js",
+                "import thing from './u';\nfunction use(a) { return helper(a); }\n"
+            ),
+        )
+        .contains(&0)
+    );
 }
 
 #[test]
 fn corpus_graph_resolves_a_c_include_splice() {
-    let g = Built::new(&[
-        ("c", "a.h", "int helper(int x) { return x; }\n"),
-        (
+    assert_eq!(
+        linked_units(
             "c",
-            "b.c",
-            "#include \"a.h\"\nint use(int a) { return helper(a); }\n",
+            ("a.h", "int helper(int x) { return x; }\n"),
+            (
+                "b.c",
+                "#include \"a.h\"\nint use(int a) { return helper(a); }\n"
+            ),
         ),
-    ]);
-    assert!(g.has_edge(g.unit("b.c", 0), g.unit("a.h", 0)));
+        [0]
+    );
 }
 
 #[test]
 fn corpus_graph_resolves_a_ruby_require_relative_splice() {
-    let g = Built::new(&[
-        ("ruby", "helper.rb", "def helper(x)\n  x\nend\n"),
-        (
+    assert_eq!(
+        linked_units(
             "ruby",
-            "main.rb",
-            "require_relative 'helper'\ndef use(a)\n  helper(a)\nend\n",
+            ("helper.rb", "def helper(x)\n  x\nend\n"),
+            (
+                "main.rb",
+                "require_relative 'helper'\ndef use(a)\n  helper(a)\nend\n"
+            ),
         ),
-    ]);
-    assert!(g.has_edge(g.unit("main.rb", 0), g.unit("helper.rb", 0)));
+        [0]
+    );
 }
 
 #[test]
 fn corpus_graph_shares_names_within_a_go_package_directory() {
-    let g = Built::new(&[
-        (
+    assert_eq!(
+        linked_units(
             "go",
-            "m/a.go",
-            "package m\nfunc Helper(x int) int { return x }\n",
+            ("m/a.go", "package m\nfunc Helper(x int) int { return x }\n"),
+            (
+                "m/b.go",
+                "package m\nfunc Use(a int) int { return Helper(a) }\n"
+            ),
         ),
-        (
-            "go",
-            "m/b.go",
-            "package m\nfunc Use(a int) int { return Helper(a) }\n",
-        ),
-    ]);
-    assert!(g.has_edge(g.unit("m/b.go", 0), g.unit("m/a.go", 0)));
+        [0]
+    );
 }
 
 #[test]
