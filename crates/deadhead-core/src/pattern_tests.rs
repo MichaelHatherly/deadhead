@@ -20,9 +20,9 @@ use regex::Regex;
 use crate::analyze::{AnalyzeError, compile, declined_patterns};
 use crate::config::{Config, resolve_profiles};
 use crate::corpus::slash_separated;
-use crate::digest::{CompiledLanguage, digest_file};
+use crate::digest::{CompiledLanguage, ScanRules, digest_file};
 use crate::flat_tree::FlatTree;
-use crate::patterns::build_pattern_queries;
+use crate::patterns::{PatternCx, build_pattern_queries};
 use crate::predicates::PredicateRegistry;
 use crate::profile::{GrammarSource, LanguageProfile};
 use crate::query_index::{ConceptName, QueryIndex};
@@ -114,7 +114,14 @@ pub fn check_patterns(
     let mut compiled = Vec::new();
     for dir in dirs {
         for (path, profile) in fixtures(&dir.join("tests"), &profiles)? {
-            let queries = build_pattern_queries(profile, dirs, config.patterns(), registry)?;
+            let queries = build_pattern_queries(
+                profile,
+                dirs,
+                PatternCx {
+                    specs: config.patterns(),
+                    registry,
+                },
+            )?;
             if !queries.is_empty() {
                 compiled.push((path, compile(profile)?.with_patterns(queries)));
             }
@@ -128,7 +135,7 @@ pub fn check_patterns(
             path: path.clone(),
             error,
         })?;
-        let digest = digest_file(language, &[], &[], path, &bytes, 0)?;
+        let digest = digest_file(language, ScanRules::default(), path, &bytes)?;
         failures.extend(
             check_fixture(path, digest.tree(), digest.index(), digest.source())
                 .into_iter()

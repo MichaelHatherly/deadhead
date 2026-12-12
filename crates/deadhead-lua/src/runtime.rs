@@ -410,7 +410,7 @@ impl Drop for Runtime {
 mod tests {
     use std::path::Path;
 
-    use deadhead_core::{CompiledLanguage, GrammarSource, digest_file};
+    use deadhead_core::{CompiledLanguage, GrammarSource, ScanRules, digest_file};
     use deadhead_grammars::Registry;
 
     use super::{FileRun, Marshal, with_runtime};
@@ -428,7 +428,13 @@ mod tests {
         let profile = Registry::new().language("julia").unwrap().clone();
         let past = u16::try_from(profile.language.node_kind_count()).unwrap();
         let compiled = CompiledLanguage::new(profile).unwrap();
-        let digest = digest_file(&compiled, &[], &[], Path::new("f.jl"), b"f(x) = x\n", 0).unwrap();
+        let digest = digest_file(
+            &compiled,
+            ScanRules::default(),
+            Path::new("f.jl"),
+            b"f(x) = x\n",
+        )
+        .unwrap();
         let view = digest.view();
         let script = Script::new("kind.lua", KIND);
         for bad in [past, u16::MAX - 1] {

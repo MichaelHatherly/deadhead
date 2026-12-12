@@ -13,7 +13,7 @@ use crate::support::{self, digests};
 use deadhead_core::{
     AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, CorpusCx, CorpusPass,
     DEFAULT_MIN_SIZE, DEFAULT_THRESHOLD, ExactClones, Finding, FindingKind, Findings,
-    GrammarSource, LineRange, Location, NearSettings, Overrides, PairCache, analyze,
+    GrammarSource, LineRange, Location, NearSettings, Overrides, PairCache, ScanRules, analyze,
     clone_similarity, clone_units, cluster_duplicates, cluster_near_duplicates, digest_file,
     errors, pair_similarity, unit_floor,
 };
@@ -581,7 +581,7 @@ fn digest_tree(dir: &Path) -> Vec<deadhead_core::FileDigest> {
         .iter()
         .map(|p| {
             let lang = support::queries::compiled(registry.for_path(p).unwrap().clone());
-            digest_file(lang, &[], &[], p, &fs::read(p).unwrap(), 0).unwrap()
+            digest_file(lang, ScanRules::default(), p, &fs::read(p).unwrap()).unwrap()
         })
         .collect()
 }
@@ -1063,4 +1063,49 @@ fn unit_floor_reads_a_body_that_is_a_function() {
         unit_floor(&view, unit.node(), 10)
     };
     assert_eq!(floor("add"), floor("id"));
+}
+
+const DESCRIBE_RS: &str = "fn describe(x: u32) -> u32 {\n    if x > 10 {\n        emit(MSG, x);\n        return x - 10;\n    }\n    emit(\"fine\", x);\n    x\n}\n";
+
+// A literal's value drops out of a clone, escapes included: the copies differ only in how
+// many lines their message spans.
+#[test]
+fn a_string_literal_hashes_alike_whatever_its_escapes() {
+    let one_line = DESCRIBE_RS.replace("MSG", "\"over the limit\"");
+    let three_lines = DESCRIBE_RS.replace("MSG", "\"over\\nthe\\nlimit\"");
+    let hit = only(duplicates_between(&[
+        ("a.rs", one_line.as_str()),
+        ("b.rs", three_lines.as_str()),
+    ]));
+    assert_eq!(sorted(&hit, |l| &l.file).len(), 2, "{hit:?}");
+}
+
+// A literal is one node however much text it holds, so a call passing a long message is
+// as small as one passing a short one, and stays under the floor.
+#[test]
+fn a_long_string_literal_does_not_grow_a_clone_past_the_floor() {
+    let call = |msg: &str| format!("fn check_all() {{\n    check({msg});\n}}\n");
+    let a = call("\"a\\nb\\nc\\nd\\ne\\nf\\ng\\nh\\ni\\nj\\nk\"");
+    let b = call("\"l\\nm\\nn\\no\\np\\nq\\nr\\ns\\nt\\nu\\nv\"");
+    assert_none(&duplicates_between(&[
+        ("a.rs", a.as_str()),
+        ("b.rs", b.as_str()),
+    ]));
+}
+
+// An interpolation is code inside the literal, so copies interpolating different
+// expressions stay apart.
+#[test]
+fn an_interpolation_keeps_its_code_in_a_clone() {
+    let describe = |inner: &str| {
+        format!(
+            "def describe(x):\n    if x > 10:\n        emit(f\"over {{{inner}}}\", x)\n        return x - 10\n    emit(\"fine\", x)\n    return x\n"
+        )
+    };
+    let a = describe("x");
+    let b = describe("limit(x, 10) * scale(x)");
+    assert_none(&duplicates_between(&[
+        ("a.py", a.as_str()),
+        ("b.py", b.as_str()),
+    ]));
 }

@@ -7,14 +7,15 @@ use std::sync::Arc;
 
 use deadhead_core::{
     AnalyzeRequest, Band, CompiledLanguage, ConceptName, Config, ConfigChoice, DigestError, Hosted,
-    Measure, NodeId, Rule, RuleError, RuleKind, ScriptHost, ScriptSpec, ScriptStage, UnitScope,
-    analyze, digest_file,
+    Measure, NodeId, Rule, RuleError, RuleKind, ScanRules, ScriptHost, ScriptSpec, ScriptStage,
+    UnitScope, analyze, digest_file,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::{LuaHost, LuaRule, Trust, TrustStore};
 use tempfile::TempDir;
 
-use crate::support::{self, assert_contains};
+use crate::support;
+use deadhead_testkit::assert_contains;
 
 const SRC: &str = "x = 1\n# BUG here\nfunction f(a)\n    a + 1\nend\ng(b) = b\n";
 
@@ -42,11 +43,9 @@ fn measure(rule: LuaRule) -> Result<Measure, DigestError> {
     let rules: Vec<Arc<dyn Rule>> = vec![Arc::new(rule)];
     digest_file(
         &julia(),
-        &rules,
-        &[],
+        ScanRules::measuring(&rules),
         Path::new("src/m.jl"),
         SRC.as_bytes(),
-        0,
     )
     .map(|d| d.measures()[0].clone())
 }
@@ -76,7 +75,13 @@ end
 return M
 ",
     );
-    let d = digest_file(&julia(), &[], &[], Path::new("m.jl"), SRC.as_bytes(), 0).unwrap();
+    let d = digest_file(
+        &julia(),
+        ScanRules::default(),
+        Path::new("m.jl"),
+        SRC.as_bytes(),
+    )
+    .unwrap();
     let view = d.view();
     let expected: Vec<usize> = view
         .units()
@@ -128,7 +133,13 @@ end
 return M
 "#,
     );
-    let d = digest_file(&julia(), &[], &[], Path::new("m.jl"), SRC.as_bytes(), 0).unwrap();
+    let d = digest_file(
+        &julia(),
+        ScanRules::default(),
+        Path::new("m.jl"),
+        SRC.as_bytes(),
+    )
+    .unwrap();
     let view = d.view();
     let expected: Vec<NodeId> = view.index[ConceptName::Comment]
         .nodes()
@@ -234,11 +245,9 @@ end }
 fn hit_count(rules: &[Arc<dyn Rule>], at: usize) -> usize {
     let digest = digest_file(
         &julia(),
-        rules,
-        &[],
+        ScanRules::measuring(rules),
         Path::new("src/m.jl"),
         SRC.as_bytes(),
-        0,
     )
     .unwrap();
     match &digest.measures()[at] {

@@ -10,3 +10,6 @@
   (jsx_opening_element name: (member_expression property: (property_identifier) @callee))
   (jsx_self_closing_element name: (member_expression property: (property_identifier) @callee))]
  (#match? @callee "^[A-Z]"))
+
+; A string's literal text, which a clone reads as part of the one literal node.
+(html_character_reference) @literal_text

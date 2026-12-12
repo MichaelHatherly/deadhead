@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use deadhead_core::{
     Analysis, AnalyzeRequest, Band, CompiledLanguage, Config, ConfigChoice, CorpusCx, FileDigest,
-    GrammarSource, Measure, PassReading, PassSite, Rule, RuleKind, ScriptPass, ScriptStage,
-    analyze, builtin_rules, digest_file, floor_keys, high_floor, line_of, ratchet,
+    GrammarSource, Measure, PassReading, PassSite, Rule, RuleKind, ScanRules, ScriptPass,
+    ScriptStage, analyze, builtin_rules, digest_file, floor_keys, high_floor, line_of, ratchet,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::{LuaHost, LuaPass, Script, Trust, TrustStore, call_corpus};
@@ -53,7 +53,15 @@ fn core_corpus() -> (Vec<FileDigest>, Vec<Arc<dyn Rule>>) {
     paths.sort();
     let files = paths
         .iter()
-        .map(|p| digest_file(&language, &rules, &[], p, &fs::read(p).unwrap(), 0).unwrap())
+        .map(|p| {
+            digest_file(
+                &language,
+                ScanRules::measuring(&rules),
+                p,
+                &fs::read(p).unwrap(),
+            )
+            .unwrap()
+        })
         .collect();
     (files, rules)
 }

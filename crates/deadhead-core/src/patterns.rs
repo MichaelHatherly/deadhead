@@ -19,11 +19,11 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tree_sitter::{
     CaptureQuantifier, Language, Query, QueryCursor, QueryError, QueryErrorKind, QueryMatch,
-    StreamingIterator, Tree,
+    StreamingIterator,
 };
 
 use crate::config::{BandPair, Config, ConfigError, ConfigSources, repo_config_dir};
-use crate::flat_tree::{FlatTree, NodeId};
+use crate::flat_tree::{FlatTree, NodeId, ParsedFile};
 use crate::fragments::{
     ExpandedQuery, check_fragment_names, collect_fragments, expand_fragments, line_at_offset,
 };
@@ -168,19 +168,27 @@ impl PatternQuery {
     }
 }
 
+/// What a pattern query compiles against: the `[patterns.<name>]` declarations its
+/// captures must name, and the predicates its patterns may call.
+#[derive(Clone, Copy)]
+pub struct PatternCx<'a> {
+    pub specs: &'a [PatternSpec],
+    pub registry: &'a PredicateRegistry,
+}
+
 /// Compiles one `<lang>.patterns.scm`, reporting a malformed query as a [`ConfigError`]
 /// naming `path` and the line, or the fragment an error falls inside.
 ///
 /// Fragments are expanded first. Every predicate the text calls must be one tree-sitter
-/// evaluates or `registry` holds: an unknown one would otherwise reject every match, and a
+/// evaluates or `cx.registry` holds: an unknown one would otherwise reject every match, and a
 /// rule using it would read as clean code.
 pub fn compile_pattern_query(
     language: &Language,
     source: &str,
     path: &Path,
-    specs: &[PatternSpec],
-    registry: &PredicateRegistry,
+    cx: PatternCx<'_>,
 ) -> Result<PatternQuery, ConfigError> {
+    let PatternCx { specs, registry } = cx;
     check_fragment_names(&collect_fragments(source, path)?, specs, path)?;
     let expanded = expand_fragments(source, path)?;
     check_predicates(expanded.text(), path, registry)?;
@@ -332,8 +340,7 @@ pub fn check_declared_rules(
 pub fn build_pattern_queries(
     profile: &LanguageProfile,
     dirs: &[PathBuf],
-    specs: &[PatternSpec],
-    registry: &PredicateRegistry,
+    cx: PatternCx<'_>,
 ) -> Result<Vec<PatternQuery>, ConfigError> {
     let mut found = Vec::new();
     for dir in dirs {
@@ -344,8 +351,8 @@ pub fn build_pattern_queries(
         let source = fs::read_to_string(&path).map_err(|e| {
             ConfigError::new(format!("cannot read pattern query {}: {e}", path.display()))
         })?;
-        let query = compile_pattern_query(&profile.language, &source, &path, specs, registry)?;
-        check_declared_rules(&query, specs, &path)?;
+        let query = compile_pattern_query(&profile.language, &source, &path, cx)?;
+        check_declared_rules(&query, cx.specs, &path)?;
         found.push(query);
     }
     // Backwards, so each query learns what the higher-priority locations already claim.
@@ -373,7 +380,11 @@ impl PatternSource {
         if self.specs.is_empty() {
             return Ok(Vec::new());
         }
-        build_pattern_queries(profile, &self.dirs, &self.specs, &self.registry)
+        let cx = PatternCx {
+            specs: &self.specs,
+            registry: &self.registry,
+        };
+        build_pattern_queries(profile, &self.dirs, cx)
     }
 }
 
@@ -433,18 +444,17 @@ impl PatternIndex {
     }
 }
 
-/// Runs every query over `tree` and buckets each capture by rule, skipping the rules a
+/// Runs every query over `file` and buckets each capture by rule, skipping the rules a
 /// higher-priority location declares and those a declined predicate leaves out. Several
 /// patterns sharing a capture name accumulate into one bucket, which is how one rule
 /// carries several shapes. `index` is the file's concept index, which a predicate may read;
 /// a predicate that fails fails the indexing.
 pub fn index_patterns(
-    tree: &Tree,
-    flat: &FlatTree,
+    file: ParsedFile<'_>,
     index: Option<&QueryIndex>,
     queries: &[PatternQuery],
-    source: &str,
 ) -> Result<PatternIndex, PredicateError> {
+    let ParsedFile { tree, flat, source } = file;
     let mut buckets: BTreeMap<String, PatternBucket> = BTreeMap::new();
     let mut cursor = QueryCursor::new();
     let file = index.map(|index| FileRun {

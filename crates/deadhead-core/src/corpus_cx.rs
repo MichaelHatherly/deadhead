@@ -350,7 +350,7 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    use crate::digest::{CompiledLanguage, digest_file};
+    use crate::digest::{CompiledLanguage, ScanRules, digest_file};
     use crate::profile::LanguageProfile;
 
     fn julia_digest(path: &str, source: &str) -> FileDigest {
@@ -367,7 +367,13 @@ mod tests {
             "../../deadhead-grammars/queries/julia.imports.scm"
         ));
         let language = CompiledLanguage::new(profile).unwrap();
-        digest_file(&language, &[], &[], Path::new(path), source.as_bytes(), 0).unwrap()
+        digest_file(
+            &language,
+            ScanRules::default(),
+            Path::new(path),
+            source.as_bytes(),
+        )
+        .unwrap()
     }
 
     // The corpus resolution is built when a pass first asks for it, then shared.

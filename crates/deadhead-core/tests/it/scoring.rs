@@ -1,9 +1,17 @@
 use std::collections::BTreeMap;
 
 use deadhead_core::{
-    Band, Directive, DirectiveScope, Location, Scored, Withheld, directory_findings, fires,
-    scored_findings, two_scores,
+    Band, Directive, DirectiveScope, Location, Reading, Scored, Withheld, directory_findings,
+    fires, scored_findings, two_scores,
 };
+
+fn reading(band: (usize, usize), min_files: usize) -> Reading {
+    Reading {
+        band,
+        cut: 0.95,
+        min_files,
+    }
+}
 
 fn at(file: &str, line: usize) -> Vec<Location> {
     vec![Location::new(file, line, "")]
@@ -42,7 +50,7 @@ fn scored_findings_emit_on_either_score_sorted_by_value() {
             locations: at(&format!("f{v:02}.jl"), 1),
         })
         .collect();
-    let out = scored_findings("scattered", scored, (20, 30), 0.95, 10, 1).findings;
+    let out = scored_findings("scattered", scored, &reading((20, 30), 10), 1).findings;
     let values: Vec<_> = out.iter().map(|f| f.value).collect();
     // 20 is at p100 and in the warn band; 19 is at p95 and fires on its rank alone.
     assert_eq!(values, [Some(20), Some(19)]);
@@ -68,7 +76,7 @@ fn a_thin_corpus_is_read_on_the_band_alone() {
             locations: at("b.jl", 1),
         },
     ];
-    let out = scored_findings("scattered", scored, (5, 9), 0.95, 3, 1).findings;
+    let out = scored_findings("scattered", scored, &reading((5, 9), 3), 1).findings;
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].percentile, None);
 }
@@ -85,7 +93,7 @@ fn below_min_reported_counts_toward_the_rank_but_never_emits() {
             locations: at(&format!("{k}.jl"), 1),
         })
         .collect();
-    let out = scored_findings("split_audience", scored, (9, 10), 0.95, 1, 2).findings;
+    let out = scored_findings("split_audience", scored, &reading((9, 10), 1), 2).findings;
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].value, Some(2));
     assert_eq!(out[0].percentile, Some(1.0));
@@ -102,7 +110,7 @@ fn a_directive_at_the_anchor_suppresses() {
         value: 9,
         locations: at("a.jl", 4),
     }];
-    let out = scored_findings("scattered", scored, (5, 9), 0.95, 1, 1).findings;
+    let out = scored_findings("scattered", scored, &reading((5, 9), 1), 1).findings;
     assert!(out[0].suppressed);
 }
 
@@ -121,8 +129,13 @@ fn directory_findings_read_directives_by_anchor_path() {
         (7, at("src/a/x.jl", 1)),
         (7, at("src/a/w.jl", 1)),
     ];
-    let out =
-        directory_findings("incoherent_package", scored, &directives, (5, 8), 0.95, 4).findings;
+    let out = directory_findings(
+        "incoherent_package",
+        scored,
+        &directives,
+        &reading((5, 8), 4),
+    )
+    .findings;
     let sites: Vec<_> = out
         .iter()
         .map(|f| (f.locations[0].file.as_str(), f.suppressed))
@@ -146,7 +159,7 @@ fn readings(values: &[usize]) -> Vec<Scored<'static>> {
 // Nine files that all read 1: each sits at p100, so a rank would report the whole corpus.
 #[test]
 fn a_corpus_pass_tied_at_one_is_read_on_the_band_alone() {
-    let out = scored_findings("scattered", readings(&[1; 9]), (5, 9), 0.95, 5, 1);
+    let out = scored_findings("scattered", readings(&[1; 9]), &reading((5, 9), 5), 1);
     assert!(out.findings.is_empty(), "{out:?}");
     let withheld = out.withheld.expect("a tied rank is withheld");
     assert_eq!(withheld.cause, Withheld::Tied { low: 9 });
@@ -160,9 +173,7 @@ fn a_corpus_pass_crowded_at_the_cut_is_read_on_the_band_alone() {
     let out = scored_findings(
         "scattered",
         readings(&[1, 5, 5, 5, 5, 5]),
-        (5, 9),
-        0.95,
-        5,
+        &reading((5, 9), 5),
         1,
     );
     assert_eq!(out.findings.len(), 5);

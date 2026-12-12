@@ -813,6 +813,12 @@ bash-it's `_tmux` reads 38 where it read 49, one less for each of its eleven `*)
 clap's `gen_updater` 12 where it read 16, one less for each `_ =>`. jackson-core's count rose
 from 341 to 397 as its percentile cut fell to 7.
 
+A Rust `match` must be exhaustive, so it has a default whatever its last arm says. One that
+ends in a binding such as `n =>` or a variant such as `None =>` still counted every arm, so
+`match x { Some(v) => v, None => 0 }` read 3 where the `if let ... else` it replaces read 2.
+The port tags every arm after the first, N-1 decisions for N arms. On clap `cyclomatic` fell
+from 214 to 203.
+
 ## `parameter_count` reads the definition's own list
 
 Dendro.jl's `parameter_count` reads the first parameter list in a definition, and in four
@@ -1017,6 +1023,21 @@ block, so it reports `empty_body`. The port tags the trait bounds and `where` cl
 Rust function taking no arguments `@init`, as it tags a constructor's initializer list, and
 the rule skips its body. A function taking arguments, or carrying no bounds, still reports.
 No count moved on the twelve corpora.
+
+## A string literal is one node to clone detection
+
+Dendro.jl folds every named node into a subtree's hash and size, and most grammars parse a
+string's text into named pieces: Rust's `"a\nb"` holds `string_content`, `escape_sequence`
+and `string_content`, while `"ab"` holds one piece and `""` none. Two copies differing only
+in a message's line breaks hashed apart, and a call passing a long multi-line literal grew
+past the clone floor on the literal's escapes alone. The port tags a string's text and
+escapes `@literal_text` and leaves them out of the hash, the size and the near-miss
+sequence, so a literal is one node whatever it holds. An interpolation stays in, since it is
+code. On the twelve corpora `duplicate` moved in nine: axios fell from 238 to 228 and zod
+from 588 to 568, and jackson-core rose from 586 to 602, its new pairs differing only in a
+literal such as `""` against `"alpha"`. A block one literal piece over the floor falls under
+it. `near_duplicate` moved in ten, and `reimplementation`, which reads the same sizes for
+its floor and its size ratio, in eleven.
 
 ## A Python `global` or `nonlocal` assignment rebinds
 

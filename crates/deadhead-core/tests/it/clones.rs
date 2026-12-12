@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use deadhead_core::{
-    CloneUnit, ConceptName, FileDigest, LCS_CAP, LanguageProfile, Location, NodeId, RuleSet,
+    CloneUnit, ConceptName, FileDigest, LCS_CAP, LanguageProfile, Location, NodeId, ScanRules,
     anchor_floor, clone_similarity, digest_file, lcs_length, multiset_overlap, pair_similarity,
     sorted_prefix, unit_floor, unit_subtrees,
 };
@@ -22,11 +22,9 @@ fn julia(src: &str) -> FileDigest {
     ));
     digest_file(
         lang,
-        &RuleSet::new(),
-        &[],
+        ScanRules::default(),
         Path::new("a.jl"),
         src.as_bytes(),
-        0,
     )
     .unwrap()
 }

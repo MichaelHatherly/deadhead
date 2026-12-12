@@ -6,8 +6,10 @@
 
 [(if_expression) (while_expression) (for_expression) (loop_expression)] @decision
 
-; An unguarded `_` arm is the default branch, and no decision; a guarded one still is.
-((match_arm) @decision (#not-match? @decision "^_\\s*=>"))
+; A match is exhaustive, so of its arms one is the default and the rest are decisions,
+; whether the last is `_`, a binding or a variant: every arm after the first is tagged.
+(match_block (match_arm) . (match_arm) @decision)
+(match_block (match_arm) . [(line_comment) (block_comment)]+ . (match_arm) @decision)
 
 ; Cognitive complexity charges a multi-way branch once, at its @multiway construct,
 ; and nothing at the @arm cases cyclomatic counts as @decision paths.
@@ -90,3 +92,6 @@
 ; for certain.
 ((attribute_item) @conditional_attribute
   (#match? @conditional_attribute "^#\\[cfg\\("))
+
+; A string's literal text, which a clone reads as part of the one literal node.
+[(string_content) (escape_sequence)] @literal_text

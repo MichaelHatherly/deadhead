@@ -168,25 +168,28 @@ fn unit_change_view_reads_a_rename_as_one_node() {
     assert!(moved[0].contains("util"), "{out}");
 }
 
-#[test]
-fn change_view_draws_nothing_for_a_renamed_file_whose_references_held() {
-    let base = [
-        ("m.jl", "include(\"b.jl\")\nrun() = helper() + other()\n"),
-        ("b.jl", "helper() = 1\nother() = 2\n"),
-    ];
+/// Asserts the change view at `granularity` draws no arrow when a repository holding `m.jl`
+/// and `b.jl` renames `b.jl` to `c.jl` and rewrites `m.jl` as `renamed_m`.
+fn assert_renaming_b_draws_nothing(m: &str, b: &str, renamed_m: &str, granularity: Granularity) {
     let out = change_after(
-        &base,
+        &[("m.jl", m), ("b.jl", b)],
         |src| {
             fs::rename(src.join("b.jl"), src.join("c.jl")).unwrap();
-            fs::write(
-                src.join("m.jl"),
-                "include(\"c.jl\")\nrun() = helper() + other()\n",
-            )
-            .unwrap();
+            fs::write(src.join("m.jl"), renamed_m).unwrap();
         },
-        Granularity::File,
+        granularity,
     );
     assert!(arrows(&out).is_empty(), "{out}");
+}
+
+#[test]
+fn change_view_draws_nothing_for_a_renamed_file_whose_references_held() {
+    assert_renaming_b_draws_nothing(
+        "include(\"b.jl\")\nrun() = helper() + other()\n",
+        "helper() = 1\nother() = 2\n",
+        "include(\"c.jl\")\nrun() = helper() + other()\n",
+        Granularity::File,
+    );
 }
 
 #[test]
@@ -212,17 +215,10 @@ fn change_view_labels_a_renamed_file_with_its_old_name() {
 
 #[test]
 fn unit_change_view_draws_nothing_for_a_renamed_file_whose_references_held() {
-    let base = [
-        ("m.jl", "include(\"b.jl\")\n"),
-        ("b.jl", "helper() = other()\nother() = 2\n"),
-    ];
-    let out = change_after(
-        &base,
-        |src| {
-            fs::rename(src.join("b.jl"), src.join("c.jl")).unwrap();
-            fs::write(src.join("m.jl"), "include(\"c.jl\")\n").unwrap();
-        },
+    assert_renaming_b_draws_nothing(
+        "include(\"b.jl\")\n",
+        "helper() = other()\nother() = 2\n",
+        "include(\"c.jl\")\n",
         Granularity::Unit,
     );
-    assert!(arrows(&out).is_empty(), "{out}");
 }

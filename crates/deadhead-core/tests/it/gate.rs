@@ -8,6 +8,7 @@ use deadhead_core::{
     Location, Overrides, SkipReason, SkippedFile, analyze, errors, floor_keys, high_floor, ratchet,
 };
 use deadhead_testkit::scan::request;
+use deadhead_testkit::write_files;
 use support::grammars::TestGrammars;
 use support::indexed::padding;
 use support::scripts;
@@ -183,9 +184,7 @@ struct Home(TempDir);
 impl Home {
     fn new() -> Self {
         let dir = TempDir::new().unwrap();
-        for name in ["a.jl", "b.jl", "c.jl"] {
-            fs::write(dir.path().join(name), "").unwrap();
-        }
+        write_files(dir.path(), &[("a.jl", ""), ("b.jl", ""), ("c.jl", "")]);
         Self(dir)
     }
 

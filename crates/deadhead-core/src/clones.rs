@@ -81,7 +81,7 @@ impl SubtreeHashes {
                 .unwrap_or_else(|| name_hash(tree.kind_name(node)));
             let mut s = 1u32;
             for c in tree.named_children(node) {
-                if index.is_function(c) {
+                if index.is_function(c) || index[ConceptName::LiteralText].contains(c) {
                     continue;
                 }
                 h = fold(h, hash[c.index()]);
@@ -155,11 +155,9 @@ pub fn subtree_nodes(view: &FileView<'_>, roots: &[NodeId]) -> Vec<NodeId> {
         while let Some(n) = stack.pop() {
             out.push(n);
             let first = stack.len();
-            stack.extend(
-                view.flat
-                    .named_children(n)
-                    .filter(|&c| !view.index.is_function(c)),
-            );
+            stack.extend(view.flat.named_children(n).filter(|&c| {
+                !view.index.is_function(c) && !view.index[ConceptName::LiteralText].contains(c)
+            }));
             stack[first..].reverse();
         }
     }

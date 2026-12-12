@@ -39,7 +39,9 @@ nullish `??` of JavaScript, TypeScript and PHP, which evaluates its right side o
 the left is null. Optional chaining `?.` is member access and adds nothing.
 
 The default branch of a `switch`, `case` or `match` adds no path, however the language
-spells it: `default:`, `*)`, `else`, or an unguarded `_` arm.
+spells it: `default:`, `*)`, `else`, or an unguarded `_` arm. A Rust `match` is
+exhaustive, so one of its arms is always the default, whether the last is `_`, a binding or
+a variant: `match x { Some(v) => v, None => 0 }` reads 2, as the `if let` it replaces does.
 
 | Kind | Band | Default | Gate floor | Config |
 | --- | --- | --- | --- | --- |
@@ -537,7 +539,7 @@ where a score can move by a few points.
 
 ```console,excerpt
 $ deadhead check --config examples/all-rules.toml --library money=examples/library examples/clones
-examples/clones/invoices.py:11  parse_invoice_header  near_duplicate 86 (high) within one directory
+examples/clones/invoices.py:11  parse_invoice_header  near_duplicate 85 (high) within one directory
     also at examples/clones/quotes.py:11  parse_quote_header
 ```
 

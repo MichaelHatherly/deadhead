@@ -54,155 +54,79 @@ impl GrammarSource for Registry {
     }
 }
 
+/// The bundled query `queries/<name><suffix>.scm`.
+macro_rules! query {
+    ($name:literal $(, $suffix:literal)?) => {
+        include_str!(concat!("../queries/", $name, $($suffix,)? ".scm"))
+    };
+}
+
+/// The profile of `name`, parsed by `grammar`, with its bundled scopes and imports queries
+/// and the concept query `query`, `name`'s own unless given.
+macro_rules! bundled {
+    ($name:literal, $extensions:expr, $grammar:expr) => {
+        bundled!($name, $extensions, $grammar, query!($name))
+    };
+    ($name:literal, $extensions:expr, $grammar:expr, $query:expr) => {
+        LanguageProfile::new($name, $extensions, $grammar.into(), $query)
+            .with_scopes(query!($name, ".scopes"))
+            .with_imports(query!($name, ".imports"))
+    };
+}
+
 // PHP is the HTML-embedding grammar, the variant the `tree_sitter_php_jll` package Dendro.jl
-// loads by default.
-fn builtin_profiles() -> Vec<LanguageProfile> {
-    let mut profiles = vec![
-        LanguageProfile::new(
-            "bash",
-            &["sh", "bash", "zsh"],
-            tree_sitter_bash::LANGUAGE.into(),
-            include_str!("../queries/bash.scm"),
-        )
-        .with_line_comment("#")
-        .with_scopes(include_str!("../queries/bash.scopes.scm")),
-    ];
-    profiles.extend(c_profiles());
-    profiles.extend([
-        LanguageProfile::new(
-            "go",
-            &["go"],
-            tree_sitter_go::LANGUAGE.into(),
-            include_str!("../queries/go.scm"),
-        )
-        .with_c_comments()
-        .with_scopes(include_str!("../queries/go.scopes.scm"))
-        .with_imports(include_str!("../queries/go.imports.scm")),
-        LanguageProfile::new(
-            "java",
-            &["java"],
-            tree_sitter_java::LANGUAGE.into(),
-            include_str!("../queries/java.scm"),
-        )
-        .with_c_comments()
-        .with_scopes(include_str!("../queries/java.scopes.scm"))
-        .with_imports(include_str!("../queries/java.imports.scm")),
-        LanguageProfile::new(
-            "javascript",
-            &["js", "mjs", "cjs", "jsx"],
-            tree_sitter_javascript::LANGUAGE.into(),
-            concat!(
-                include_str!("../queries/javascript.scm"),
-                include_str!("../queries/jsx.scm")
-            ),
-        )
-        .with_c_comments()
-        .with_scopes(include_str!("../queries/javascript.scopes.scm"))
-        .with_imports(include_str!("../queries/javascript.imports.scm")),
-        LanguageProfile::new(
-            "julia",
-            &["jl"],
-            tree_sitter_julia::LANGUAGE.into(),
-            include_str!("../queries/julia.scm"),
-        )
-        .with_line_comment("#")
-        .with_block_comment("#=", "=#")
-        .with_scopes(include_str!("../queries/julia.scopes.scm"))
-        .with_imports(include_str!("../queries/julia.imports.scm")),
-        LanguageProfile::new(
-            "php",
-            &["php"],
-            tree_sitter_php::LANGUAGE_PHP.into(),
-            include_str!("../queries/php.scm"),
-        )
-        .with_c_comments()
-        .with_line_comment("#")
-        .with_file_opener("<?php")
-        .with_scopes(include_str!("../queries/php.scopes.scm"))
-        .with_imports(include_str!("../queries/php.imports.scm")),
-        LanguageProfile::new(
-            "python",
-            &["py"],
-            tree_sitter_python::LANGUAGE.into(),
-            include_str!("../queries/python.scm"),
-        )
-        .with_line_comment("#")
-        .with_scopes(include_str!("../queries/python.scopes.scm"))
-        .with_imports(include_str!("../queries/python.imports.scm")),
-        LanguageProfile::new(
-            "ruby",
-            &["rb"],
-            tree_sitter_ruby::LANGUAGE.into(),
-            include_str!("../queries/ruby.scm"),
-        )
-        .with_line_comment("#")
-        .with_scopes(include_str!("../queries/ruby.scopes.scm"))
-        .with_imports(include_str!("../queries/ruby.imports.scm")),
-        LanguageProfile::new(
-            "rust",
-            &["rs"],
-            tree_sitter_rust::LANGUAGE.into(),
-            include_str!("../queries/rust.scm"),
-        )
-        .with_c_comments()
-        .with_scopes(include_str!("../queries/rust.scopes.scm"))
-        .with_imports(include_str!("../queries/rust.imports.scm")),
-    ]);
-    profiles.extend(typescript_profiles());
-    profiles
-}
-
-// C and C++ are separate grammars with the same comment syntax and include model.
-fn c_profiles() -> [LanguageProfile; 2] {
-    [
-        LanguageProfile::new(
-            "c",
-            &["c", "h"],
-            tree_sitter_c::LANGUAGE.into(),
-            include_str!("../queries/c.scm"),
-        )
-        .with_c_comments()
-        .with_scopes(include_str!("../queries/c.scopes.scm"))
-        .with_imports(include_str!("../queries/c.imports.scm")),
-        LanguageProfile::new(
-            "cpp",
-            &["cpp", "cc", "cxx", "hpp", "hh", "hxx"],
-            tree_sitter_cpp::LANGUAGE.into(),
-            include_str!("../queries/cpp.scm"),
-        )
-        .with_c_comments()
-        .with_scopes(include_str!("../queries/cpp.scopes.scm"))
-        .with_imports(include_str!("../queries/cpp.imports.scm")),
-    ]
-}
-
+// loads by default. C and C++ are separate grammars with the same comment syntax and include
+// model.
+//
 // TypeScript ships both of its grammars: `.ts` parses with the JSX-free one, where `<T>x` is
 // a type assertion, and `.tsx` with the TSX dialect, which reads the same text as markup.
 // The TSX dialect appends the JSX captures to the TypeScript query and shares the scopes and
 // imports queries unchanged.
-fn typescript_profiles() -> [LanguageProfile; 2] {
-    [
+fn builtin_profiles() -> Vec<LanguageProfile> {
+    let cpp_extensions = ["cpp", "cc", "cxx", "hpp", "hh", "hxx"];
+    vec![
         LanguageProfile::new(
+            "bash",
+            &["sh", "bash", "zsh"],
+            tree_sitter_bash::LANGUAGE.into(),
+            query!("bash"),
+        )
+        .with_line_comment("#")
+        .with_scopes(query!("bash", ".scopes")),
+        bundled!("c", &["c", "h"], tree_sitter_c::LANGUAGE).with_c_comments(),
+        bundled!("cpp", &cpp_extensions, tree_sitter_cpp::LANGUAGE).with_c_comments(),
+        bundled!("go", &["go"], tree_sitter_go::LANGUAGE).with_c_comments(),
+        bundled!("java", &["java"], tree_sitter_java::LANGUAGE).with_c_comments(),
+        bundled!(
+            "javascript",
+            &["js", "mjs", "cjs", "jsx"],
+            tree_sitter_javascript::LANGUAGE,
+            concat!(query!("javascript"), query!("jsx"))
+        )
+        .with_c_comments(),
+        bundled!("julia", &["jl"], tree_sitter_julia::LANGUAGE)
+            .with_line_comment("#")
+            .with_block_comment("#=", "=#"),
+        bundled!("php", &["php"], tree_sitter_php::LANGUAGE_PHP)
+            .with_c_comments()
+            .with_line_comment("#")
+            .with_file_opener("<?php"),
+        bundled!("python", &["py"], tree_sitter_python::LANGUAGE).with_line_comment("#"),
+        bundled!("ruby", &["rb"], tree_sitter_ruby::LANGUAGE).with_line_comment("#"),
+        bundled!("rust", &["rs"], tree_sitter_rust::LANGUAGE).with_c_comments(),
+        bundled!(
             "typescript",
             &["ts"],
-            tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-            include_str!("../queries/typescript.scm"),
+            tree_sitter_typescript::LANGUAGE_TYPESCRIPT
         )
-        .with_c_comments()
-        .with_scopes(include_str!("../queries/typescript.scopes.scm"))
-        .with_imports(include_str!("../queries/typescript.imports.scm")),
-        LanguageProfile::new(
+        .with_c_comments(),
+        bundled!(
             "typescript",
             &["tsx"],
-            tree_sitter_typescript::LANGUAGE_TSX.into(),
-            concat!(
-                include_str!("../queries/typescript.scm"),
-                include_str!("../queries/jsx.scm")
-            ),
+            tree_sitter_typescript::LANGUAGE_TSX,
+            concat!(query!("typescript"), query!("jsx"))
         )
         .with_c_comments()
-        .with_dialect("tsx")
-        .with_scopes(include_str!("../queries/typescript.scopes.scm"))
-        .with_imports(include_str!("../queries/typescript.imports.scm")),
+        .with_dialect("tsx"),
     ]
 }

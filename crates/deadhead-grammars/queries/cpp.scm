@@ -139,3 +139,6 @@
 
 ; Code compiled only under a condition; a rule reads through it to the statements inside.
 [(preproc_if) (preproc_ifdef) (preproc_elif) (preproc_elifdef) (preproc_else)] @conditional_block
+
+; A string's literal text, which a clone reads as part of the one literal node.
+[(string_content) (escape_sequence) (character)] @literal_text

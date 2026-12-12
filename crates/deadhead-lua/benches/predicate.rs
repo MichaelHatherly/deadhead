@@ -13,8 +13,9 @@ use std::sync::Arc;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use deadhead_core::{
-    Band, CompiledLanguage, FileDigest, GrammarSource, PatternKind, PatternSpec, PredicateRegistry,
-    RuleKind, ScriptSpec, ScriptStage, UnitScope, compile_pattern_query, digest_file,
+    Band, CompiledLanguage, FileDigest, GrammarSource, PatternCx, PatternKind, PatternSpec,
+    PredicateRegistry, RuleKind, ScanRules, ScriptSpec, ScriptStage, UnitScope,
+    compile_pattern_query, digest_file,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaPredicate;
@@ -91,7 +92,9 @@ fn predicate(name: &str, source: &str) -> LuaPredicate {
 fn digest_all(language: &CompiledLanguage, files: &[(PathBuf, Vec<u8>)]) -> Vec<FileDigest> {
     files
         .iter()
-        .map(|(path, bytes)| digest_file(language, &[], &[], path, bytes, 0).expect("digests"))
+        .map(|(path, bytes)| {
+            digest_file(language, ScanRules::default(), path, bytes).expect("digests")
+        })
         .collect()
 }
 
@@ -139,8 +142,10 @@ fn predicates(c: &mut Criterion) {
             &rust.language,
             query,
             Path::new("rust.patterns.scm"),
-            std::slice::from_ref(&spec),
-            &registry,
+            PatternCx {
+                specs: std::slice::from_ref(&spec),
+                registry: &registry,
+            },
         )
         .expect("bench query compiles");
         CompiledLanguage::new(rust.clone())

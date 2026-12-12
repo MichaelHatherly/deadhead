@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use deadhead_core::{
     CompiledLanguage, ConceptName, FileDigest, FileView, GrammarSource, LanguageProfile, NodeId,
-    digest_file, first_seen_id,
+    ScanRules, digest_file, first_seen_id,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::{LAYOUT_VERSION, LuaError, Script, call};
@@ -142,7 +142,7 @@ fn profile_fixtures(profile: &LanguageProfile, limit: usize) -> Vec<FileDigest> 
     fixture_sources(&profile.name, &profile.extensions)
         .iter()
         .take(limit)
-        .map(|(path, bytes)| digest_file(&compiled, &[], &[], path, bytes, 0).unwrap())
+        .map(|(path, bytes)| digest_file(&compiled, ScanRules::default(), path, bytes).unwrap())
         .collect()
 }
 
@@ -382,7 +382,13 @@ fn an_error_node_reads_as_rust_names_it() {
     let profile = registry.language("typescript").unwrap();
     let compiled = CompiledLanguage::new(profile.clone()).unwrap();
     let bytes = b"const view = <div>{items.map(i => <Row key={i} />)}</div>;\n";
-    let digest = digest_file(&compiled, &[], &[], Path::new("broken.ts"), bytes, 0).unwrap();
+    let digest = digest_file(
+        &compiled,
+        ScanRules::default(),
+        Path::new("broken.ts"),
+        bytes,
+    )
+    .unwrap();
     let flat = digest.tree();
     assert!(
         flat.descendants(flat.root())
@@ -661,7 +667,13 @@ fn digest_source(language: &str, file: &str, source: &str) -> FileDigest {
     let registry = Registry::new();
     let profile = registry.language(language).unwrap();
     let compiled = CompiledLanguage::new(profile.clone()).unwrap();
-    digest_file(&compiled, &[], &[], Path::new(file), source.as_bytes(), 0).unwrap()
+    digest_file(
+        &compiled,
+        ScanRules::default(),
+        Path::new(file),
+        source.as_bytes(),
+    )
+    .unwrap()
 }
 
 // Rust trims a name with `str::trim`, Unicode White_Space included. A PHP name may hold most

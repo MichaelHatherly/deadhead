@@ -77,14 +77,7 @@ pub fn cluster_scattered(part: &Partition<'_>, reading: &Reading) -> Ranked {
             locations,
         });
     }
-    scored_findings(
-        relational::SCATTERED,
-        scored,
-        reading.band,
-        reading.cut,
-        reading.min_files,
-        1,
-    )
+    scored_findings(relational::SCATTERED, scored, reading, 1)
 }
 
 /// The earliest-line node of `nodes`, all in the file at `path`, per community anchored in

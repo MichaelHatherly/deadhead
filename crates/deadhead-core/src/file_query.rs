@@ -8,11 +8,10 @@ use std::ops::Range;
 
 use tree_sitter::{
     CaptureQuantifier, Language, Query, QueryCursor, QueryError, QueryErrorKind, StreamingIterator,
-    Tree,
 };
 
 use crate::bindings::{self, ScopeCaptures, ScopeCollector};
-use crate::flat_tree::FlatTree;
+use crate::flat_tree::ParsedFile;
 use crate::linkage::{self, LinkageCaptures, LinkageCollector};
 use crate::predicates::{PredicateRegistry, TreePredicates, compile_query, compile_roles};
 use crate::query_index::{
@@ -110,9 +109,9 @@ impl FileQuery {
         })
     }
 
-    /// Walks `tree`, flattened as `flat` from `source`, once, and reads each match by the
-    /// query its pattern came from.
-    pub(crate) fn run(&self, tree: &Tree, flat: &FlatTree, source: &str) -> FileCaptures {
+    /// Walks `file` once and reads each match by the query its pattern came from.
+    pub(crate) fn run(&self, file: ParsedFile<'_>) -> FileCaptures {
+        let ParsedFile { tree, flat, source } = file;
         let mut concepts = ConceptTags::default();
         let mut scopes = ScopeCollector::default();
         let mut linkage = LinkageCollector::default();
@@ -251,6 +250,7 @@ mod tests {
 
     use super::*;
     use crate::bindings::ScopesQuery;
+    use crate::flat_tree::FlatTree;
     use crate::query_index::{ConceptQuery, QueryIndex};
 
     /// A language's three query texts and the fixture sources to run them over.
@@ -314,37 +314,45 @@ mod tests {
             julia(true, false),
             python(),
         ] {
-            let concepts = ConceptQuery::new(&case.language, case.concepts).unwrap();
-            let scopes = case
-                .scopes
-                .map(|q| ScopesQuery::new(&case.language, q).unwrap());
-            let file =
-                FileQuery::new(&case.language, case.concepts, case.scopes, case.imports).unwrap();
-            // The imports query walked with no other pattern beside it.
-            let alone = FileQuery::new(&case.language, "", None, case.imports).unwrap();
-            let mut parser = Parser::new();
-            parser.set_language(&case.language).unwrap();
-            for source in case.sources {
-                let tree = parser.parse(source, None).unwrap();
-                let flat = FlatTree::from_tree(&tree);
-                let read = file.run(&tree, &flat, source);
-                for bind in [true, false] {
-                    let alone = if bind {
-                        QueryIndex::build(&tree, &flat, &concepts, scopes.as_ref(), source)
-                    } else {
-                        QueryIndex::build_unbound(&tree, &flat, &concepts, scopes.as_ref(), source)
-                    };
-                    let together = QueryIndex::from_captures(
-                        &flat,
-                        read.concepts.clone(),
-                        read.scopes.clone(),
-                        bind,
-                        source,
-                    );
-                    assert_eq!(together, alone);
-                }
-                assert_eq!(read.linkage, alone.run(&tree, &flat, source).linkage);
+            assert_one_walk_reads_as_alone(&case);
+        }
+    }
+
+    fn assert_one_walk_reads_as_alone(case: &Case) {
+        let concepts = ConceptQuery::new(&case.language, case.concepts).unwrap();
+        let scopes = case
+            .scopes
+            .map(|q| ScopesQuery::new(&case.language, q).unwrap());
+        let file =
+            FileQuery::new(&case.language, case.concepts, case.scopes, case.imports).unwrap();
+        // The imports query walked with no other pattern beside it.
+        let alone = FileQuery::new(&case.language, "", None, case.imports).unwrap();
+        let mut parser = Parser::new();
+        parser.set_language(&case.language).unwrap();
+        for source in case.sources {
+            let tree = parser.parse(source, None).unwrap();
+            let flat = FlatTree::from_tree(&tree);
+            let parsed = ParsedFile {
+                tree: &tree,
+                flat: &flat,
+                source,
+            };
+            let read = file.run(parsed);
+            for bind in [true, false] {
+                let alone = if bind {
+                    QueryIndex::build(parsed, &concepts, scopes.as_ref())
+                } else {
+                    QueryIndex::build_unbound(parsed, &concepts, scopes.as_ref())
+                };
+                let together = QueryIndex::from_captures(
+                    parsed,
+                    read.concepts.clone(),
+                    read.scopes.clone(),
+                    bind,
+                );
+                assert_eq!(together, alone);
             }
+            assert_eq!(read.linkage, alone.run(parsed).linkage);
         }
     }
 
@@ -353,8 +361,24 @@ mod tests {
     #[test]
     fn a_wrong_query_reports_the_error_it_gives_alone() {
         let julia = julia(true, true);
-        let (language, concepts) = (&julia.language, julia.concepts);
-        let (scopes, imports) = (julia.scopes, julia.imports);
+        for (concepts, scopes, imports, alone) in wrong_queries(&julia) {
+            let got = FileQuery::new(&julia.language, concepts, scopes, imports).unwrap_err();
+            assert_eq!(got.to_string(), alone);
+        }
+    }
+
+    /// Concepts, scopes and imports texts, and the error the wrong one gives compiled alone.
+    type WrongQuery = (
+        &'static str,
+        Option<&'static str>,
+        Option<&'static str>,
+        String,
+    );
+
+    /// `case`'s three query texts with one of them wrong, each beside its error alone.
+    fn wrong_queries(case: &Case) -> [WrongQuery; 6] {
+        let (language, concepts) = (&case.language, case.concepts);
+        let (scopes, imports) = (case.scopes, case.imports);
         let scopes_alone = |q| compile_roles(language, q, bindings::Role::from_capture).map(|_| ());
         let imports_alone = |q| compile_roles(language, q, linkage::Role::from_capture).map(|_| ());
         let cases = [
@@ -396,9 +420,8 @@ mod tests {
                 scopes_alone("((identifier) @scope"),
             ),
         ];
-        for (concepts, scopes, imports, alone) in cases {
-            let got = FileQuery::new(language, concepts, scopes, imports).unwrap_err();
-            assert_eq!(got.to_string(), alone.unwrap_err().to_string());
-        }
+        cases.map(|(concepts, scopes, imports, alone)| {
+            (concepts, scopes, imports, alone.unwrap_err().to_string())
+        })
     }
 }

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use crate::baseline::{Withheld, WithheldRank, pass_withheld, rank, withheld_rank};
 use crate::digest::FileDigest;
 use crate::metrics::severity;
+use crate::placement::Reading;
 use crate::report::{Band, Finding, FindingKind, Location};
 use crate::suppress::{Directive, is_suppressed};
 
@@ -103,7 +104,7 @@ pub struct Scored<'a> {
 }
 
 /// One `metric` finding per entry of `scored` that fires, the emission the file-level
-/// corpus passes share. The percentile is read only once `min_files` entries were scored,
+/// corpus passes share. The percentile is read only once `reading.min_files` entries were scored,
 /// and not when their readings tie or crowd at the cut, as the per-unit percentile is not.
 /// An entry below `min_reported` names nothing to act on: it counts toward the percentile
 /// of the others but never emits. Findings come back by descending value, then file and
@@ -111,12 +112,10 @@ pub struct Scored<'a> {
 pub fn scored_findings(
     metric: &str,
     scored: Vec<Scored<'_>>,
-    band: (usize, usize),
-    cut: f64,
-    min_files: usize,
+    reading: &Reading,
     min_reported: usize,
 ) -> Ranked {
-    let scale = Scale::new(sorted(scored.iter().map(|s| s.value)), band, cut, min_files);
+    let scale = Scale::new(sorted(scored.iter().map(|s| s.value)), reading);
     let findings = scored
         .into_iter()
         .filter(|s| s.value >= min_reported)
@@ -131,18 +130,16 @@ pub fn scored_findings(
 /// One `metric` finding per directory entry of `scored` that fires, the emission the two
 /// directory passes share. Each entry is a value and its locations, the first standing for
 /// the directory and being the site a directive covers; `directives` are keyed by path,
-/// since a directory has none of its own. The percentile is read only once `min_dirs`
-/// directories were scored. Findings come back by descending value, then
+/// since a directory has none of its own. The percentile is read only once
+/// `reading.min_files` directories were scored. Findings come back by descending value, then
 /// file and line.
 pub fn directory_findings(
     metric: &str,
     scored: Vec<(usize, Vec<Location>)>,
     directives: &BTreeMap<String, Vec<Directive>>,
-    band: (usize, usize),
-    cut: f64,
-    min_dirs: usize,
+    reading: &Reading,
 ) -> Ranked {
-    let scale = Scale::new(sorted(scored.iter().map(|(v, _)| *v)), band, cut, min_dirs);
+    let scale = Scale::new(sorted(scored.iter().map(|(v, _)| *v)), reading);
     let findings = scored
         .into_iter()
         .filter_map(|(value, locations)| {
@@ -166,13 +163,14 @@ struct Scale {
 
 impl Scale {
     /// The scale over `counts`, sorted, its rank withheld on the rule the per-unit
-    /// percentile reads, under `floor` readings or when they tie or crowd at `cut`.
-    fn new(counts: Vec<usize>, band: (usize, usize), cut: f64, floor: usize) -> Self {
-        let withheld = withheld_rank(&counts, floor, cut);
+    /// percentile reads, under `reading.min_files` readings or when they tie or crowd at
+    /// the cut.
+    fn new(counts: Vec<usize>, reading: &Reading) -> Self {
+        let withheld = withheld_rank(&counts, reading.min_files, reading.cut);
         Self {
             counts,
-            band,
-            cut,
+            band: reading.band,
+            cut: reading.cut,
             withheld,
         }
     }

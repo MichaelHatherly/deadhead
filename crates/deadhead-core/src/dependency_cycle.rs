@@ -90,14 +90,7 @@ pub fn cluster_dependency_cycles(
             locations: cycle_locations(fg, &paths, members, &order),
         })
         .collect();
-    let mut ranked = scored_findings(
-        relational::DEPENDENCY_CYCLE,
-        scored,
-        reading.band,
-        reading.cut,
-        reading.min_files,
-        0,
-    );
+    let mut ranked = scored_findings(relational::DEPENDENCY_CYCLE, scored, reading, 0);
     mark_suppressed(&mut ranked.findings, files, &paths);
     ranked
 }

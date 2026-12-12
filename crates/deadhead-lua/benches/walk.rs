@@ -11,7 +11,9 @@ use std::hint::black_box;
 use std::path::{Path, PathBuf};
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use deadhead_core::{CompiledLanguage, FileDigest, FlatTree, GrammarSource, digest_file};
+use deadhead_core::{
+    CompiledLanguage, FileDigest, FlatTree, GrammarSource, ScanRules, digest_file,
+};
 use deadhead_grammars::Registry;
 use deadhead_lua::{Script, call};
 use deadhead_testkit::bench;
@@ -100,7 +102,7 @@ fn digest(registry: &Registry, path: &Path) -> FileDigest {
         .expect("a bundled grammar claims the file");
     let compiled = CompiledLanguage::new(profile.clone()).expect("bundled queries compile");
     let bytes = std::fs::read(path).expect("bench file is readable");
-    digest_file(&compiled, &[], &[], path, &bytes, 0).expect("bench file digests")
+    digest_file(&compiled, ScanRules::default(), path, &bytes).expect("bench file digests")
 }
 
 fn walk(c: &mut Criterion) {

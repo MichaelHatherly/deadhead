@@ -53,3 +53,6 @@
 
 ; A comparison in a `[[ ]]` or `(( ))` test; its operator is an anonymous token.
 (binary_expression) @binary_expr
+
+; A string's literal text, which a clone reads as part of the one literal node.
+(string (string_content) @literal_text)

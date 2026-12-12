@@ -108,14 +108,7 @@ pub fn cluster_low_cohesion(
             locations,
         });
     }
-    scored_findings(
-        relational::LOW_COHESION,
-        scored,
-        reading.band,
-        reading.cut,
-        reading.min_files,
-        1,
-    )
+    scored_findings(relational::LOW_COHESION, scored, reading, 1)
 }
 
 /// A representative node per component, earliest line first: per component its

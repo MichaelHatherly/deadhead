@@ -7,9 +7,9 @@ use std::path::Path;
 
 use deadhead_core::{
     Analysis, AnalyzeRequest, Band, CompiledLanguage, Config, ConfigChoice, ConfigSources,
-    FileView, FindingKind, FlatTree, GrammarSource, MatchTest, PatternKind, PatternQuery,
-    PatternSpec, Predicate, PredicateArg, PredicateRegistry, UnitScope, analyze,
-    check_declared_rules, collect_fragments, compile_pattern_query, digest_file, errors,
+    FileView, FindingKind, FlatTree, GrammarSource, MatchTest, ParsedFile, PatternCx, PatternKind,
+    PatternQuery, PatternSpec, Predicate, PredicateArg, PredicateRegistry, ScanRules, UnitScope,
+    analyze, check_declared_rules, collect_fragments, compile_pattern_query, digest_file, errors,
     expand_fragments, index_patterns, pattern_count, pattern_dirs, text_report,
 };
 use deadhead_grammars::Registry;
@@ -48,8 +48,7 @@ fn compile_with(
         &grammar(lang),
         query,
         Path::new(&format!("{lang}.patterns.scm")),
-        specs,
-        registry,
+        PatternCx { specs, registry },
     )
     .map_err(|e| e.to_string())
 }
@@ -60,7 +59,16 @@ fn texts_under(lang: &str, src: &str, rule: &str, queries: &[PatternQuery]) -> V
     parser.set_language(&grammar(lang)).unwrap();
     let tree = parser.parse(src, None).unwrap();
     let flat = FlatTree::from_tree(&tree);
-    let index = index_patterns(&tree, &flat, None, queries, src).unwrap();
+    let index = index_patterns(
+        ParsedFile {
+            tree: &tree,
+            flat: &flat,
+            source: src,
+        },
+        None,
+        queries,
+    )
+    .unwrap();
     let mut hits = index.hits(rule);
     hits.sort();
     hits.iter().map(|&n| flat.text(n, src).to_owned()).collect()
@@ -78,7 +86,16 @@ fn lines(lang: &str, src: &str, rule: &str, query: &str) -> Vec<usize> {
     parser.set_language(&grammar(lang)).unwrap();
     let tree = parser.parse(src, None).unwrap();
     let flat = FlatTree::from_tree(&tree);
-    let index = index_patterns(&tree, &flat, None, std::slice::from_ref(&q), src).unwrap();
+    let index = index_patterns(
+        ParsedFile {
+            tree: &tree,
+            flat: &flat,
+            source: src,
+        },
+        None,
+        std::slice::from_ref(&q),
+    )
+    .unwrap();
     let mut out: Vec<_> = index
         .hits(rule)
         .iter()
@@ -595,15 +612,26 @@ fn shadowing(
     let queries = deadhead_core::build_pattern_queries(
         registry.language("julia").unwrap(),
         &[g, r],
-        specs,
-        &PredicateRegistry::builtin(),
+        PatternCx {
+            specs,
+            registry: &PredicateRegistry::builtin(),
+        },
     )
     .unwrap();
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&grammar("julia")).unwrap();
     let tree = parser.parse(src, None).unwrap();
     let flat = FlatTree::from_tree(&tree);
-    index_patterns(&tree, &flat, None, &queries, src).unwrap()
+    index_patterns(
+        ParsedFile {
+            tree: &tree,
+            flat: &flat,
+            source: src,
+        },
+        None,
+        &queries,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -882,7 +910,13 @@ fn a_scalar_pattern_rule_stops_at_a_nested_callable() {
     let language = CompiledLanguage::new(profile.clone())
         .unwrap()
         .with_patterns(vec![q]);
-    let digest = digest_file(&language, &[], &[], Path::new("f.jl"), src.as_bytes(), 0).unwrap();
+    let digest = digest_file(
+        &language,
+        ScanRules::default(),
+        Path::new("f.jl"),
+        src.as_bytes(),
+    )
+    .unwrap();
     let view: FileView<'_> = digest.view();
     let outer = view
         .units()

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::near::{CloneUnit, sorted_prefix};
 use super::{fold, name_hash};
-use crate::digest::{CompiledLanguage, FileDigest, digest_file};
+use crate::digest::{CompiledLanguage, FileDigest, ScanRules, digest_file};
 use crate::profile::LanguageProfile;
 use crate::report::Location;
 use deadhead_testkit::fixtures::fixture_sources;
@@ -61,21 +61,28 @@ pub(crate) fn generated() -> Vec<CloneUnit<'static>> {
         ][rng.below(15)];
         let base: Vec<u64> = (0..len).map(|_| rng.below(24) as u64).collect();
         for _ in 0..=rng.below(5) {
-            let mut copy = base.clone();
-            for _ in 0..rng.below(1 + len / 8) {
-                let at = rng.below(copy.len());
-                match rng.below(3) {
-                    0 => copy[at] = rng.below(24) as u64,
-                    1 if copy.len() > 2 => {
-                        copy.remove(at);
-                    }
-                    _ => copy.insert(at, rng.below(24) as u64),
-                }
-            }
+            let copy = edited_copy(&mut rng, &base);
             units.push(unit(units.len(), copy));
         }
     }
     units
+}
+
+/// `base` with up to an eighth of its length in random substitutions, deletions and
+/// insertions.
+fn edited_copy(rng: &mut Rng, base: &[u64]) -> Vec<u64> {
+    let mut copy = base.to_vec();
+    for _ in 0..rng.below(1 + base.len() / 8) {
+        let at = rng.below(copy.len());
+        match rng.below(3) {
+            0 => copy[at] = rng.below(24) as u64,
+            1 if copy.len() > 2 => {
+                copy.remove(at);
+            }
+            _ => copy.insert(at, rng.below(24) as u64),
+        }
+    }
+    copy
 }
 
 /// The parsed corpus fixtures of `language`, in path order.
@@ -92,7 +99,7 @@ pub(crate) fn fixture_files(language: &'static str, extension: &'static str) -> 
     let compiled = CompiledLanguage::new(profile).unwrap();
     fixture_sources(language, &[extension])
         .iter()
-        .map(|(path, bytes)| digest_file(&compiled, &[], &[], path, bytes, 0).unwrap())
+        .map(|(path, bytes)| digest_file(&compiled, ScanRules::default(), path, bytes).unwrap())
         .collect()
 }
 

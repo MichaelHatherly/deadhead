@@ -93,3 +93,6 @@
 ; statement is a jump target only when a `goto` names it.
 (labeled_statement label: (label_name) @label)
 (goto_statement (label_name) @goto)
+
+; A string's literal text, which a clone reads as part of the one literal node.
+[(interpreted_string_literal_content) (raw_string_literal_content) (escape_sequence)] @literal_text

@@ -13,9 +13,9 @@ use std::ops::Range;
 
 use fixedbitset::FixedBitSet;
 use serde::{Deserialize, Serialize};
-use tree_sitter::{Language, Query, QueryCapture, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Language, Query, QueryCapture, QueryCursor, StreamingIterator};
 
-use crate::flat_tree::{FlatTree, NodeId};
+use crate::flat_tree::{FlatTree, NodeId, ParsedFile};
 use crate::predicates::{TreePredicates, compile_roles};
 use crate::query_index::QueryIndexError;
 
@@ -425,8 +425,9 @@ pub(crate) fn name_text<'s>(flat: &FlatTree, n: NodeId, source: &'s str) -> &'s 
 }
 
 impl ScopeCaptures {
-    /// Runs `query` over `tree` once and assigns each definition to its owning scope.
-    pub(crate) fn collect(tree: &Tree, flat: &FlatTree, query: &ScopesQuery, source: &str) -> Self {
+    /// Runs `query` over `file` once and assigns each definition to its owning scope.
+    pub(crate) fn collect(file: ParsedFile<'_>, query: &ScopesQuery) -> Self {
+        let ParsedFile { tree, flat, source } = file;
         let mut collector = ScopeCollector::default();
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(&query.query, tree.root_node(), source.as_bytes());

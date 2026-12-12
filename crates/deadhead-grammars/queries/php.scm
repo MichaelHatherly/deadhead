@@ -96,3 +96,6 @@
 ; it in the same block reads as unreachable.
 (expression_statement (throw_expression)) @terminal
 (named_label_statement) @jump_target
+
+; A string's literal text, which a clone reads as part of the one literal node.
+[(string_content) (escape_sequence)] @literal_text

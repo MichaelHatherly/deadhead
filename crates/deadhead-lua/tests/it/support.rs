@@ -49,9 +49,3 @@ pub fn spec(name: &str, kind: RuleKind, stage: ScriptStage, source: &str) -> Scr
         origin: PathBuf::from(".deadhead.toml"),
     }
 }
-
-pub fn assert_contains(text: &str, parts: &[&str]) {
-    for part in parts {
-        assert!(text.contains(part), "{part:?} missing from {text}");
-    }
-}

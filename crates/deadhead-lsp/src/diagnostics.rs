@@ -291,7 +291,9 @@ pub fn line_range(text: Option<&str>, line: usize) -> Range {
 
 #[cfg(test)]
 mod tests {
-    use deadhead_core::{EmptyLibrary, FindingKind, IgnoredConfig, SkippedScript, UnknownMetric};
+    use deadhead_core::{
+        EmptyLibrary, FindingKind, IgnoredConfig, Skipped, SkippedScript, UnknownMetric,
+    };
 
     use super::*;
 
@@ -813,6 +815,7 @@ mod tests {
                 rule: "todo".to_owned(),
                 script: PathBuf::from("/w/.deadhead/todo.lua"),
                 reason: "not trusted; run `deadhead trust /w` once you have read it".to_owned(),
+                kind: Skipped,
             }),
             AnalyzeWarning::UnknownMetric(UnknownMetric {
                 file: A.to_owned(),

@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use deadhead_core::{
-    BUILTIN_RULES, ConceptName, Config, GrammarSource, METRIC_DOCS, OPTIONAL_RULES,
+    BUILTIN_RULES, ConceptName, Config, GrammarSource, METRIC_DOCS, OPTIONAL_RULES, PatternCx,
     PredicateRegistry, Rule, RuleKind, TOGGLEABLE_RELATIONAL, compile_pattern_query, linkage,
 };
 use deadhead_grammars::Registry;
@@ -821,8 +821,10 @@ fn book_pattern_queries_compile() {
                 &profile.language,
                 &block.text,
                 &page,
-                &[],
-                &PredicateRegistry::builtin(),
+                PatternCx {
+                    specs: &[],
+                    registry: &PredicateRegistry::builtin(),
+                },
             ) {
                 wrong.push(format!("{}: {e}\n{}", rel(&page), block.text));
             }
