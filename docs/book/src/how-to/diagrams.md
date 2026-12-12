@@ -12,16 +12,17 @@ Pass the `coupling` view and the paths to scan:
 ```console,excerpt
 $ deadhead graph coupling examples/layers
 flowchart LR
-  subgraph community_1["money.py"]
-    checkout_py["checkout.py"]
-    money_py["money.py"]
+  subgraph community_1["community 1 (mostly core/money.py)"]
+    checkout_py["app/checkout.py"]
+    money_py["core/money.py"]
   end
   checkout_py -->|16.0| money_py
 ```
 
 Each node is a file and each arrow a weighted count of the references between two files. A
-subgraph is a community, named after the file anchoring it, the grouping `misplaced` and
-`scattered` read. A misplaced or scattered node carries a class of that name.
+subgraph is a community, the grouping `misplaced` and `scattered` read, titled with its number
+and the file most of its units sit in. A file is labelled by its path below the scanned
+directory. A misplaced or scattered node carries a class of that name.
 
 Save the output and render it with any mermaid renderer. GitHub and most Markdown previews
 draw a fenced `mermaid` block:
@@ -56,7 +57,7 @@ Pass `--granularity unit` to draw functions in place of files:
 
 ```console,excerpt
 $ deadhead graph coupling --granularity unit examples/placement
-  subgraph community_5["pricing.py"]
+  subgraph community_5["community 5 (mostly pricing.py)"]
     u13["pricing_load"]
   class u22 misplaced
   u22 -.->|move| u13
@@ -146,8 +147,8 @@ the header and no edges.
 
 deadhead follows the renames git detects. A renamed file's references at the base count under
 its new path, so a rename alone draws nothing, at either granularity. When an edge into a
-renamed file does move, its node reads `c.py (was b.py)`, with the old path in full if the
-file also changed directory.
+renamed file does move, its node reads `src/c.py (was b.py)`, with the old path in full if
+the file also changed directory.
 
 The scalar rules report a function that got worse, and the architecture rules report a pair
 of directories or a file that crossed a band. A change can add thirty references without

@@ -121,6 +121,11 @@ impl<'a> CorpusCx<'a> {
         self
     }
 
+    /// The scan's roots, each file's path read below the one holding it.
+    pub fn roots(&self) -> &'a [PathBuf] {
+        self.roots
+    }
+
     /// This context starting its passes from what an earlier scan left in `cache`, which a
     /// warm caller keeps across scans.
     #[must_use]

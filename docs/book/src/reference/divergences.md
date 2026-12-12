@@ -1791,3 +1791,12 @@ for `low_cohesion`. A JSX attribute's name, `<Panel name={value} />`, did the sa
 reads a key or attribute name as the property it sets, a use of nothing; a shorthand
 `{ name }` still reads the variable. `low_cohesion` moves on axios 6 to 7, and
 `distant_definition` on zod 55 to 53.
+
+## A diagram labels a file by its path and a community by its number
+
+Dendro.jl's diagrams label a file by its basename and title a coupling subgraph with the
+basename of the file most of its units sit in. Two files sharing a basename read as one, and
+a file sits in its own plurality community, so a subgraph's title could name a file it does
+not hold and two subgraphs could share a title. The port labels a file by its path below the
+scan root that holds it, or in the change view by its path in the repository, and titles a
+subgraph `community 3 (mostly src/agents.ts)`.
