@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::analyze::{
     AnalyzeError, AnalyzeRequest, ConfigChoice, Digested, PreparedScan, digest_corpus, in_pool,
@@ -23,6 +23,7 @@ use crate::diff::BaseCorpus;
 use crate::digest::FileDigest;
 use crate::file_graph::{FileEdge, build_file_graph};
 use crate::graph_edges::binding_reference_edges;
+use crate::libraries::root_relative;
 use crate::placement::{Misplaced, community_plurality, dominant, file_paths};
 use crate::profile::GrammarSource;
 use crate::report::Finding;
@@ -282,6 +283,24 @@ fn basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 
+/// `path` as a label shows it: below the scan root holding it, so two files sharing a
+/// basename read apart, or its basename when the root is the file itself.
+fn path_label(path: &str, roots: &[PathBuf]) -> String {
+    match root_relative(Path::new(path), roots) {
+        rel if rel.is_empty() => basename(path).to_owned(),
+        rel => rel,
+    }
+}
+
+/// A community's subgraph title: its number and the file most of its units sit in.
+fn community_title(c: usize, plurality: &str, roots: &[PathBuf]) -> String {
+    mmd_label(&format!(
+        "community {} (mostly {})",
+        c + 1,
+        path_label(plurality, roots)
+    ))
+}
+
 /// `s` with every character outside `[A-Za-z0-9]` replaced by `_`, a valid mermaid id.
 fn slug(s: &str) -> String {
     s.chars()
@@ -339,11 +358,16 @@ fn emit_node_groups(out: &mut String, rows: Vec<(String, String, String, String)
     emit_subgraphs(out, &subs);
 }
 
-/// One node per kept file, sorted.
-fn file_nodes(out: &mut String, fids: &BTreeMap<String, String>, keep: &BTreeSet<String>) {
+/// One node per kept file, sorted, each labelled by its path below `roots`.
+fn file_nodes(
+    out: &mut String,
+    fids: &BTreeMap<String, String>,
+    keep: &BTreeSet<String>,
+    roots: &[PathBuf],
+) {
     for (file, id) in fids {
         if keep.contains(file) {
-            let _ = writeln!(out, "  {}", mmd_node(id, basename(file)));
+            let _ = writeln!(out, "  {}", mmd_node(id, &path_label(file, roots)));
         }
     }
 }
@@ -549,7 +573,7 @@ fn coupling_unit(
             let c = comm[i];
             (
                 format!("community_{}", c + 1),
-                mmd_label(basename(plur[c])),
+                community_title(c, plur[c], cx.roots()),
                 format!("u{}", i + 1),
                 graph.units[i].name.clone(),
             )
@@ -601,11 +625,11 @@ fn coupling_file(
             files.sort_unstable();
             let lines = files
                 .iter()
-                .map(|f| mmd_node(&fids[*f], basename(f)))
+                .map(|f| mmd_node(&fids[*f], &path_label(f, cx.roots())))
                 .collect();
             (
                 format!("community_{}", c + 1),
-                mmd_label(basename(plur[c])),
+                community_title(c, plur[c], cx.roots()),
                 lines,
             )
         })
@@ -671,7 +695,7 @@ pub fn mermaid_reachability(
     };
     match granularity {
         Granularity::Unit => reach_unit(&mut out, cx, &reach, focus, context),
-        Granularity::File => reach_file(&mut out, &reach, focus, context),
+        Granularity::File => reach_file(&mut out, &reach, focus, context, cx.roots()),
     }
     out
 }
@@ -715,7 +739,7 @@ fn reach_unit(
             let file = reach.def_file[i];
             (
                 fids[file].clone(),
-                mmd_label(basename(file)),
+                mmd_label(&path_label(file, cx.roots())),
                 format!("d{}", i + 1),
                 table.defs[i].name.clone(),
             )
@@ -743,7 +767,13 @@ fn reach_unit(
     }
 }
 
-fn reach_file(out: &mut String, reach: &Reach<'_>, focus: Focus, context: usize) {
+fn reach_file(
+    out: &mut String,
+    reach: &Reach<'_>,
+    focus: Focus,
+    context: usize,
+    roots: &[PathBuf],
+) {
     let fids = file_ids(reach.def_file.iter().copied());
     let edges: BTreeSet<(String, String)> = reach
         .pairs()
@@ -768,7 +798,7 @@ fn reach_file(out: &mut String, reach: &Reach<'_>, focus: Focus, context: usize)
     } else {
         fids.keys().cloned().collect()
     };
-    file_nodes(out, &fids, &keep);
+    file_nodes(out, &fids, &keep, roots);
     for (a, b) in &edges {
         if keep.contains(a) && keep.contains(b) {
             let _ = writeln!(out, "  {} --> {}", fids[a], fids[b]);
@@ -796,8 +826,8 @@ pub fn mermaid_clones(cx: &CorpusCx<'_>, granularity: Granularity) -> String {
     ));
     clusters.retain(|f| !f.suppressed);
     match granularity {
-        Granularity::Unit => clones_unit(&mut out, &clusters),
-        Granularity::File => clones_file(&mut out, &clusters),
+        Granularity::Unit => clones_unit(&mut out, &clusters, cx.roots()),
+        Granularity::File => clones_file(&mut out, &clusters, cx.roots()),
     }
     out
 }
@@ -806,7 +836,7 @@ fn is_exact(f: &Finding) -> bool {
     f.metric == relational::DUPLICATE
 }
 
-fn clones_unit(out: &mut String, clusters: &[Finding]) {
+fn clones_unit(out: &mut String, clusters: &[Finding], roots: &[PathBuf]) {
     let mut counter = 0;
     for (ci, cl) in clusters.iter().enumerate() {
         let exact = is_exact(cl);
@@ -821,7 +851,12 @@ fn clones_unit(out: &mut String, clusters: &[Finding]) {
         for loc in &cl.locations {
             counter += 1;
             let id = format!("c{counter}");
-            let label = format!("{} @ {}:{}", loc.unit, basename(&loc.file), loc.line);
+            let label = format!(
+                "{} @ {}:{}",
+                loc.unit,
+                path_label(&loc.file, roots),
+                loc.line
+            );
             let _ = writeln!(out, "    {}", mmd_node(&id, &label));
             ids.push(id);
         }
@@ -837,14 +872,14 @@ fn clones_unit(out: &mut String, clusters: &[Finding]) {
     }
 }
 
-fn clones_file(out: &mut String, clusters: &[Finding]) {
+fn clones_file(out: &mut String, clusters: &[Finding], roots: &[PathBuf]) {
     let fids = file_ids(
         clusters
             .iter()
             .flat_map(|cl| cl.locations.iter().map(|l| l.file.as_str())),
     );
     let all: BTreeSet<String> = fids.keys().cloned().collect();
-    file_nodes(out, &fids, &all);
+    file_nodes(out, &fids, &all, roots);
     let mut edges: BTreeSet<(&str, &str, bool)> = BTreeSet::new();
     for cl in clusters {
         let spans: BTreeSet<&str> = cl.locations.iter().map(|l| l.file.as_str()).collect();
@@ -969,7 +1004,7 @@ fn state_arrow(base: f64, head: f64, gained: &[String]) -> (&'static str, String
     ("==>", label)
 }
 
-/// A renamed file's label: its name, then the name it had, given in full when the file
+/// A renamed file's label: its path, then the name it had, given in full when the file
 /// also changed directory, since the old basename alone would not say where it came from.
 fn renamed_label(file: &str, old: &str) -> String {
     let was = if Path::new(file).parent() == Path::new(old).parent() {
@@ -977,7 +1012,7 @@ fn renamed_label(file: &str, old: &str) -> String {
     } else {
         old
     };
-    format!("{} (was {was})", basename(file))
+    format!("{file} (was {was})")
 }
 
 /// The file-level change view: the edges that moved, drawn between their endpoint files.
@@ -994,7 +1029,7 @@ pub fn change_file(deltas: &[EdgeDelta], was: &BTreeMap<String, String>) -> Stri
     for (file, id) in &fids {
         let label = match was.get(file) {
             Some(old) => renamed_label(file, old),
-            None => basename(file).to_owned(),
+            None => file.clone(),
         };
         let _ = writeln!(out, "  {}", mmd_node(id, &label));
     }

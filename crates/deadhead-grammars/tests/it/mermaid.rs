@@ -294,6 +294,18 @@ fn change_view_draws_growth_thick_and_shrinkage_dotted() {
     assert!(out.contains("-.->|gone|"), "{out}");
 }
 
+// Two files sharing a basename read apart: a file is labelled by its path.
+#[test]
+fn change_view_labels_a_file_by_its_path() {
+    let out = change_file(
+        &[edge_delta("app/m.js", "lib/m.js", 0, 1, &["born"])],
+        &BTreeMap::new(),
+    );
+    let found = labels(&out);
+    assert!(found.contains(&"app/m.js".to_owned()), "{out}");
+    assert!(found.contains(&"lib/m.js".to_owned()), "{out}");
+}
+
 // The within-file half of the change view. The file graph goes quiet when an edit stays
 // inside one file, so the unit granularity diffs each file's own binding edges instead.
 
@@ -439,4 +451,51 @@ fn unit_change_view_gives_every_file_and_unit_its_own_id() {
     let distinct: BTreeSet<&String> = ids.iter().collect();
     assert_eq!(distinct.len(), ids.len(), "{out}");
     assert_eq!(ids.len(), 6 + 12, "{out}");
+}
+
+/// Each node or subgraph label the diagram declares, in order.
+fn labels(out: &str) -> Vec<String> {
+    let re = Regex::new(r#"\["([^"]*)"\]"#).unwrap();
+    re.captures_iter(out).map(|c| c[1].to_owned()).collect()
+}
+
+// Two files sharing a basename read apart: each file is labelled by its path below the
+// scan root, at both granularities of both views.
+#[test]
+fn a_file_is_labelled_by_its_path_below_the_scan_root() {
+    let spec = [
+        (
+            "julia",
+            "src/mod.jl",
+            "include(\"a/util.jl\")\ninclude(\"b/util.jl\")\n",
+        ),
+        ("julia", "src/a/util.jl", "export f\nf() = g()\n"),
+        ("julia", "src/b/util.jl", "g() = 1\n"),
+    ];
+    let files = digest(&spec);
+    let config = Config::default();
+    let roots = [std::path::PathBuf::from("src")];
+    let cx = CorpusCx::new(&files, &config, &[]).with_roots(&roots);
+    for out in [
+        mermaid_reachability(&cx, Granularity::Unit, Focus::All, 1),
+        mermaid_reachability(&cx, Granularity::File, Focus::All, 1),
+        mermaid_coupling(&cx, Granularity::File, Focus::All, 1),
+    ] {
+        let found = labels(&out);
+        assert!(found.contains(&"a/util.jl".to_owned()), "{out}");
+        assert!(found.contains(&"b/util.jl".to_owned()), "{out}");
+    }
+}
+
+// A coupling subgraph is a community, titled by its number and the file most of its units
+// sit in, so two communities mostly in one file read apart.
+#[test]
+fn a_coupling_subgraph_is_titled_as_a_community() {
+    let out = coupling(&[MOD, ENTRY, SHARED], Granularity::Unit, Focus::All);
+    let title_line =
+        Regex::new(r#"(?m)^  subgraph community_(\d+)\["community (\d+) \(mostly [ab]\.jl\)"\]$"#)
+            .unwrap();
+    let titles: Vec<_> = title_line.captures_iter(&out).collect();
+    assert!(!titles.is_empty(), "{out}");
+    assert!(titles.iter().all(|c| c[1] == c[2]), "{out}");
 }

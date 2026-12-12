@@ -291,10 +291,10 @@ $ deadhead graph coupling src
 flowchart LR
   classDef misplaced fill:#ffe0e0,stroke:#d33;
   classDef scattered fill:#ffe6f5,stroke:#a3a;
-  subgraph community_1["orders.py"]
+  subgraph community_1["community 1 (mostly orders.py)"]
     orders_py["orders.py"]
   end
-  subgraph community_3["shipping.py"]
+  subgraph community_3["community 3 (mostly shipping.py)"]
     shipping_py["shipping.py"]
   end
 $ deadhead graph change --base origin/main --granularity unit src

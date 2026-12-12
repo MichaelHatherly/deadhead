@@ -604,7 +604,7 @@ fn file_ref_anchors(
 
 /// A library file's path as a label shows it: relative to the root it was found under,
 /// `/`-separated, so a depot's version slug never reaches a finding.
-fn root_relative(file: &Path, roots: &[PathBuf]) -> String {
+pub(crate) fn root_relative(file: &Path, roots: &[PathBuf]) -> String {
     roots
         .iter()
         .find_map(|r| file.strip_prefix(r).ok())
