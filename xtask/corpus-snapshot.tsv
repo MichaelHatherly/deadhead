@@ -152,7 +152,7 @@ clap	shadowed_variable	52
 clap	stub_marker	20
 clap	trivial_wrapper	805
 clap	unnatural	152
-clap	unreferenced	10
+clap	unreferenced	15
 clap	unused_local	19
 jackson-core	commit	991c7836b8629428f2f0ef487997c28535d9c00e
 jackson-core	back_edge	6
@@ -180,7 +180,7 @@ jackson-core	return_count	352
 jackson-core	stub_marker	27
 jackson-core	trivial_wrapper	816
 jackson-core	unnatural	205
-jackson-core	unreferenced	5
+jackson-core	unreferenced	7
 jackson-core	unused_local	2
 jackson-core	unused_parameter	295
 libuv	commit	38a2ba80088ef38d968cfbf05455adcedd35919f

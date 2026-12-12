@@ -351,6 +351,61 @@ fn unreferenced_flags_a_dead_private_type_and_const() {
     );
 }
 
+// A class body's references belong to the class, so a helper only a dead class uses dies
+// with it: a method, a field initialiser, a static and a getter alike.
+#[test]
+fn unreferenced_reads_a_class_bodys_references_as_the_classs() {
+    let ecmascript = "function viaMethod() { return 1; }\nfunction viaField() { return 2; }\n\
+                      function viaStatic() { return 3; }\nfunction viaGetter() { return 4; }\n\
+                      class Dead {\n  f = viaField();\n  static s = viaStatic();\n\
+                      m() { return viaMethod(); }\n  get g() { return viaGetter(); }\n}\n\
+                      export const live = 1;\n";
+    let expected = |file| {
+        set(&[
+            (file, "Dead"),
+            (file, "viaMethod"),
+            (file, "viaField"),
+            (file, "viaStatic"),
+            (file, "viaGetter"),
+        ])
+    };
+    assert_eq!(
+        sites(&[("typescript", "a.ts", ecmascript)]),
+        expected("a.ts")
+    );
+    assert_eq!(
+        sites(&[("javascript", "a.js", ecmascript)]),
+        expected("a.js")
+    );
+    assert_eq!(
+        sites(&[(
+            "python",
+            "a.py",
+            "def _helper():\n    return 1\nclass _Dead:\n    x = _helper()\n"
+        )]),
+        set(&[("a.py", "_Dead"), ("a.py", "_helper")])
+    );
+}
+
+// A type declaration's references are its edges: a live type keeps the types it names
+// alive, and a dead one takes them with it.
+#[test]
+fn unreferenced_reads_a_type_declarations_references_as_its_own() {
+    let src = "interface InMember { n: number }\ninterface Extended { n: number }\n\
+               type InAlias = { n: number };\ninterface A { m: InMember }\n\
+               interface B extends Extended { k: number }\ntype C = InAlias;\n\
+               export function keep(b: B): number { return b.k; }\n";
+    assert_eq!(
+        sites(&[("typescript", "a.ts", src)]),
+        set(&[
+            ("a.ts", "A"),
+            ("a.ts", "InMember"),
+            ("a.ts", "C"),
+            ("a.ts", "InAlias")
+        ])
+    );
+}
+
 #[test]
 fn unreferenced_reads_go_capitalisation_as_the_public_surface() {
     let src = "package m\nfunc Entry() int { return helper() }\nfunc helper() int { return 1 }\nfunc dead() int { return 2 }\n";

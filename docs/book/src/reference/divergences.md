@@ -1756,3 +1756,17 @@ body with an attribute on its call, or a closure holding a labelled block, read 
 one statement and `trivial_wrapper` let it pass. The port's Rust query tags them
 `@trivial_body`, as the C query tags a preprocessor line, so `trivial_wrapper`, `empty_body`,
 `empty_catch` and `unreachable_after_jump` read past them. The snapshot corpora do not move.
+
+## A reference belongs to the declaration holding it
+
+Dendro.jl's reachability graph attributes a reference to the top-level function whose body
+holds it, and reads any other reference as top-level code, which roots its target. A field
+initialiser or method in a TypeScript class body and a type named in an interface or alias
+all rooted what they named, so a helper only a dead class used stayed alive and a type
+declaration had no edges. The port gives each top-level type or class an extent, the
+declaration its name sits in widened to its unit, and attributes a reference to the
+innermost extent or unit holding it. A const's initialiser still reads as top-level code,
+since it runs when the module loads. `unreferenced` gains clap 10 to 15 (test types reached
+only from dead types, and an unused alias) and jackson-core 5 to 7 (two unused nested test
+classes).
+
