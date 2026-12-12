@@ -13,7 +13,7 @@ use deadhead_core::{
     AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, CorpusCx, CorpusPass,
     DEFAULT_MIN_SIZE, DEFAULT_THRESHOLD, ExactClones, Finding, FindingKind, Findings,
     GrammarSource, LineRange, Overrides, PairCache, analyze, clone_similarity, clone_units,
-    cluster_duplicates, cluster_near_duplicates, digest_file, errors, pair_similarity,
+    cluster_duplicates, cluster_near_duplicates, digest_file, errors, pair_similarity, unit_floor,
 };
 use deadhead_grammars::Registry;
 use tempfile::TempDir;
@@ -1090,4 +1090,26 @@ fn maximality_yields_only_to_a_clone_the_scope_keeps() {
     let found = scan_scoped(&root, small(), &[("a.jl", 1..=1)]);
     let hit = only(duplicates(&found));
     assert!(hit.locations.iter().all(|l| l.line == 1), "{hit:?}");
+}
+
+// A function whose body is itself a function, a curried arrow, counts as its signature the
+// nodes outside that body, as a plain arrow with the same parameters does.
+#[test]
+fn unit_floor_reads_a_body_that_is_a_function() {
+    let files = digests::digest(&[(
+        "typescript",
+        "a.ts",
+        "export const add = (a: number) => (b: number) => a + b;\n\
+         export const id = (a: number) => a;\n",
+    )]);
+    let view = files[0].view();
+    let floor = |name: &str| {
+        let unit = view
+            .units()
+            .iter()
+            .find(|u| view.unit_name(u) == name)
+            .unwrap();
+        unit_floor(&view, unit.node(), 10)
+    };
+    assert_eq!(floor("add"), floor("id"));
 }

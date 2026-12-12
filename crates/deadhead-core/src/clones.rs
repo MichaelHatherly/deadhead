@@ -179,10 +179,15 @@ pub fn unit_floor(view: &FileView<'_>, node: NodeId, min_size: usize) -> usize {
 }
 
 /// The named nodes of a function outside its body, nested callables left out. Zero for a
-/// function with no body to set apart.
+/// function with no body to set apart. Counted directly, never as the whole less the body:
+/// a body that is itself a callable, a curried arrow's, is left out of the whole.
 fn signature_size(view: &FileView<'_>, node: NodeId) -> usize {
     view.function_body(node).map_or(0, |body| {
-        subtree_nodes(view, &[node]).len() - subtree_nodes(view, &[body]).len()
+        let inside = body.get()..view.flat.subtree_end(body);
+        subtree_nodes(view, &[node])
+            .into_iter()
+            .filter(|n| !inside.contains(&n.get()))
+            .count()
     })
 }
 
