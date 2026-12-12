@@ -1770,3 +1770,14 @@ since it runs when the module loads. `unreferenced` gains clap 10 to 15 (test ty
 only from dead types, and an unused alias) and jackson-core 5 to 7 (two unused nested test
 classes).
 
+## A JavaScript or TypeScript module-level `const` is a definition
+
+Dendro.jl reads every `const` as a local, so a module-level one is no corpus symbol: nothing
+resolves to it, an unused one is never reported, and a function bound to one
+(`const f = () => ...`) is a coupling unit nothing calls. The port reads a `const` at module
+scope, exported or not, as a definition, and binds it to the callable it names, so a call to
+`f` reaches `f`'s unit. A `let`, and a `const` inside a function or block, stay locals.
+`unreferenced` gains axios 2 to 46 and zod 0 to 6, nearly all consts in type-checking test
+fixtures that nothing reads. zod's placement rules see its arrow-function exports:
+`split_audience` 3 to 6, `hub` 0 to 2, `misplaced` 0 to 1 and `scattered` 2 to 1, and axios'
+`split_audience` 0 to 1.

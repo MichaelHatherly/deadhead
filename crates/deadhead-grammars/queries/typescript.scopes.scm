@@ -66,7 +66,13 @@
 (optional_parameter "readonly" pattern: (identifier) @definition.member.property)
 
 ; --- Local bindings ---
-(lexical_declaration (variable_declarator name: (identifier) @definition.local))
+; A module-level `const` is a definition other files import, as a function is; a `let`, or a
+; `const` inside a function or block, is a local.
+((lexical_declaration kind: "const" (variable_declarator name: (identifier) @definition.const)) @_decl
+  (#has-parent? @_decl program export_statement))
+((lexical_declaration kind: "const" (variable_declarator name: (identifier) @definition.local)) @_decl
+  (#not-has-parent? @_decl program export_statement))
+(lexical_declaration kind: "let" (variable_declarator name: (identifier) @definition.local))
 (variable_declaration (variable_declarator name: (identifier) @definition.local)) @function_scoped
 ; A `for (const k of xs)` or `for (let k in o)` header declares its loop variable, and a
 ; `for (var k ...)` its function's.
