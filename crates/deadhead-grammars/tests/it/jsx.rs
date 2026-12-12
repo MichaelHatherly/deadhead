@@ -115,6 +115,17 @@ fn a_component_named_only_by_an_element_is_referenced() {
     }
 }
 
+// An attribute's name is the prop it sets, so it keeps no same-named function alive; the
+// expression it is set to is a use.
+#[test]
+fn an_attribute_name_is_no_use() {
+    let src = "function onPick() {\n  return 1;\n}\nfunction handler() {\n  return 2;\n}\nexport function App() {\n  return <Panel onPick={handler} />;\n}\nfunction Panel() {\n  return <p />;\n}\n";
+    for (ext, lang) in DIALECTS {
+        let flagged = unreferenced_units(lang, &format!("app.{ext}"), src);
+        assert_eq!(flagged, BTreeSet::from(["onPick".to_owned()]), ".{ext}");
+    }
+}
+
 // Rendering an imported component is a cross-file reference, so placement reads the pull.
 #[test]
 fn an_imported_component_rendered_by_element_resolves_across_files() {

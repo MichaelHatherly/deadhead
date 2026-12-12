@@ -68,7 +68,7 @@ axios	empty_catch	1
 axios	fan_out	375
 axios	function_length	328
 axios	local_count	340
-axios	low_cohesion	6
+axios	low_cohesion	7
 axios	near_duplicate	129
 axios	nesting_depth	5
 axios	npath	285
@@ -301,7 +301,7 @@ zod	back_edge	3
 zod	boolean_complexity	11
 zod	cognitive_complexity	596
 zod	cyclomatic	527
-zod	distant_definition	55
+zod	distant_definition	53
 zod	divisible_package	1
 zod	duplicate	588
 zod	empty_body	33

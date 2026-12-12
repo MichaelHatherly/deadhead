@@ -412,6 +412,21 @@ fn unreferenced_reads_a_module_level_const_as_a_definition_ecmascript() {
     }
 }
 
+// An object literal's key names the property it defines and reads nothing, so it never
+// keeps a same-named function alive. A shorthand key reads the variable it names.
+#[test]
+fn unreferenced_reads_an_object_literal_key_as_no_use_ecmascript() {
+    for (lang, file) in [("javascript", "a.js"), ("typescript", "a.ts")] {
+        let src = "function keyed() { return 1; }\nfunction shorthand() { return 2; }\n\
+                   export function f(start) { return start({ keyed: 1, shorthand }); }\n";
+        assert_eq!(
+            sites(&[(lang, file, src)]),
+            set(&[(file, "keyed")]),
+            "{lang}"
+        );
+    }
+}
+
 // A const's initializer runs when the module loads, so what it names is reached from
 // top-level code even when nothing reads the const. Only a function the const binds is
 // its own.
