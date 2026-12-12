@@ -207,6 +207,14 @@ A Storybook story exercises the component beside it as a test does, so a `*.stor
 counts as one. A directory matches as a whole path component, so `src/testing/` holds no tests. A language
 registered in a config has no test files. Every other rule reads a test file like any other.
 
+A project's own test helpers often follow no convention. The top-level `tests` key in
+`.deadhead.toml` lists more, as gitignore-style patterns matched below the scan root, in any
+language. A file matching one, or sitting in a directory that does, is a test file:
+
+```toml
+tests = ["*-spec-support.*", "test-utils/"]
+```
+
 ## Limitations
 
 - A Bash `if`, `elif` or `else` holds its commands directly, beside its condition, with no

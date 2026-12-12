@@ -5,8 +5,9 @@ use crate::support::digests;
 use std::fs;
 
 use deadhead_core::{
-    AnalyzeRequest, Config, ConfigChoice, Finding, MIN_MISPLACED_FILES, MIN_MISPLACED_REFS,
-    Reading, build_corpus_graph, cluster_misplaced, corpus_symbols, resolve_linkage, test_files,
+    AnalyzeRequest, Config, ConfigChoice, Finding, IgnoreSet, MIN_MISPLACED_FILES,
+    MIN_MISPLACED_REFS, Reading, build_corpus_graph, cluster_misplaced, corpus_symbols,
+    resolve_linkage, test_files,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
@@ -22,7 +23,11 @@ fn misplaced(spec: &[(&str, &str, &str)], min_refs: f64) -> Vec<Finding> {
         cut: 0.95,
         min_files: MIN_MISPLACED_FILES,
     };
-    let tests = test_files(files.iter().map(|f| (f.language(), f.path())), &[]);
+    let tests = test_files(
+        files.iter().map(|f| (f.language(), f.path())),
+        &[],
+        &IgnoreSet::default(),
+    );
     cluster_misplaced(
         &files,
         &tests,

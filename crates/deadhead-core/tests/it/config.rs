@@ -539,6 +539,21 @@ fn the_source_limits_are_configured_at_the_top_level() {
 }
 
 #[test]
+fn a_top_level_tests_key_reads_its_patterns() {
+    let root = tempfile::tempdir().unwrap();
+    let config = load(root.path(), "tests = [\"*-spec-support.*\"]\n").config;
+    assert_eq!(config.tests(), ["*-spec-support.*"]);
+    assert!(config.to_toml().contains("tests = [\"*-spec-support.*\"]"));
+}
+
+#[test]
+fn a_tests_pattern_that_does_not_compile_is_an_error() {
+    let message = load_error("tests = [\"a[\"]\n");
+    assert!(message.contains("`tests`"), "{message}");
+    assert!(message.contains("a["), "{message}");
+}
+
+#[test]
 fn a_top_level_ignore_excludes_paths_from_collection() {
     let root = tempfile::tempdir().unwrap();
     write(&root.path().join("vendor/v.jl"), "f() = 1\n");
