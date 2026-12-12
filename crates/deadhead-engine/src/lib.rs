@@ -375,25 +375,29 @@ fn refresh(
     {
         return Ok((old.clone(), Refreshed::Kept));
     }
-    let overlay = sources.overlays.get(path);
-    let bytes = match overlay {
-        Some(text) => text.to_vec(),
-        None => scan.read(file)?,
-    };
+    let (bytes, cache) = current_bytes(scan, file, sources)?;
     if let Some(old) = old
         && *old.key() == scan.key(file, blake3::hash(&bytes))
     {
         return Ok((old.clone(), Refreshed::Kept));
     }
-    let cache = if overlay.is_some() {
-        None
-    } else {
-        sources.cache
-    };
     let (digest, source) = scan.load_or_digest(file, &bytes, cache)?;
     let how = match source {
         DigestSource::Cache => Refreshed::Loaded,
         DigestSource::Parse => Refreshed::Digested,
     };
     Ok((digest, how))
+}
+
+/// The `file`th file's text, its overlay's when it has one, else read from disk, and the
+/// digest cache its digest may come from, none for an overlay.
+fn current_bytes<'a>(
+    scan: &PreparedScan,
+    file: usize,
+    sources: &Sources<'a>,
+) -> Result<(Vec<u8>, Option<&'a DigestCache>), AnalyzeError> {
+    match sources.overlays.get(scan.path(file)) {
+        Some(text) => Ok((text.to_vec(), None)),
+        None => Ok((scan.read(file)?, sources.cache)),
+    }
 }

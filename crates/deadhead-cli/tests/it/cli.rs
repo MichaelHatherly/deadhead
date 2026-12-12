@@ -272,14 +272,21 @@ fn cli_text_report_leaves_suppressed_findings_out_and_counts_them() {
     );
 }
 
-#[test]
-fn cli_cut_moves_the_percentile_flag() {
-    let cli = Cli::new();
+/// Four files of one to four guards, inside the cyclomatic band, beside padding enough to
+/// rank them.
+fn small_guards() -> TempDir {
     let dir = TempDir::new().unwrap();
     for (i, n) in [1, 2, 3, 4].into_iter().enumerate() {
         fs::write(dir.path().join(format!("g{i}.jl")), guards("g", n)).unwrap();
     }
     fs::write(dir.path().join("pad.jl"), padding(20)).unwrap();
+    dir
+}
+
+#[test]
+fn cli_cut_moves_the_percentile_flag() {
+    let cli = Cli::new();
+    let dir = small_guards();
     let count = |cut: &str| {
         cli.stdout(&["check", "--all", &format!("--cut={cut}"), s(dir.path())])
             .matches("cyclomatic")
@@ -293,11 +300,7 @@ fn cli_cut_moves_the_percentile_flag() {
 #[test]
 fn cli_text_report_hides_percentile_only_findings_unless_all() {
     let cli = Cli::new();
-    let dir = TempDir::new().unwrap();
-    for (i, n) in [1, 2, 3, 4].into_iter().enumerate() {
-        fs::write(dir.path().join(format!("g{i}.jl")), guards("g", n)).unwrap();
-    }
-    fs::write(dir.path().join("pad.jl"), padding(20)).unwrap();
+    let dir = small_guards();
     let text = cli.stdout(&["check", "--cut=0.1", s(dir.path())]);
     assert!(!text.contains("cyclomatic"), "{text}");
     assert!(
@@ -813,12 +816,11 @@ fn graph_runs_a_config_declaring_lua_rules() {
     }
 }
 
-// A config's Lua rules run in the per-file stage and are scored, suppressed and reported
-// like built-ins: a scalar by its band and its percentile, a flag at its declared severity,
-// a `deadhead-ignore` naming one accepted and an unknown name still warned about.
-#[test]
-fn cli_runs_lua_rules_declared_in_the_config() {
-    let (_tmp, root) = scripted_repo(&[
+/// A scripted repository whose `a.jl` holds a to-do comment and four guards, whose `b.jl`
+/// accepts its to-do comment with a directive that also names an unknown rule, beside
+/// padding enough to rank.
+fn lua_rules_repo() -> (TempDir, std::path::PathBuf) {
+    scripted_repo(&[
         (
             "a.jl",
             modsrc(&["f(1)"], &format!("# TODO tidy\n{}", guards("f", 4))),
@@ -831,7 +833,29 @@ fn cli_runs_lua_rules_declared_in_the_config() {
             ),
         ),
         ("pad.jl", padding(20)),
-    ]);
+    ])
+}
+
+/// Each finding's first file name, without its directory, and its `suppressed` value.
+fn file_names_and_suppressed(findings: &[&serde_json::Value]) -> Vec<(String, serde_json::Value)> {
+    findings
+        .iter()
+        .map(|f| {
+            let file = f["locations"][0]["file"].as_str().unwrap().to_owned();
+            (
+                file.rsplit('/').next().unwrap().to_owned(),
+                f["suppressed"].clone(),
+            )
+        })
+        .collect()
+}
+
+// A config's Lua rules run in the per-file stage and are scored, suppressed and reported
+// like built-ins: a scalar by its band and its percentile, a flag at its declared severity,
+// a `deadhead-ignore` naming one accepted and an unknown name still warned about.
+#[test]
+fn cli_runs_lua_rules_declared_in_the_config() {
+    let (_tmp, root) = lua_rules_repo();
     let cli = Cli::trusting(&root);
     let out = cli.run(&["check", "--format", "json", s(&root.join("src"))]);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -853,18 +877,8 @@ fn cli_runs_lua_rules_declared_in_the_config() {
     assert_eq!(decisions[0]["locations"][0]["unit"], "f");
 
     let todos = of_metric(&findings, "todo_left");
-    let sites: Vec<_> = todos
-        .iter()
-        .map(|f| {
-            let file = f["locations"][0]["file"].as_str().unwrap().to_owned();
-            (
-                file.rsplit('/').next().unwrap().to_owned(),
-                f["suppressed"].clone(),
-            )
-        })
-        .collect();
     assert_eq!(
-        sites,
+        file_names_and_suppressed(&todos),
         [
             ("a.jl".to_owned(), serde_json::Value::Bool(false)),
             ("b.jl".to_owned(), serde_json::Value::Bool(true)),
@@ -918,17 +932,11 @@ fn cli_fails_on_a_lua_rule_error_naming_script_rule_and_file() {
     assert_eq!(stderr.matches("todo scan broke").count(), 1, "{stderr}");
 }
 
-// A script that never returns is stopped at the time limit rather than hanging the scan.
-// Interpreted code takes a hook and fails as any script error does, naming the file.
-#[test]
-fn a_lua_rule_past_its_time_limit_is_stopped_in_the_interpreter() {
+/// The stderr of a check whose `todo_left` script is `lua`, run on one thread under a 0.5 s
+/// script time limit, after checking it failed within 30 s.
+fn stderr_past_time_limit(lua: &str) -> String {
     let (_tmp, root) = scripted_repo(&[("a.jl", modsrc(&["f(1)"], "f(x) = x\n"))]);
-    fs::write(
-        root.join("lint/todo.lua"),
-        "local M = { layout = 3 }\nfunction M.measure(t)\n  while true do end\nend\n\
-         jit.off(M.measure, true)\nreturn M\n",
-    )
-    .unwrap();
+    fs::write(root.join("lint/todo.lua"), lua).unwrap();
     let started = std::time::Instant::now();
     let out = Cli::trusting(&root).run_env(
         &["check", "--threads", "1", s(&root.join("src"))],
@@ -936,49 +944,57 @@ fn a_lua_rule_past_its_time_limit_is_stopped_in_the_interpreter() {
         "0.5",
         std::time::Duration::from_mins(1),
     );
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    stderr
+}
+
+// A script that never returns is stopped at the time limit rather than hanging the scan.
+// Interpreted code takes a hook and fails as any script error does, naming the file.
+#[test]
+fn a_lua_rule_past_its_time_limit_is_stopped_in_the_interpreter() {
+    let stderr = stderr_past_time_limit(
+        "local M = { layout = 3 }\nfunction M.measure(t)\n  while true do end\nend\n\
+         jit.off(M.measure, true)\nreturn M\n",
+    );
     for part in ["ran past", "0.5 s", "`todo_left`", "lint/todo.lua", "a.jl"] {
         assert!(stderr.contains(part), "{part:?} missing from {stderr}");
     }
-    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
 }
 
 // A loop LuaJIT has compiled takes no hook, so the watchdog ends the process with an error.
 #[test]
 fn a_compiled_lua_loop_past_its_time_limit_ends_the_process() {
-    let (_tmp, root) = scripted_repo(&[("a.jl", modsrc(&["f(1)"], "f(x) = x\n"))]);
-    fs::write(
-        root.join("lint/todo.lua"),
+    let stderr = stderr_past_time_limit(
         "local M = { layout = 3 }\nfunction M.measure(t)\n  while true do end\nend\nreturn M\n",
-    )
-    .unwrap();
-    let started = std::time::Instant::now();
-    let out = Cli::trusting(&root).run_env(
-        &["check", "--threads", "1", s(&root.join("src"))],
-        "DEADHEAD_SCRIPT_TIMEOUT",
-        "0.5",
-        std::time::Duration::from_mins(1),
     );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
     for part in ["ran past", "lint/todo.lua", "measure"] {
         assert!(stderr.contains(part), "{part:?} missing from {stderr}");
     }
-    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
 }
 
 fn json_doc(out: &[u8]) -> serde_json::Value {
     serde_json::from_slice(out).unwrap()
 }
 
-fn skipped_rules(doc: &serde_json::Value) -> Vec<String> {
-    doc["skipped_scripts"]
+/// The rule of each script the JSON report `doc` lists under `list`.
+fn script_rules(doc: &serde_json::Value, list: &str) -> Vec<String> {
+    doc[list]
         .as_array()
         .unwrap()
         .iter()
         .map(|s| s["rule"].as_str().unwrap().to_owned())
         .collect()
+}
+
+fn skipped_rules(doc: &serde_json::Value) -> Vec<String> {
+    script_rules(doc, "skipped_scripts")
+}
+
+/// The lines of `text` that start with `prefix`.
+fn lines_starting<'t>(text: &'t str, prefix: &str) -> Vec<&'t str> {
+    text.lines().filter(|l| l.starts_with(prefix)).collect()
 }
 
 // An untrusted repository's scripts never run. Every report says so, naming the rules it
@@ -1016,18 +1032,12 @@ fn cli_skips_untrusted_repo_scripts_and_lists_them_in_every_format() {
     assert!(gated.contains("`todo_left`"), "{gated}");
 
     let github = cli.stdout(&["check", "--format", "github", s(&src)]);
-    let warnings: Vec<_> = github
-        .lines()
-        .filter(|l| l.starts_with("::warning title=deadhead%3A skipped script::"))
-        .collect();
+    let warnings = lines_starting(&github, "::warning title=deadhead%3A skipped script::");
     assert_eq!(warnings.len(), 2, "{github}");
 
     let shown = cli.stdout(&["config", "show", s(&root)]);
     assert!(shown.parse::<toml::Table>().is_ok(), "{shown}");
-    let notes: Vec<_> = shown
-        .lines()
-        .filter(|l| l.starts_with("# skipped"))
-        .collect();
+    let notes = lines_starting(&shown, "# skipped");
     assert_eq!(notes.len(), 2, "{shown}");
     assert!(notes.iter().all(|l| l.contains(&command)), "{shown}");
     assert!(
@@ -1036,15 +1046,21 @@ fn cli_skips_untrusted_repo_scripts_and_lists_them_in_every_format() {
     );
 }
 
-// `deadhead trust` lets a repository's scripts run until one changes; `--list` shows what is
-// recorded and `deadhead untrust` takes it back.
+/// A scripted repository with a to-do comment in `src/a.jl`, and what `deadhead trust` under `cli`
+/// printed for it.
+fn trusted_todo_repo(cli: &Cli) -> (TempDir, std::path::PathBuf, String) {
+    let (tmp, root) = todo_repo();
+    let trusted = cli.stdout(&["trust", s(&root.join("src"))]);
+    (tmp, root, trusted)
+}
+
+// `deadhead trust` lets a repository's scripts run, and `--list` shows what is recorded.
 #[test]
-fn cli_trust_runs_repo_scripts_until_they_change() {
-    let (_tmp, root) = scripted_repo(&[("a.jl", modsrc(&["f(1)"], "# TODO tidy\nf(x) = x\n"))]);
+fn cli_trust_runs_repo_scripts_and_lists_them() {
+    let cli = Cli::new();
+    let (_tmp, root, trusted) = trusted_todo_repo(&cli);
     let canonical = dunce::canonicalize(&root).unwrap();
     let src = root.join("src");
-    let cli = Cli::new();
-    let trusted = cli.stdout(&["trust", s(&root.join("src"))]);
     assert!(trusted.contains("lint/todo.lua"), "{trusted}");
     assert!(
         trusted.contains(&canonical.display().to_string()),
@@ -1069,7 +1085,16 @@ fn cli_trust_runs_repo_scripts_until_they_change() {
         "{listed}"
     );
     assert!(listed.contains("lint/decisions.lua"), "{listed}");
+}
 
+// A trusted script stops running once it changes, and `deadhead untrust` takes the trust
+// back.
+#[test]
+fn cli_trust_ends_when_a_script_changes_or_on_untrust() {
+    let cli = Cli::new();
+    let (_tmp, root, _) = trusted_todo_repo(&cli);
+    let canonical = dunce::canonicalize(&root).unwrap();
+    let src = root.join("src");
     fs::write(
         root.join("lint/todo.lua"),
         TODO_LUA.replace("TODO", "FIXME"),
@@ -1093,76 +1118,106 @@ fn cli_trust_runs_repo_scripts_until_they_change() {
 }
 
 fn opted_in_rules(doc: &serde_json::Value) -> Vec<String> {
-    doc["opted_in_scripts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s["rule"].as_str().unwrap().to_owned())
-        .collect()
+    script_rules(doc, "opted_in_scripts")
+}
+
+/// A way to run a repository's scripts for one run without recorded trust: the flag it
+/// adds, the `DEADHEAD_TRUST_REPO` value it sets, and the name reports give it.
+#[derive(Clone, Copy)]
+struct OptIn {
+    flag: Option<&'static str>,
+    env: Option<&'static str>,
+    name: &'static str,
+}
+
+/// A scripted repository with a to-do comment in `src/a.jl`.
+fn todo_repo() -> (TempDir, std::path::PathBuf) {
+    scripted_repo(&[("a.jl", modsrc(&["f(1)"], "# TODO tidy\nf(x) = x\n"))])
 }
 
 // CI checks out a repository nobody ran `deadhead trust` in. `--trust-repo`, or
 // `DEADHEAD_TRUST_REPO=1`, runs its scripts for that one run, so `--check` gates on them;
 // every report says they ran under the opt-in, and nothing is recorded.
-#[test]
-fn cli_trust_repo_runs_repo_scripts_for_one_run() {
-    let (_tmp, root) = scripted_repo(&[("a.jl", modsrc(&["f(1)"], "# TODO tidy\nf(x) = x\n"))]);
+fn assert_opt_in_runs_repo_scripts_for_one_run(opt_in: OptIn) {
+    let (_tmp, root) = todo_repo();
     let src = root.join("src");
     let cli = Cli::new();
-    let plain = cli.stdout(&["check", "--check", s(&src)]);
-    assert!(!plain.contains("todo_left (high)"), "{plain}");
-    for (flag, env, opt_in) in [
-        (Some("--trust-repo"), None, "--trust-repo"),
-        (None, Some("1"), "DEADHEAD_TRUST_REPO=1"),
-    ] {
-        let run = |args: &[&str]| {
-            let mut all: Vec<&str> = args.to_vec();
-            all.extend(flag);
-            all.push(s(&src));
-            cli.run_with(&all, env)
-        };
-        let gated = run(&["check", "--check"]);
-        assert_eq!(gated.status.code(), Some(1), "{opt_in}");
-        let text = String::from_utf8_lossy(&gated.stdout);
-        for part in ["todo_left (high)", "ran without recorded trust", opt_in] {
-            assert!(text.contains(part), "{part:?} missing from {text}");
-        }
-        let stderr = String::from_utf8_lossy(&gated.stderr);
-        assert_eq!(stderr.matches(opt_in).count(), 2, "{stderr}");
-
-        let json = run(&["check", "--format", "json"]);
-        let doc = json_doc(&json.stdout);
-        assert_eq!(opted_in_rules(&doc), ["decisions", "todo_left"]);
-        assert_eq!(skipped_rules(&doc), [] as [std::string::String; 0]);
-        assert_eq!(
-            of_metric(&json_findings(&json.stdout), "todo_left").len(),
-            1
-        );
-
-        let github = String::from_utf8(run(&["check", "--format", "github"]).stdout).unwrap();
-        let notices = github
-            .lines()
-            .filter(|l| l.starts_with("::notice title=deadhead%3A untrusted script::"))
-            .count();
-        assert_eq!(notices, 2, "{github}");
-
-        let mut show = vec!["config", "show"];
-        show.extend(flag);
-        show.push(s(&root));
-        let shown = String::from_utf8(cli.run_with(&show, env).stdout).unwrap();
-        assert!(shown.parse::<toml::Table>().is_ok(), "{shown}");
-        let notes: Vec<_> = shown
-            .lines()
-            .filter(|l| l.starts_with("# trusted for this run"))
-            .collect();
-        assert_eq!(notes.len(), 2, "{shown}");
-        assert!(notes.iter().all(|l| l.contains(opt_in)), "{shown}");
-        assert!(!shown.contains("# skipped"), "{shown}");
+    let OptIn { flag, env, name } = opt_in;
+    let run = |args: &[&str]| {
+        let mut all: Vec<&str> = args.to_vec();
+        all.extend(flag);
+        all.push(s(&src));
+        cli.run_with(&all, env)
+    };
+    let gated = run(&["check", "--check"]);
+    assert_eq!(gated.status.code(), Some(1), "{name}");
+    let text = String::from_utf8_lossy(&gated.stdout);
+    for part in ["todo_left (high)", "ran without recorded trust", name] {
+        assert!(text.contains(part), "{part:?} missing from {text}");
     }
+    let stderr = String::from_utf8_lossy(&gated.stderr);
+    assert_eq!(stderr.matches(name).count(), 2, "{stderr}");
+
+    let json = run(&["check", "--format", "json"]);
+    let doc = json_doc(&json.stdout);
+    assert_eq!(opted_in_rules(&doc), ["decisions", "todo_left"]);
+    assert_eq!(skipped_rules(&doc), [] as [std::string::String; 0]);
+    assert_eq!(
+        of_metric(&json_findings(&json.stdout), "todo_left").len(),
+        1
+    );
+
+    let github = String::from_utf8(run(&["check", "--format", "github"]).stdout).unwrap();
+    let notices = lines_starting(&github, "::notice title=deadhead%3A untrusted script::");
+    assert_eq!(notices.len(), 2, "{github}");
+
+    assert_config_show_notes_opt_in(&cli, &root, opt_in);
     assert!(
         !cli.home.path().join("trust").exists(),
         "an opt-in wrote the store"
     );
+}
+
+/// Checks that `config show` under `opt_in` notes each script as trusted for this run.
+fn assert_config_show_notes_opt_in(cli: &Cli, root: &Path, opt_in: OptIn) {
+    let mut show = vec!["config", "show"];
+    show.extend(opt_in.flag);
+    show.push(s(root));
+    let shown = String::from_utf8(cli.run_with(&show, opt_in.env).stdout).unwrap();
+    assert!(shown.parse::<toml::Table>().is_ok(), "{shown}");
+    let notes = lines_starting(&shown, "# trusted for this run");
+    assert_eq!(notes.len(), 2, "{shown}");
+    assert!(notes.iter().all(|l| l.contains(opt_in.name)), "{shown}");
+    assert!(!shown.contains("# skipped"), "{shown}");
+}
+
+#[test]
+fn cli_trust_repo_flag_runs_repo_scripts_for_one_run() {
+    assert_opt_in_runs_repo_scripts_for_one_run(OptIn {
+        flag: Some("--trust-repo"),
+        env: None,
+        name: "--trust-repo",
+    });
+}
+
+#[test]
+fn cli_trust_repo_env_runs_repo_scripts_for_one_run() {
+    assert_opt_in_runs_repo_scripts_for_one_run(OptIn {
+        flag: None,
+        env: Some("1"),
+        name: "DEADHEAD_TRUST_REPO=1",
+    });
+}
+
+// Without an opt-in, or with `DEADHEAD_TRUST_REPO=0`, an untrusted repository's scripts are
+// skipped, and any other value is an error.
+#[test]
+fn cli_runs_no_repo_scripts_without_an_opt_in() {
+    let (_tmp, root) = todo_repo();
+    let src = root.join("src");
+    let cli = Cli::new();
+    let plain = cli.stdout(&["check", "--check", s(&src)]);
+    assert!(!plain.contains("todo_left (high)"), "{plain}");
     let off = cli.run_with(&["check", "--format", "json", s(&src)], Some("0"));
     assert_eq!(
         skipped_rules(&json_doc(&off.stdout)),
@@ -1303,6 +1358,27 @@ fn cli_reports_a_corrupt_entry_only_under_debug() {
     assert_eq!(stderr.matches("digest cache entry").count(), 3, "{stderr}");
 }
 
+/// The stdout of a `deadhead` server run with `args` on the client messages `input`, after
+/// checking it exited cleanly.
+fn serve_session(cli: &Cli, args: &[&str], input: String) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_deadhead"))
+        .env("HOME", cli.home.path())
+        .env("XDG_CONFIG_HOME", cli.home.path())
+        .env("DEADHEAD_CACHE_DIR", cli.home.path().join("cache"))
+        .env("DEADHEAD_TRUST_STORE", cli.home.path().join("trust.toml"))
+        .env_remove("DEADHEAD_TRUST_REPO")
+        .args(args)
+        .write_stdin(input)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 /// `messages` framed as LSP base-protocol messages, one after another.
 fn lsp_frames(messages: &[serde_json::Value]) -> String {
     let mut out = String::new();
@@ -1334,22 +1410,7 @@ fn cli_lsp_serves_a_session_on_stdio() {
         serde_json::json!({ "jsonrpc": "2.0", "id": 3, "method": "shutdown" }),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit" }),
     ]);
-    let out = Command::new(env!("CARGO_BIN_EXE_deadhead"))
-        .env("HOME", cli.home.path())
-        .env("XDG_CONFIG_HOME", cli.home.path())
-        .env("DEADHEAD_CACHE_DIR", cli.home.path().join("cache"))
-        .env("DEADHEAD_TRUST_STORE", cli.home.path().join("trust.toml"))
-        .env_remove("DEADHEAD_TRUST_REPO")
-        .arg("lsp")
-        .write_stdin(input)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let stdout = serve_session(&cli, &["lsp"], input);
     assert!(stdout.contains("\"textDocumentSync\""), "{stdout}");
     assert!(stdout.contains("empty_body"), "{stdout}");
     assert!(stdout.contains("flowchart"), "{stdout}");
@@ -1377,23 +1438,7 @@ fn cli_mcp_serves_a_session_on_stdio() {
     ];
     let lines: Vec<String> = messages.iter().map(ToString::to_string).collect();
     let input = lines.join("\n") + "\n";
-    let out = Command::new(env!("CARGO_BIN_EXE_deadhead"))
-        .env("HOME", cli.home.path())
-        .env("XDG_CONFIG_HOME", cli.home.path())
-        .env("DEADHEAD_CACHE_DIR", cli.home.path().join("cache"))
-        .env("DEADHEAD_TRUST_STORE", cli.home.path().join("trust.toml"))
-        .env_remove("DEADHEAD_TRUST_REPO")
-        .args(["mcp", "--root"])
-        .arg(&root)
-        .write_stdin(input)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let stdout = serve_session(&cli, &["mcp", "--root", s(&root)], input);
     let replies: Vec<serde_json::Value> = stdout
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())

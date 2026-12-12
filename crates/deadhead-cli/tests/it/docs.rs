@@ -133,66 +133,94 @@ fn anchors(prose: &str) -> BTreeSet<String> {
 
 /// The target of every inline link `[text](target)` in `prose`, inline code skipped.
 fn link_targets(prose: &str) -> Vec<String> {
+    prose.lines().flat_map(line_link_targets).collect()
+}
+
+/// The target of every inline link on one `line`, inline code skipped.
+fn line_link_targets(line: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for line in prose.lines() {
-        let mut in_code = false;
-        let bytes = line.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'`' => in_code = !in_code,
-                b']' if !in_code && bytes.get(i + 1) == Some(&b'(') => {
-                    if let Some(end) = line[i + 2..].find(')') {
-                        out.push(line[i + 2..i + 2 + end].to_owned());
-                    }
+    let mut in_code = false;
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'`' => in_code = !in_code,
+            b']' if !in_code && bytes.get(i + 1) == Some(&b'(') => {
+                if let Some(end) = line[i + 2..].find(')') {
+                    out.push(line[i + 2..i + 2 + end].to_owned());
                 }
-                _ => {}
             }
-            i += 1;
+            _ => {}
         }
+        i += 1;
     }
     out
 }
 
+/// What `book_links_resolve` gathers over the book: a line per link that reaches no page or
+/// heading, or page missing from `SUMMARY.md`, and the pages `SUMMARY.md` links to.
+#[derive(Default)]
+struct LinkCheck {
+    broken: Vec<String>,
+    listed: BTreeSet<PathBuf>,
+}
+
+impl LinkCheck {
+    /// Checks the link `target` on `page`, and records the page a `SUMMARY.md` link names.
+    fn link(&mut self, page: &Path, target: &str) {
+        let is_summary = page.ends_with("SUMMARY.md");
+        if target.contains("://") || target.starts_with("mailto:") {
+            return;
+        }
+        if target.is_empty() {
+            assert!(is_summary, "{}: empty link outside SUMMARY.md", rel(page));
+            return;
+        }
+        let (file, anchor) = target.split_once('#').unwrap_or((target, ""));
+        let resolved = if file.is_empty() {
+            page.to_owned()
+        } else {
+            page.parent().unwrap().join(file)
+        };
+        if is_summary {
+            self.listed
+                .insert(dunce::canonicalize(&resolved).unwrap_or(resolved.clone()));
+        }
+        let Ok(text) = fs::read_to_string(&resolved) else {
+            self.broken
+                .push(format!("{}: {target} (no such page)", rel(page)));
+            return;
+        };
+        if !anchor.is_empty() && !anchors(&split(&text).1).contains(anchor) {
+            self.broken
+                .push(format!("{}: {target} (no such heading)", rel(page)));
+        }
+    }
+
+    /// Records `page` as broken when `SUMMARY.md` does not link to it.
+    fn listing(&mut self, page: &Path) {
+        if !page.ends_with("SUMMARY.md")
+            && !self.listed.contains(&dunce::canonicalize(page).unwrap())
+        {
+            self.broken
+                .push(format!("{}: not listed in SUMMARY.md", rel(page)));
+        }
+    }
+}
+
 #[test]
 fn book_links_resolve() {
-    let mut broken = Vec::new();
-    let mut listed = BTreeSet::new();
+    let mut check = LinkCheck::default();
     for page in pages() {
         let (_, prose) = split(&fs::read_to_string(&page).unwrap());
-        let is_summary = page.ends_with("SUMMARY.md");
         for target in link_targets(&prose) {
-            if target.contains("://") || target.starts_with("mailto:") {
-                continue;
-            }
-            if target.is_empty() {
-                assert!(is_summary, "{}: empty link outside SUMMARY.md", rel(&page));
-                continue;
-            }
-            let (file, anchor) = target.split_once('#').unwrap_or((&target, ""));
-            let resolved = if file.is_empty() {
-                page.clone()
-            } else {
-                page.parent().unwrap().join(file)
-            };
-            if is_summary {
-                listed.insert(dunce::canonicalize(&resolved).unwrap_or(resolved.clone()));
-            }
-            let Ok(text) = fs::read_to_string(&resolved) else {
-                broken.push(format!("{}: {target} (no such page)", rel(&page)));
-                continue;
-            };
-            if !anchor.is_empty() && !anchors(&split(&text).1).contains(anchor) {
-                broken.push(format!("{}: {target} (no such heading)", rel(&page)));
-            }
+            check.link(&page, &target);
         }
     }
     for page in pages() {
-        if !page.ends_with("SUMMARY.md") && !listed.contains(&dunce::canonicalize(&page).unwrap()) {
-            broken.push(format!("{}: not listed in SUMMARY.md", rel(&page)));
-        }
+        check.listing(&page);
     }
-    assert!(broken.is_empty(), "{}", broken.join("\n"));
+    assert!(check.broken.is_empty(), "{}", check.broken.join("\n"));
 }
 
 #[test]
@@ -270,71 +298,136 @@ fn run_page(page: &Path) -> Vec<String> {
     {
         return Vec::new();
     }
-    let dir = fixture();
-    let home = dir.path().join("home");
-    fs::create_dir(&home).unwrap();
-    let bin = Path::new(env!("CARGO_BIN_EXE_deadhead")).parent().unwrap();
-    let path = std::env::join_paths(
-        std::iter::once(bin.to_owned())
-            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
-    let mut cwd = dir.path().join("project");
-    let mut failures = Vec::new();
-    let mut seen: HashMap<(PathBuf, &str), std::process::Output> = HashMap::new();
+    let sandbox = Sandbox::new();
+    let mut run = PageRun {
+        page,
+        cwd: sandbox.project(),
+        sandbox,
+        seen: HashMap::new(),
+        failures: Vec::new(),
+    };
     for block in &blocks {
+        run.block(block);
+    }
+    run.failures
+}
+
+/// A fresh fixture project for one page's commands, with a home directory of its own and the
+/// built `deadhead` first on `PATH`.
+#[cfg(unix)]
+struct Sandbox {
+    dir: TempDir,
+    home: PathBuf,
+    path: std::ffi::OsString,
+}
+
+#[cfg(unix)]
+impl Sandbox {
+    fn new() -> Self {
+        let dir = fixture();
+        let home = dir.path().join("home");
+        fs::create_dir(&home).unwrap();
+        let bin = Path::new(env!("CARGO_BIN_EXE_deadhead")).parent().unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(bin.to_owned())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        Sandbox { dir, home, path }
+    }
+
+    /// The fixture project's root, where a page's commands start.
+    fn project(&self) -> PathBuf {
+        self.dir.path().join("project")
+    }
+
+    /// Runs `command` with `sh` in `cwd`, under the sandbox's home and `PATH`.
+    fn run(&self, command: &str, cwd: &Path) -> std::process::Output {
+        let home = &self.home;
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .current_dir(cwd)
+            .env("PATH", &self.path)
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home)
+            .env("DEADHEAD_CACHE_DIR", home.join("cache"))
+            .env("DEADHEAD_TRUST_STORE", home.join("trust.toml"))
+            .env_remove("DEADHEAD_TRUST_REPO")
+            .env("GIT_AUTHOR_NAME", "Docs")
+            .env("GIT_AUTHOR_EMAIL", "docs@example.com")
+            .env("GIT_COMMITTER_NAME", "Docs")
+            .env("GIT_COMMITTER_EMAIL", "docs@example.com")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    }
+}
+
+/// One page's run through its blocks: the working directory a `cd` moves, the output of
+/// each read-only command since the project last changed, and the failures so far.
+#[cfg(unix)]
+struct PageRun<'b> {
+    page: &'b Path,
+    sandbox: Sandbox,
+    cwd: PathBuf,
+    seen: HashMap<(PathBuf, &'b str), std::process::Output>,
+    failures: Vec<String>,
+}
+
+#[cfg(unix)]
+impl<'b> PageRun<'b> {
+    /// Writes the file `block` names, if any, then runs its commands if it is a console block.
+    fn block(&mut self, block: &'b Block) {
         if block.attr("file").is_some() {
-            seen.clear();
+            self.seen.clear();
         }
-        write_file(&cwd, block);
+        write_file(&self.cwd, block);
         if block.lang != "console" {
-            continue;
+            return;
         }
-        let want: i32 = block.attr("status").map_or(0, |s| s.parse().unwrap());
+        let status: i32 = block.attr("status").map_or(0, |s| s.parse().unwrap());
         let excerpt = block.attrs.iter().any(|a| a == "excerpt");
         for (command, shown) in commands(&block.text) {
-            if let Some(to) = command.strip_prefix("cd ") {
-                cwd = cwd.join(to.trim());
-                continue;
-            }
-            let key = (cwd.clone(), command);
-            if let Some(out) = seen.get(&key) {
-                failures.extend(verdict(page, command, out, want, excerpt.then_some(&shown)));
-                continue;
-            }
-            if !reads_only(command) {
-                seen.clear();
-            }
-            let out = std::process::Command::new("sh")
-                .arg("-c")
-                .arg(command)
-                .current_dir(&cwd)
-                .env("PATH", &path)
-                .env("HOME", &home)
-                .env("XDG_CONFIG_HOME", &home)
-                .env("DEADHEAD_CACHE_DIR", home.join("cache"))
-                .env("DEADHEAD_TRUST_STORE", home.join("trust.toml"))
-                .env_remove("DEADHEAD_TRUST_REPO")
-                .env("GIT_AUTHOR_NAME", "Docs")
-                .env("GIT_AUTHOR_EMAIL", "docs@example.com")
-                .env("GIT_COMMITTER_NAME", "Docs")
-                .env("GIT_COMMITTER_EMAIL", "docs@example.com")
-                .stdin(std::process::Stdio::null())
-                .output()
-                .unwrap();
-            failures.extend(verdict(
-                page,
-                command,
-                &out,
-                want,
-                excerpt.then_some(&shown),
-            ));
-            if reads_only(command) {
-                seen.insert(key, out);
-            }
+            let expected = Expected {
+                status,
+                shown: excerpt.then_some(&shown),
+            };
+            self.command(command, &expected);
         }
     }
-    failures
+
+    /// Runs `command`, or reuses its earlier output when it reads only and nothing changed
+    /// since, and records how it fell short of `expected`.
+    fn command(&mut self, command: &'b str, expected: &Expected<'_>) {
+        if let Some(to) = command.strip_prefix("cd ") {
+            self.cwd = self.cwd.join(to.trim());
+            return;
+        }
+        let key = (self.cwd.clone(), command);
+        if let Some(out) = self.seen.get(&key) {
+            self.failures
+                .extend(verdict(self.page, command, out, expected));
+            return;
+        }
+        if !reads_only(command) {
+            self.seen.clear();
+        }
+        let out = self.sandbox.run(command, &self.cwd);
+        self.failures
+            .extend(verdict(self.page, command, &out, expected));
+        if reads_only(command) {
+            self.seen.insert(key, out);
+        }
+    }
+}
+
+/// What a console block wants of each command: its exit status, and in an `excerpt` block
+/// the output lines it shows.
+#[cfg(unix)]
+struct Expected<'a> {
+    status: i32,
+    shown: Option<&'a Vec<&'a str>>,
 }
 
 /// Whether `command` leaves the project as it found it, so running it again before anything
@@ -344,16 +437,16 @@ fn reads_only(command: &str) -> bool {
     command.starts_with("deadhead check ") || command.starts_with("deadhead graph ")
 }
 
-/// The failures `out` shows for `command`: a status other than `want`, a warning about an
-/// unknown name, or a line of `shown` it did not print.
+/// The failures `out` shows for `command`: a status other than the one `expected`, a warning
+/// about an unknown name, or a line `expected` shows that it did not print.
 #[cfg(unix)]
 fn verdict(
     page: &Path,
     command: &str,
     out: &std::process::Output,
-    want: i32,
-    shown: Option<&Vec<&str>>,
+    expected: &Expected<'_>,
 ) -> Vec<String> {
+    let want = expected.status;
     let mut failures = Vec::new();
     let stderr = String::from_utf8_lossy(&out.stderr);
     let warned = stderr
@@ -367,7 +460,7 @@ fn verdict(
             String::from_utf8_lossy(&out.stdout),
         ));
     }
-    if let Some(shown) = shown
+    if let Some(shown) = expected.shown
         && let Some(missing) = missing_line(shown, &out.stdout)
     {
         failures.push(format!(
@@ -474,10 +567,26 @@ fn facts(section: &str) -> Vec<String> {
 /// `deadhead_core::libraries` reads `[rules]`.
 const LIBRARY_PASSES: [&str; 2] = ["library_duplicate", "library_near_duplicate"];
 
-#[test]
-fn metric_reference_agrees_with_the_code() {
+/// The metric sections of the reference page.
+fn metric_reference() -> BTreeMap<String, String> {
     let page = fs::read_to_string(book_src().join("reference/metrics.md")).unwrap();
-    let sections = metric_sections(&page);
+    metric_sections(&page)
+}
+
+/// Fails listing what `check` finds wrong with each metric's reference section, given its
+/// name, its `METRIC_DOCS` description and the section's text.
+fn assert_each_metric_section(check: impl Fn(&str, &str, &str) -> Vec<String>) {
+    let sections = metric_reference();
+    let wrong: Vec<String> = METRIC_DOCS
+        .iter()
+        .flat_map(|(name, description)| check(name, description, &sections[*name]))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn metric_reference_holds_one_section_per_metric() {
+    let sections = metric_reference();
     let mut documented: Vec<&str> = METRIC_DOCS.iter().map(|(name, _)| *name).collect();
     documented.sort_unstable();
     assert_eq!(
@@ -485,7 +594,29 @@ fn metric_reference_agrees_with_the_code() {
         documented,
         "reference/metrics.md holds one section per metric"
     );
+}
+
+#[test]
+fn metric_reference_descriptions_match_the_code() {
+    assert_each_metric_section(|name, description, section| {
+        if squash(section).contains(&squash(description)) {
+            Vec::new()
+        } else {
+            vec![format!("{name}: description differs from METRIC_DOCS")]
+        }
+    });
+}
+
+#[test]
+fn metric_reference_facts_rows_agree_with_the_code() {
     let config = Config::default();
+    assert_each_metric_section(|name, _, section| {
+        facts_row_errors(name, &facts(section), &CodeFacts::of(name, &config))
+    });
+}
+
+#[test]
+fn metric_reference_links_each_bundled_lua_flag() {
     let bundled: BTreeSet<String> =
         fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../deadhead-lua/lua/flags"))
             .unwrap()
@@ -494,12 +625,53 @@ fn metric_reference_agrees_with_the_code() {
                 path.file_stem().unwrap().to_string_lossy().into_owned()
             })
             .collect();
-    let mut wrong = Vec::new();
-    for (name, description) in METRIC_DOCS {
-        let section = &sections[name];
-        if !squash(section).contains(&squash(description)) {
-            wrong.push(format!("{name}: description differs from METRIC_DOCS"));
+    assert_each_metric_section(|name, _, section| {
+        let script = format!("crates/deadhead-lua/lua/flags/{name}.lua");
+        if bundled.contains(name) == section.contains(&script) {
+            Vec::new()
+        } else {
+            vec![format!(
+                "{name}: links {script} iff the flag is bundled Lua"
+            )]
         }
+    });
+}
+
+#[test]
+fn metric_reference_shows_a_finding_for_each_metric() {
+    assert_each_metric_section(|name, _, section| {
+        if shows_finding(section, name) {
+            Vec::new()
+        } else {
+            vec![format!(
+                "{name}: no `console,excerpt` example showing a finding"
+            )]
+        }
+    });
+}
+
+/// Whether an `excerpt` console block in `section` shows an output line naming `name`.
+fn shows_finding(section: &str, name: &str) -> bool {
+    let (blocks, _) = split(section);
+    blocks.iter().any(|b| {
+        b.attrs.iter().any(|a| a == "excerpt")
+            && commands(&b.text)
+                .iter()
+                .any(|(_, shown)| shown.iter().any(|l| l.contains(name)))
+    })
+}
+
+/// What the code says of a metric for its facts row: its band, whether it runs by default,
+/// whether `[rules]` toggles it, and whether it is a flag.
+struct CodeFacts {
+    band: Option<(usize, usize)>,
+    on: bool,
+    toggles: bool,
+    flag: bool,
+}
+
+impl CodeFacts {
+    fn of(name: &str, config: &Config) -> Self {
         let rule = BUILTIN_RULES
             .iter()
             .map(|r| (r, true))
@@ -513,60 +685,53 @@ fn metric_reference_agrees_with_the_code() {
             Some((_, on)) => on,
             None => !TOGGLEABLE_RELATIONAL.contains(&name) || LIBRARY_PASSES.contains(&name),
         };
-        let toggles = rule.is_some() || TOGGLEABLE_RELATIONAL.contains(&name);
-        let cells = facts(section);
-        let [_, band_cell, default_cell, gate_cell, config_cell] = &cells[..] else {
-            wrong.push(format!("{name}: facts row has {} cells", cells.len()));
-            continue;
-        };
-        let want_band = band.map_or("none".to_owned(), |(w, h)| format!("`[{w}, {h}]`"));
-        if *band_cell != want_band {
-            wrong.push(format!("{name}: band {band_cell}, code says {want_band}"));
-        }
-        let want_default = if on { "on" } else { "off" };
-        if default_cell != want_default {
-            wrong.push(format!(
-                "{name}: default {default_cell}, code says {want_default}"
-            ));
-        }
-        match (band, rule.map(|(r, _)| r.kind())) {
-            (Some((_, high)), _) if !gate_cell.contains(&high.to_string()) => {
-                wrong.push(format!("{name}: gate floor `{gate_cell}` omits {high}"));
-            }
-            (_, Some(RuleKind::Flag { .. })) if gate_cell != "always" => {
-                wrong.push(format!("{name}: a flag always reaches the gate floor"));
-            }
-            _ => {}
-        }
-        if config_cell.contains("`[bands]`") != band.is_some() {
-            wrong.push(format!(
-                "{name}: `[bands]` in config cell disagrees with the code"
-            ));
-        }
-        if config_cell.contains("`[rules]`") != toggles {
-            wrong.push(format!(
-                "{name}: `[rules]` in config cell disagrees with the code"
-            ));
-        }
-        let script = format!("crates/deadhead-lua/lua/flags/{name}.lua");
-        if bundled.contains(name) != section.contains(&script) {
-            wrong.push(format!(
-                "{name}: links {script} iff the flag is bundled Lua"
-            ));
-        }
-        let (blocks, _) = split(section);
-        if !blocks.iter().any(|b| {
-            b.attrs.iter().any(|a| a == "excerpt")
-                && commands(&b.text)
-                    .iter()
-                    .any(|(_, shown)| shown.iter().any(|l| l.contains(name)))
-        }) {
-            wrong.push(format!(
-                "{name}: no `console,excerpt` example showing a finding"
-            ));
+        CodeFacts {
+            band,
+            on,
+            toggles: rule.is_some() || TOGGLEABLE_RELATIONAL.contains(&name),
+            flag: matches!(rule.map(|(r, _)| r.kind()), Some(RuleKind::Flag { .. })),
         }
     }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A line per cell of the metric `name`'s facts row that disagrees with `code`.
+fn facts_row_errors(name: &str, cells: &[String], code: &CodeFacts) -> Vec<String> {
+    let [_, band_cell, default_cell, gate_cell, config_cell] = cells else {
+        return vec![format!("{name}: facts row has {} cells", cells.len())];
+    };
+    let mut wrong = Vec::new();
+    let want_band = code
+        .band
+        .map_or("none".to_owned(), |(w, h)| format!("`[{w}, {h}]`"));
+    if *band_cell != want_band {
+        wrong.push(format!("{name}: band {band_cell}, code says {want_band}"));
+    }
+    let want_default = if code.on { "on" } else { "off" };
+    if default_cell != want_default {
+        wrong.push(format!(
+            "{name}: default {default_cell}, code says {want_default}"
+        ));
+    }
+    match (code.band, code.flag) {
+        (Some((_, high)), _) if !gate_cell.contains(&high.to_string()) => {
+            wrong.push(format!("{name}: gate floor `{gate_cell}` omits {high}"));
+        }
+        (_, true) if gate_cell != "always" => {
+            wrong.push(format!("{name}: a flag always reaches the gate floor"));
+        }
+        _ => {}
+    }
+    if config_cell.contains("`[bands]`") != code.band.is_some() {
+        wrong.push(format!(
+            "{name}: `[bands]` in config cell disagrees with the code"
+        ));
+    }
+    if config_cell.contains("`[rules]`") != code.toggles {
+        wrong.push(format!(
+            "{name}: `[rules]` in config cell disagrees with the code"
+        ));
+    }
+    wrong
 }
 
 /// The defaults the configuration page tabulates, against `deadhead config show`.

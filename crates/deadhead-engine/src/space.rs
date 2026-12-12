@@ -12,10 +12,10 @@ use std::thread::{self, JoinHandle};
 use deadhead_core::{
     Analysis, AnalyzeError, AnalyzeRequest, BandPair, Config, ConfigChoice, ConfigSources,
     CorpusWalk, DEFAULT_CUT, DigestCache, Finding, Findings, Focus, GrammarSource, Granularity,
-    GraphKind, IgnoreSet, LeftOut, Location, MIN_PASS_READINGS, MIN_RANK_SAMPLES, Repository,
-    RuleKind, ScriptStage, SkippedFile, SourceLimits, Withheld, cognitive_complexity_lines,
-    deepest_nesting_line, directive_example, left_out, metric_doc, rank_floor, relative_slashed,
-    resolve_profiles,
+    GraphKind, IgnoreSet, IgnoredPaths, LeftOut, Location, MIN_PASS_READINGS, MIN_RANK_SAMPLES,
+    Repository, RuleKind, ScriptStage, SkippedFile, SourceLimits, Withheld,
+    cognitive_complexity_lines, deepest_nesting_line, directive_example, left_out, metric_doc,
+    rank_floor, relative_slashed, resolve_profiles,
 };
 use deadhead_git::GitRepository;
 use deadhead_grammars::Registry;
@@ -208,7 +208,6 @@ impl Space<'_> {
     /// `.gitignore` left out every file under it, or no language claims what it holds. An agent would otherwise read the empty answer as clean code.
     pub fn unread(&self, paths: &[String]) -> Result<Vec<Option<String>>, String> {
         let scopes = self.scopes(paths)?;
-        let analysis = self.engine.analysis();
         let read = self.engine.paths();
         let config = self.engine.config();
         let ignore = config
@@ -221,38 +220,54 @@ impl Space<'_> {
             .filter(|_| !scans_ignored)
             .and_then(|r| r.ignored_paths().ok());
         let notes = paths.iter().zip(&scopes).map(|(path, scope)| {
-            let under = |p: &Path| p.starts_with(scope);
-            let held = read.iter().any(|p| under(p))
-                || analysis.skipped.iter().any(|p| under(p))
-                || analysis
-                    .findings
-                    .skipped_files()
-                    .iter()
-                    .any(|s| under(&s.path));
-            if held {
+            if self.holds_read_file(&read, scope) {
                 return None;
             }
-            let shown = |p: &Path| self.relative_path(p).display().to_string();
-            let why = match left_out(&self.root, scope, &ignore, git.as_deref()) {
-                Some(LeftOut::NestedRepository { dir }) => format!(
-                    "it is inside `{}`, another repository, which the walk leaves out",
-                    shown(&dir)
-                ),
-                Some(LeftOut::Hidden { dir }) => format!(
-                    "it is inside `{}`, a hidden directory, which the walk leaves out",
-                    shown(&dir)
-                ),
-                Some(LeftOut::Ignored { path }) => format!("`ignore` matches `{}`", shown(&path)),
-                Some(LeftOut::GitIgnored { path }) => format!("git ignores `{}`", shown(&path)),
-                None if scope.is_dir() && self.listed_but_for_ignore(scope) => {
-                    "the `ignore` patterns and `.gitignore` files left nothing to read".to_owned()
-                }
-                None if scope.is_dir() => "it holds no file a language claims".to_owned(),
-                None => "no language claims it".to_owned(),
-            };
+            let why = self.why_unread(scope, &ignore, git.as_deref());
             Some(format!("`{path}` holds no file the scan read: {why}."))
         });
         Ok(notes.collect())
+    }
+
+    /// Whether the last update read, skipped or left out a file under `scope`, given the
+    /// paths it `read`.
+    fn holds_read_file(&self, read: &[PathBuf], scope: &Path) -> bool {
+        let analysis = self.engine.analysis();
+        let under = |p: &Path| p.starts_with(scope);
+        read.iter().any(|p| under(p))
+            || analysis.skipped.iter().any(|p| under(p))
+            || analysis
+                .findings
+                .skipped_files()
+                .iter()
+                .any(|s| under(&s.path))
+    }
+
+    /// Why the last update read no file under `scope`.
+    fn why_unread(
+        &self,
+        scope: &Path,
+        ignore: &IgnoreSet,
+        git: Option<&dyn IgnoredPaths>,
+    ) -> String {
+        let shown = |p: &Path| self.relative_path(p).display().to_string();
+        match left_out(&self.root, scope, ignore, git) {
+            Some(LeftOut::NestedRepository { dir }) => format!(
+                "it is inside `{}`, another repository, which the walk leaves out",
+                shown(&dir)
+            ),
+            Some(LeftOut::Hidden { dir }) => format!(
+                "it is inside `{}`, a hidden directory, which the walk leaves out",
+                shown(&dir)
+            ),
+            Some(LeftOut::Ignored { path }) => format!("`ignore` matches `{}`", shown(&path)),
+            Some(LeftOut::GitIgnored { path }) => format!("git ignores `{}`", shown(&path)),
+            None if scope.is_dir() && self.listed_but_for_ignore(scope) => {
+                "the `ignore` patterns and `.gitignore` files left nothing to read".to_owned()
+            }
+            None if scope.is_dir() => "it holds no file a language claims".to_owned(),
+            None => "no language claims it".to_owned(),
+        }
     }
 
     /// Whether a walk of `dir` would list a file if no `ignore` pattern or `.gitignore`
@@ -571,7 +586,8 @@ pub fn spawn(
 ) -> Result<(Sender<Job>, JoinHandle<()>), AnalyzeError> {
     let (jobs, inbox) = mpsc::channel::<Job>();
     let (ready, started) = mpsc::channel();
-    let thread = thread::spawn(move || serve(&root, &env, threads, &ready, &inbox));
+    let analysis = AnalysisThread { root, env, threads };
+    let thread = thread::spawn(move || analysis.serve(&ready, &inbox));
     match started.recv() {
         Ok(Ok(())) => Ok((jobs, thread)),
         Ok(Err(e)) => Err(e),
@@ -583,50 +599,55 @@ pub fn spawn(
     }
 }
 
-fn serve(
-    root: &Path,
-    env: &Environment,
+/// What the analysis thread builds its [`Space`] from: the canonical root, the environment
+/// it scans in, and the worker count its engine runs on, `None` for the global pool.
+struct AnalysisThread {
+    root: PathBuf,
+    env: Environment,
     threads: Option<usize>,
-    ready: &Sender<Result<(), AnalyzeError>>,
-    inbox: &Receiver<Job>,
-) {
-    let (trust, trust_error) = load_trust(env);
-    let host = TrustHost::new(trust);
-    let cache = env.digest_cache();
-    let repo = GitRepository::discover(root).ok();
-    let toplevel = repo.as_ref().map_or(root, GitRepository::toplevel);
-    let request = AnalyzeRequest {
-        config: ConfigChoice::Discover(ConfigSources {
-            global: env.global_config.clone(),
-            toplevel: Some(toplevel.to_owned()),
-            explicit: None,
-        }),
-        repository: repo.as_ref().map(|r| r as &dyn Repository),
-        scripts: Some(&host),
-        digest_cache: cache.as_ref(),
-        threads,
-        ..AnalyzeRequest::new(vec![root.to_owned()])
-    };
-    let engine = match Engine::new(request, Registry::new()) {
-        Ok(engine) => engine,
-        Err(e) => {
-            let _ = ready.send(Err(e));
-            return;
+}
+
+impl AnalysisThread {
+    fn serve(&self, ready: &Sender<Result<(), AnalyzeError>>, inbox: &Receiver<Job>) {
+        let (root, env, threads) = (self.root.as_path(), &self.env, self.threads);
+        let (trust, trust_error) = load_trust(env);
+        let host = TrustHost::new(trust);
+        let cache = env.digest_cache();
+        let repo = GitRepository::discover(root).ok();
+        let toplevel = repo.as_ref().map_or(root, GitRepository::toplevel);
+        let request = AnalyzeRequest {
+            config: ConfigChoice::Discover(ConfigSources {
+                global: env.global_config.clone(),
+                toplevel: Some(toplevel.to_owned()),
+                explicit: None,
+            }),
+            repository: repo.as_ref().map(|r| r as &dyn Repository),
+            scripts: Some(&host),
+            digest_cache: cache.as_ref(),
+            threads,
+            ..AnalyzeRequest::new(vec![root.to_owned()])
+        };
+        let engine = match Engine::new(request, Registry::new()) {
+            Ok(engine) => engine,
+            Err(e) => {
+                let _ = ready.send(Err(e));
+                return;
+            }
+        };
+        let mut space = Space {
+            root: root.to_owned(),
+            engine,
+            registry: Registry::new(),
+            env,
+            host: &host,
+            cache: cache.as_ref(),
+            store: env.trust_store.as_ref().and_then(|p| fs::read(p).ok()),
+            stores: 0,
+            trust_error,
+        };
+        let _ = ready.send(Ok(()));
+        while let Ok(job) = inbox.recv() {
+            job(&mut space);
         }
-    };
-    let mut space = Space {
-        root: root.to_owned(),
-        engine,
-        registry: Registry::new(),
-        env,
-        host: &host,
-        cache: cache.as_ref(),
-        store: env.trust_store.as_ref().and_then(|p| fs::read(p).ok()),
-        stores: 0,
-        trust_error,
-    };
-    let _ = ready.send(Ok(()));
-    while let Ok(job) = inbox.recv() {
-        job(&mut space);
     }
 }

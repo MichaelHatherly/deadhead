@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use deadhead_core::{
-    Analysis, AnalyzeWarning, Finding, Findings, GrammarSource, Repository, analyze,
-    directive_example, errors, plural, relative_slashed, resolve_profiles, site_rule_note,
+    Analysis, AnalyzeWarning, Config, Finding, Findings, GrammarSource, Profiles, Repository,
+    analyze, directive_example, errors, plural, relative_slashed, resolve_profiles, site_rule_note,
     unaccepted_note,
 };
 use deadhead_git::GitRepository;
@@ -71,33 +71,67 @@ fn post_tool_use(event: &Value) -> Result<Option<Value>> {
     }
     let analysis = analyze(&scan.request(None), &registry)?;
     scan.finish();
-    let rel = relative_slashed(&file, &root);
     let session = Session::open("claude-code", event["session_id"].as_str());
+    let rel = relative_slashed(&file, &root);
+    let edit = Edit {
+        file: &file,
+        before: session.load(&rel),
+        rel,
+        session: &session,
+    };
     let mut reader = Reader::new(&root, &scan.config);
-    let before = session.load(&rel);
-    let (fresh, known) = split_new(&analysis, &file, before.as_deref(), &mut reader);
+    let mut text = edit_findings(&analysis, &edit, &mut reader, &scan.config);
+    changes(&analysis, &edit, reader, &mut text);
+    skipped_scripts(&analysis, &mut text);
+    Ok(Some(json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PostToolUse",
+            "additionalContext": text,
+        }
+    })))
+}
+
+/// An edited file, its path relative to the project root, and what `session` last reported
+/// on it, `None` when it has reported nothing on it.
+struct Edit<'a> {
+    file: &'a Path,
+    rel: String,
+    session: &'a Session,
+    before: Option<Vec<Reported>>,
+}
+
+/// The lines of the findings with a site in the edited file, those new since the last report
+/// leading, then the lines of those findings in other files that share a site with it.
+fn edit_findings(
+    analysis: &Analysis,
+    edit: &Edit<'_>,
+    reader: &mut Reader<'_>,
+    config: &Config,
+) -> String {
+    let root = reader.root();
+    let (fresh, known) = split_new(analysis, edit.file, edit.before.as_deref(), reader);
     let lines_of = |findings: Vec<Finding>| -> (Vec<DiagnosticLine>, Vec<DiagnosticLine>) {
         diagnostic_lines(
             &Findings::new(findings, Vec::new()),
-            &root,
-            &scan.config,
+            root,
+            config,
             Shown::default(),
         )
         .into_iter()
-        .partition(|l| l.file == file)
+        .partition(|l| l.file == edit.file)
     };
     let (fresh_own, fresh_shared) = lines_of(fresh);
     let (known_own, known_shared) = lines_of(known);
     let added = fresh_own.len();
     let lines = marked(fresh_own, known_own);
-    let shown = relative_slashed(&file, &root);
+    let shown = &edit.rel;
     let mut text = if lines.is_empty() {
         format!("deadhead: no findings in {shown} after this edit.")
     } else {
         format!(
             "deadhead: {} in {shown} after this edit{}:\n{}",
             plural(lines.len(), "finding"),
-            since(before.is_some(), added, &session),
+            since(edit.before.is_some(), added, edit.session),
             listed(&lines, &format!("deadhead check {shown}"), LINES_BUDGET)
         )
     };
@@ -110,21 +144,7 @@ fn post_tool_use(event: &Value) -> Result<Option<Value>> {
             listed(&shared, "deadhead check .", budget)
         );
     }
-    changes(
-        &analysis,
-        &file,
-        reader,
-        &session,
-        before.as_deref().unwrap_or_default(),
-        &mut text,
-    );
-    skipped_scripts(&analysis, &mut text);
-    Ok(Some(json!({
-        "hookSpecificOutput": {
-            "hookEventName": "PostToolUse",
-            "additionalContext": text,
-        }
-    })))
+    text
 }
 
 /// The file a tool event edited, canonical, and the project root it is scanned under, or
@@ -194,35 +214,18 @@ fn touches(f: &Finding, file: &Path) -> bool {
     f.locations.iter().any(|l| Path::new(&l.file) == file)
 }
 
-/// Appends to `text` what the edit cleared on `file` since `session` last reported on it,
-/// keyed as the ratchet keys findings, then the findings a directive accepts, named the
-/// first time and counted after, then a warning per directive in the file naming no
-/// metric. Each cleared finding takes a line, read as its message was. A finding the file
-/// shared with another, a
-/// duplicate's other copy, also clears on that file, read as it was reported there, in a
-/// line naming the file. Records what was reported, on `file` and on each file sharing a
-/// finding with it, for the next edit.
-fn changes(
-    analysis: &Analysis,
-    file: &Path,
-    mut reader: Reader<'_>,
-    session: &Session,
-    before: &[Reported],
-    text: &mut String,
-) {
-    let root = reader.root();
-    let rel = relative_slashed(file, root);
-    let (now, accepted) = reported_on(analysis, file, &mut reader);
-    let partners: BTreeSet<&String> = before
-        .iter()
-        .chain(now.iter().map(|(_, r)| r))
-        .flat_map(|r| &r.files)
-        .filter(|f| **f != rel)
-        .collect();
-    let partners: Vec<(String, Vec<Reported>)> = partners
-        .into_iter()
-        .map(|p| (p.clone(), session.load(p).unwrap_or_default()))
-        .collect();
+/// Appends to `text` what the edit cleared on the edited file since its session last
+/// reported on it, keyed as the ratchet keys findings, then the findings a directive accepts,
+/// named the first time and counted after, then a warning per directive in the file naming
+/// no metric. Each cleared finding takes a line, read as its message was. A finding the file
+/// shared with another, a duplicate's other copy, also clears on that file, read as it was
+/// reported there, in a line naming the file. Records what was reported, on the edited file
+/// and on each file sharing a finding with it, for the next edit.
+fn changes(analysis: &Analysis, edit: &Edit<'_>, mut reader: Reader<'_>, text: &mut String) {
+    let before = edit.before.as_deref().unwrap_or_default();
+    let rel = &edit.rel;
+    let (now, accepted) = reported_on(analysis, edit.file, &mut reader);
+    let partners = partner_states(before, &now, edit);
     let gone = |r: &&Reported| {
         !r.suppressed
             && !now.iter().any(|(_, n)| n.key == r.key)
@@ -232,31 +235,61 @@ fn changes(
         let _ = write!(text, "\ndeadhead: cleared: {}", r.name);
     }
     for (partner, state) in &partners {
-        for r in state.iter().filter(|r| r.files.contains(&rel)).filter(gone) {
+        for r in state.iter().filter(|r| r.files.contains(rel)).filter(gone) {
             let _ = write!(text, "\ndeadhead: cleared in {partner}: {}", r.name);
         }
     }
-    suppressed(&accepted, before, &rel, text);
-    unknown_metrics(analysis, file, &rel, text);
+    suppressed(&accepted, before, rel, text);
+    unknown_metrics(analysis, edit.file, rel, text);
     let ours: Vec<Reported> = now
         .iter()
         .map(|(_, r)| r)
         .chain(&accepted)
         .cloned()
         .collect();
-    session.save(&rel, &ours);
+    edit.session.save(rel, &ours);
+    record_partners(partners, &now, edit, &mut reader);
+}
+
+/// Each file other than the edited one that a finding reported on it shared a site with,
+/// before or now, with what the session last reported on that file.
+fn partner_states(
+    before: &[Reported],
+    now: &[(&Finding, Reported)],
+    edit: &Edit<'_>,
+) -> Vec<(String, Vec<Reported>)> {
+    let partners: BTreeSet<&String> = before
+        .iter()
+        .chain(now.iter().map(|(_, r)| r))
+        .flat_map(|r| &r.files)
+        .filter(|f| **f != edit.rel)
+        .collect();
+    partners
+        .into_iter()
+        .map(|p| (p.clone(), edit.session.load(p).unwrap_or_default()))
+        .collect()
+}
+
+/// Saves for each partner file what the session reported on it, with each finding it shared
+/// with the edited file read again from `now`.
+fn record_partners(
+    partners: Vec<(String, Vec<Reported>)>,
+    now: &[(&Finding, Reported)],
+    edit: &Edit<'_>,
+    reader: &mut Reader<'_>,
+) {
     for (partner, state) in partners {
         let mut next: Vec<Reported> = state
             .into_iter()
-            .filter(|r| r.suppressed || !r.files.contains(&rel))
+            .filter(|r| r.suppressed || !r.files.contains(&edit.rel))
             .collect();
-        let at = root.join(&partner);
-        for (f, r) in &now {
+        let at = reader.root().join(&partner);
+        for (f, r) in now {
             if r.files.contains(&partner) {
                 next.push(reader.read(f, &at));
             }
         }
-        session.save(&partner, &next);
+        edit.session.save(&partner, &next);
     }
 }
 
@@ -342,23 +375,9 @@ fn stop(event: &Value) -> Result<Option<Value>> {
     }
     let diagnostics = diagnostic_lines(&gated.findings, &root, &scan.config, Shown::default());
     let profiles = resolve_profiles(&scan.config, &registry)?;
-    let commented: Vec<(&DiagnosticLine, Option<&str>)> = diagnostics
-        .iter()
-        .map(|d| {
-            let token = profiles.for_path(&d.file).and_then(|p| p.line_comment());
-            (d, token)
-        })
-        .collect();
-    let example = directive_examples(&commented, &root);
+    let example = directive_examples(&commented(&diagnostics, &profiles), &root);
     let lines = texts(diagnostics);
-    // A finding with several sites, a duplicate, reads at each one, as the language server
-    // publishes it, so the sites are counted apart from the findings.
-    let errors = plural(gated.findings.len(), "error");
-    let added = if lines.len() == gated.findings.len() {
-        errors
-    } else {
-        format!("{errors} at {}", plural(lines.len(), "site"))
-    };
+    let added = errors_added(gated.findings.len(), lines.len());
     let mut reason = format!(
         "deadhead: the working tree adds {added} that {RATCHET_BASE} does not have, one line \
          per site. Fix each one, or accept it with a deadhead-ignore directive a reviewer will \
@@ -372,6 +391,32 @@ fn stop(event: &Value) -> Result<Option<Value>> {
     site_rules(&gated.findings, &root, &mut reason);
     skipped_scripts(&gated, &mut reason);
     Ok(Some(json!({ "decision": "block", "reason": reason })))
+}
+
+/// Each diagnostic with the line comment token of its file's language, if it has one.
+fn commented<'d>(
+    diagnostics: &'d [DiagnosticLine],
+    profiles: &'d Profiles<'_, Registry>,
+) -> Vec<(&'d DiagnosticLine, Option<&'d str>)> {
+    diagnostics
+        .iter()
+        .map(|d| {
+            let token = profiles.for_path(&d.file).and_then(|p| p.line_comment());
+            (d, token)
+        })
+        .collect()
+}
+
+/// How many error findings the working tree adds, and at how many sites when that differs.
+/// A finding with several sites, a duplicate, reads at each one, as the language server
+/// publishes it, so the sites are counted apart from the findings.
+fn errors_added(findings: usize, sites: usize) -> String {
+    let errors = plural(findings, "error");
+    if sites == findings {
+        errors
+    } else {
+        format!("{errors} at {}", plural(sites, "site"))
+    }
 }
 
 /// Appends where a directive goes for each metric among `findings` reported at several

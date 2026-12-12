@@ -4,7 +4,7 @@
 use crate::support;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use deadhead_core::{Repository, RepositoryError};
 use deadhead_git::GitRepository;
@@ -216,13 +216,10 @@ fn base_corpus_recreates_links_and_executables() {
     assert_eq!(mode & 0o111, 0o111);
 }
 
-// Every shape a real edit produces, against hand-computed line numbers: two separated
-// hunks in one file, an insertion that displaces later lines, a deletion, a path with a
-// space, a binary file, a file with no trailing newline, added content that reads like
-// diff syntax, a staged addition, an untracked file and an ignored one.
-#[test]
-fn changed_ranges_reads_the_new_side_lines_a_change_adds() {
-    let (_dir, root, src) = gitrepo();
+/// A repository whose working tree holds, uncommitted, each change shape
+/// `changed_ranges_reads_the_new_side_lines_a_change_adds` lists.
+fn repo_with_every_change_shape() -> (TempDir, PathBuf) {
+    let (dir, root, src) = gitrepo();
     fs::write(src.join("many.jl"), "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n").unwrap();
     fs::write(src.join("m.jl"), "keep\ngone\nalso gone\n").unwrap();
     fs::write(src.join("a name.jl"), "h() = 1\n").unwrap();
@@ -260,6 +257,16 @@ fn changed_ranges_reads_the_new_side_lines_a_change_adds() {
     fs::write(root.join(".gitignore"), "*.log\n").unwrap();
     fs::write(src.join("noise.log"), "x\n").unwrap();
 
+    (dir, root)
+}
+
+// Every shape a real edit produces, against hand-computed line numbers: two separated
+// hunks in one file, an insertion that displaces later lines, a deletion, a path with a
+// space, a binary file, a file with no trailing newline, added content that reads like
+// diff syntax, a staged addition, an untracked file and an ignored one.
+#[test]
+fn changed_ranges_reads_the_new_side_lines_a_change_adds() {
+    let (_dir, root) = repo_with_every_change_shape();
     let got = open(&root).changed_ranges("HEAD").unwrap();
     assert_eq!(got["src/many.jl"], [2..=2, 10..=10]);
     assert_eq!(got["src/m.jl"], [2..=2]);

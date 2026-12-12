@@ -99,16 +99,13 @@ fn write_tree(
     let walked = tree.walk(TreeWalkMode::PreOrder, |dir, entry| {
         let path = format!("{dir}{}", String::from_utf8_lossy(entry.name_bytes()));
         if entry.kind() == Some(ObjectType::Tree) {
-            let wanted = rels.iter().any(|r| under(&path, r) || under(r, &path));
-            return if wanted {
+            return if may_hold_wanted(&path, rels) {
                 TreeWalkResult::Ok
             } else {
                 TreeWalkResult::Skip
             };
         }
-        let parent = dir.strip_suffix('/').unwrap_or(".");
-        let config_above = is_project_config(&path) && rels.iter().any(|r| under(r, parent));
-        if !config_above && !rels.iter().any(|r| under(&path, r)) {
+        if !is_wanted_blob(dir, &path, rels) {
             return TreeWalkResult::Ok;
         }
         match write_entry(repo, entry, &dest.join(&path)) {
@@ -123,6 +120,19 @@ fn write_tree(
         Some(err) => Err(err),
         None => walked.map_err(backend),
     }
+}
+
+/// Whether the subtree at `path` lies under one of `rels` or holds one of them.
+fn may_hold_wanted(path: &str, rels: &[String]) -> bool {
+    rels.iter().any(|r| under(path, r) || under(r, path))
+}
+
+/// Whether the blob at `path`, in the directory `dir`, lies under one of `rels`, or is a
+/// project config in a directory above one.
+fn is_wanted_blob(dir: &str, path: &str, rels: &[String]) -> bool {
+    let parent = dir.strip_suffix('/').unwrap_or(".");
+    let config_above = is_project_config(path) && rels.iter().any(|r| under(r, parent));
+    config_above || rels.iter().any(|r| under(path, r))
 }
 
 /// Whether `path` names a TypeScript or JavaScript project config, `tsconfig.json` and

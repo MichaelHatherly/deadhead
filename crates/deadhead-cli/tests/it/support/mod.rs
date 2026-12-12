@@ -34,15 +34,12 @@ impl Cli {
 
     /// [`Self::run`] from the working directory `dir`.
     pub fn run_in(&self, dir: &Path, args: &[&str]) -> Output {
-        self.command(args, None).current_dir(dir).output().unwrap()
+        self.run_set(args, |c| c.current_dir(dir))
     }
 
     /// [`Self::run`] with `stdin` as its standard input.
     pub fn run_stdin(&self, args: &[&str], stdin: &str) -> Output {
-        self.command(args, None)
-            .write_stdin(stdin)
-            .output()
-            .unwrap()
+        self.run_set(args, |c| c.write_stdin(stdin))
     }
 
     /// [`Self::run`] with `DEADHEAD_TRUST_REPO` set to `trust_repo`, and unset otherwise.
@@ -52,11 +49,14 @@ impl Cli {
 
     /// [`Self::run`] with `key` set to `value`, killed after `limit` if it has not exited.
     pub fn run_env(&self, args: &[&str], key: &str, value: &str, limit: Duration) -> Output {
-        self.command(args, None)
-            .env(key, value)
-            .timeout(limit)
-            .output()
-            .unwrap()
+        self.run_set(args, |c| c.env(key, value).timeout(limit))
+    }
+
+    /// [`Self::run`] once `setup` has adjusted the command.
+    fn run_set(&self, args: &[&str], setup: impl FnOnce(&mut Command) -> &mut Command) -> Output {
+        let mut command = self.command(args, None);
+        setup(&mut command);
+        command.output().unwrap()
     }
 
     /// [`Self::run`] writing to a pipe whose reading end is already closed, as `deadhead ... |

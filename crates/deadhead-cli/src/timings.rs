@@ -96,16 +96,21 @@ struct PhaseField(Option<String>);
 
 impl Visit for PhaseField {
     fn record_str(&mut self, field: &Field, value: &str) {
-        if field.name() == "phase" {
+        if is_phase(field) {
             self.0 = Some(value.to_owned());
         }
     }
 
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        if field.name() == "phase" {
+        if is_phase(field) {
             self.0 = Some(format!("{value:?}"));
         }
     }
+}
+
+/// Whether `field` is the one a span names its phase by.
+fn is_phase(field: &Field) -> bool {
+    field.name() == "phase"
 }
 
 /// Wall time and count per span label, rows in the order their first span opened, each at
