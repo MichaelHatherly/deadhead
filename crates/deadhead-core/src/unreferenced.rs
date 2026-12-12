@@ -65,14 +65,15 @@ fn plausible_overrides(table: &SymbolTable) -> impl Iterator<Item = usize> + '_ 
     })
 }
 
-/// The top-level definition whose function body contains `at`, or `None` for top-level
-/// code. Attribution is by containment, not the innermost unit: a reference inside a nested
-/// helper or a lambda belongs to the enclosing top-level definition. Top-level function
-/// bodies are pairwise disjoint, so at most one contains a position.
+/// The top-level definition whose extent most tightly contains `at`, or `None` for
+/// top-level code. Attribution is by containment, not the innermost unit: a reference
+/// inside a nested helper or a lambda belongs to the enclosing top-level definition, and
+/// one in a class body outside any method belongs to the class.
 fn enclosing_def(ranges: &[(Range<usize>, usize)], at: &Range<usize>) -> Option<usize> {
     ranges
         .iter()
-        .find(|(r, _)| r.start <= at.start && at.end <= r.end)
+        .filter(|(r, _)| r.start <= at.start && at.end <= r.end)
+        .min_by_key(|(r, _)| r.len())
         .map(|&(_, di)| di)
 }
 
@@ -80,7 +81,7 @@ fn enclosing_def(ranges: &[(Range<usize>, usize)], at: &Range<usize>) -> Option<
 /// from. `adj[i]` lists the definitions definition `i` references; the roots are the
 /// declared-public definitions, those referenced from top-level code, the external roots,
 /// the plausible overrides, and every definition named in `entry_points`. Each reference
-/// is attributed to its enclosing top-level definition by byte range.
+/// is attributed to the innermost top-level definition enclosing it by byte range.
 pub fn reach_graph(
     files: &[FileDigest],
     table: &SymbolTable,
@@ -91,10 +92,10 @@ pub fn reach_graph(
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); table.defs.len()];
     let mut roots: Vec<usize> = plausible_overrides(table).collect();
 
-    // Per file, the top-level function bodies, each definition by its name node, and the
+    // Per file, the extent of each definition, each definition by its name node, and the
     // definitions sharing a name. Reaching one same-file same-name definition reaches all:
     // name resolution cannot tell a type from its constructor or a method from its overload.
-    let topfns = table.unit_spans(files);
+    let extents = table.def_spans(files);
     let mut byid: HashMap<(usize, NodeId), usize> = HashMap::new();
     let mut name_class: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
     for (i, d) in table.defs.iter().enumerate() {
@@ -122,7 +123,7 @@ pub fn reach_graph(
                 continue;
             };
             let targets = &name_class[&(fi, table.defs[target].name.as_str())];
-            match enclosing_def(&topfns[fi], &flat.byte_range(r)) {
+            match enclosing_def(&extents[fi], &flat.byte_range(r)) {
                 Some(src) => adj[src].extend(targets),
                 None => roots.extend(targets),
             }
@@ -133,7 +134,7 @@ pub fn reach_graph(
         let at = files[reference.file]
             .tree()
             .byte_range(reference.reference.id);
-        match enclosing_def(&topfns[reference.file], &at) {
+        match enclosing_def(&extents[reference.file], &at) {
             Some(src) => adj[src].extend(&reference.candidates),
             None => roots.extend(&reference.candidates),
         }

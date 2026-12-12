@@ -226,7 +226,10 @@ examples/reading/contacts.py:5  _legacy_header  unreferenced (high)
 ```
 
 The edges are each file's within-file bindings and the cross-file references placement
-resolves, with nothing discounted. A definition many units reach for is as alive as anything
+resolves, with nothing discounted. A reference belongs to the innermost top-level definition
+holding it: a field initialiser or method in a class body is the class's edge, and a type
+named in an interface or alias is that type's. A const's initialiser runs when its module
+loads, so it is top-level code, and only a function the const binds is the const's own. A definition many units reach for is as alive as anything
 can be, so this graph keeps the cross-cutting utilities placement drops.
 
 The public surface is per language. Python treats a name as public unless it leads with an
