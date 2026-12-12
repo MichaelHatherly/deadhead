@@ -298,7 +298,12 @@ pub fn digest_file(
     bytes: &[u8],
     config: u64,
 ) -> Result<FileDigest, DigestError> {
-    digest(language, rules, path, bytes, config, Reading::Scan(passes))
+    let reading = Reading::Scan {
+        rules,
+        passes,
+        config,
+    };
+    digest(language, path, bytes, reading)
 }
 
 /// A library file digested for comparison only: parsed, indexed and hashed as
@@ -310,35 +315,63 @@ pub fn digest_reference(
     path: &Path,
     bytes: &[u8],
 ) -> Result<FileDigest, DigestError> {
-    digest(language, &[], path, bytes, 0, Reading::Reference)
+    digest(language, path, bytes, Reading::Reference)
 }
 
-/// Whether a digest is of a scanned file, under the scan's corpus pass names, or of a
-/// library's.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Whether a digest is of a scanned file, under the scan's rules, corpus pass names and
+/// config fingerprint, or of a library's, which measures nothing.
+#[derive(Clone, Copy)]
 enum Reading<'a> {
-    Scan(&'a [String]),
+    Scan {
+        rules: &'a [Arc<dyn Rule>],
+        passes: &'a [String],
+        config: u64,
+    },
     Reference,
+}
+
+impl<'a> Reading<'a> {
+    fn rules(self) -> &'a [Arc<dyn Rule>] {
+        match self {
+            Self::Scan { rules, .. } => rules,
+            Self::Reference => &[],
+        }
+    }
+
+    fn config(self) -> u64 {
+        match self {
+            Self::Scan { config, .. } => config,
+            Self::Reference => 0,
+        }
+    }
+
+    /// The directives in `view`, the file at `path`; a library file reads none.
+    fn suppressions(self, view: &FileView<'_>, path: &Path) -> Suppressions {
+        match self {
+            Self::Scan { rules, passes, .. } => {
+                suppressions(view, &path.to_string_lossy(), rules, passes)
+            }
+            Self::Reference => Suppressions::default(),
+        }
+    }
 }
 
 fn digest(
     language: &CompiledLanguage,
-    rules: &[Arc<dyn Rule>],
     path: &Path,
     bytes: &[u8],
-    config: u64,
     reading: Reading<'_>,
 ) -> Result<FileDigest, DigestError> {
+    let rules = reading.rules();
     let source = String::from_utf8_lossy(bytes);
     let native =
         info_span!("parse").in_scope(|| parse(&language.profile().language, &source, path))?;
     let tree = info_span!("flatten").in_scope(|| FlatTree::from_tree(&native));
     let read =
         info_span!("queries").in_scope(|| language.compiled.queries.run(&native, &tree, &source));
-    let bind = matches!(reading, Reading::Scan(_));
-    let mut index = QueryIndex::from_captures(&tree, read.concepts, read.scopes, bind, &source);
-    let linkage = read.linkage;
-    if matches!(reading, Reading::Scan(_)) && !language.patterns.is_empty() {
+    let scan = matches!(reading, Reading::Scan { .. });
+    let mut index = QueryIndex::from_captures(&tree, read.concepts, read.scopes, scan, &source);
+    if scan && !language.patterns.is_empty() {
         let _span = info_span!("patterns").entered();
         let patterns = index_patterns(&native, &tree, Some(&index), &language.patterns, &source)
             .map_err(|predicate| DigestError::Predicate {
@@ -357,17 +390,14 @@ fn digest(
             path: path.to_owned(),
             rule,
         })?;
-    let suppressions = info_span!("suppressions").in_scope(|| match reading {
-        Reading::Scan(passes) => suppressions(&view, &path.to_string_lossy(), rules, passes),
-        Reading::Reference => Suppressions::default(),
-    });
+    let suppressions = info_span!("suppressions").in_scope(|| reading.suppressions(&view, path));
     Ok(FileDigest(Arc::new(Digest {
         path: path.to_owned(),
-        key: digest_key(language, rules, config, blake3::hash(bytes)),
+        key: digest_key(language, rules, reading.config(), blake3::hash(bytes)),
         source: Arc::from(source),
         tree,
         index,
-        linkage,
+        linkage: read.linkage,
         subtrees,
         measures,
         suppressions,
@@ -446,15 +476,25 @@ pub fn encode_digest(digest: &FileDigest) -> Vec<u8> {
         .expect("a digest serialises: every map key is a plain value")
 }
 
-/// The digest [`encode_digest`] wrote, read against `source`, the bytes it was taken from,
-/// parsed by `language`, and carrying `key`. It is the digest of the file at `path`, which
-/// its directive warnings name, wherever the original was collected.
+/// The file a stored digest is read back as: its `path`, which the digest's directive
+/// warnings name wherever the original was collected, the `source` bytes the digest was
+/// taken from, the `language` that parses them, and the `key` the digest carries.
+pub struct StoredSource<'a> {
+    pub path: &'a Path,
+    pub source: &'a [u8],
+    pub language: &'a CompiledLanguage,
+    pub key: DigestKey,
+}
+
+/// The digest [`encode_digest`] wrote, read back as the given [`StoredSource`].
 pub fn decode_digest(
     bytes: &[u8],
-    language: &CompiledLanguage,
-    path: &Path,
-    source: &[u8],
-    key: DigestKey,
+    StoredSource {
+        path,
+        source,
+        language,
+        key,
+    }: StoredSource<'_>,
 ) -> Result<FileDigest, DigestDecodeError> {
     let (stored, read): (Stored, usize) =
         bincode::serde::decode_from_slice(bytes, bincode_config())

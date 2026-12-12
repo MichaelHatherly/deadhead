@@ -247,16 +247,11 @@ impl Binders {
         let reaching = self.holds_any();
         let mut anchor: Vec<Option<usize>> = vec![None; self.held.len()];
         let mut out = Vec::new();
-        for &(root, a) in roots {
-            if !reaching[root] {
-                continue;
-            }
+        for &(root, a) in roots.iter().filter(|&&(root, _)| reaching[root]) {
             let mut stack = vec![root];
             while let Some(bi) = stack.pop() {
                 if let Some(prev) = anchor[bi] {
-                    if prev != a {
-                        out.push(vec![a, prev]);
-                    }
+                    out.extend((prev != a).then(|| vec![a, prev]));
                     continue;
                 }
                 anchor[bi] = Some(a);

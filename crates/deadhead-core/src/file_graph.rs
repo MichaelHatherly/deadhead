@@ -119,24 +119,10 @@ pub fn build_file_graph(
         };
     }
 
-    let mut mass: BTreeMap<(usize, usize), f64> = BTreeMap::new();
-    let mut names: HashMap<(usize, usize), BTreeMap<&str, f64>> = HashMap::new();
-    for r in &linkage.references {
-        let share = r.share();
-        for &di in &r.candidates {
-            let d = &table.defs[di];
-            if d.file == r.file {
-                continue;
-            }
-            let key = (r.file, d.file);
-            *mass.entry(key).or_insert(0.0) += share;
-            *names
-                .entry(key)
-                .or_default()
-                .entry(d.name.as_str())
-                .or_insert(0.0) += share;
-        }
-    }
+    let EdgeMass {
+        total: mass,
+        by_name: names,
+    } = cross_file_mass(table, linkage);
 
     let mut declared = declared_edges(files, &linkage.corpus);
     let edges: BTreeMap<(usize, usize), FileEdge> = mass
@@ -159,6 +145,39 @@ pub fn build_file_graph(
         edges,
         first_line,
         modules,
+    }
+}
+
+/// The reference mass of each cross-file edge `(source, target)`, and its split per name the
+/// source references in the target.
+struct EdgeMass<'t> {
+    total: BTreeMap<(usize, usize), f64>,
+    by_name: HashMap<(usize, usize), BTreeMap<&'t str, f64>>,
+}
+
+/// The [`EdgeMass`] of every cross-file reference `linkage` admits.
+fn cross_file_mass<'t>(table: &'t SymbolTable, linkage: &ResolvedLinkage) -> EdgeMass<'t> {
+    let mut mass: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+    let mut names: HashMap<(usize, usize), BTreeMap<&str, f64>> = HashMap::new();
+    for r in &linkage.references {
+        let share = r.share();
+        for &di in &r.candidates {
+            let d = &table.defs[di];
+            if d.file == r.file {
+                continue;
+            }
+            let key = (r.file, d.file);
+            *mass.entry(key).or_insert(0.0) += share;
+            *names
+                .entry(key)
+                .or_default()
+                .entry(d.name.as_str())
+                .or_insert(0.0) += share;
+        }
+    }
+    EdgeMass {
+        total: mass,
+        by_name: names,
     }
 }
 

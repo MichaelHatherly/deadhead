@@ -63,7 +63,7 @@ mod unreferenced;
 
 pub use analyze::{
     Analysis, AnalyzeError, AnalyzeRequest, AnalyzeWarning, ConfigChoice, DigestSource,
-    PreparedScan, ScanInputs, analyze, analyze_digests, prepare_scan,
+    PreparedScan, ScanInputs, analyze, prepare_scan,
 };
 pub use back_edge::{
     BACK_EDGE_EDGE_CAP, BACK_EDGE_MIN_MAJOR, BackEdge, MIN_BACK_EDGE_PAIRS, cluster_back_edge,
@@ -74,11 +74,11 @@ pub use bindings::{
     ScopesQuery,
 };
 pub use clones::{
-    BandedSide, CloneUnit, DEFAULT_MIN_SIZE, DEFAULT_RADIUS_FACTOR, DEFAULT_THRESHOLD, ExactClones,
-    Histogram, LCS_CAP, ModulePlacement, NearClones, PairCache, SubtreeHashes, anchor_floor,
-    banded_candidates, clone_distance, clone_similarity, clone_units, cluster_duplicates,
-    cluster_near_duplicates, cross_candidates, lcs_length, multiset_overlap, pair_similarity,
-    rank_clones, sorted_prefix, unit_floor, unit_subtrees,
+    BandedScan, BandedSide, CloneUnit, DEFAULT_MIN_SIZE, DEFAULT_RADIUS_FACTOR, DEFAULT_THRESHOLD,
+    ExactClones, Histogram, LCS_CAP, ModulePlacement, NearClones, NearSettings, PairCache,
+    SubtreeHashes, anchor_floor, clone_distance, clone_similarity, clone_units, cluster_duplicates,
+    cluster_near_duplicates, lcs_length, multiset_overlap, pair_similarity, rank_clones,
+    sorted_prefix, unit_floor, unit_subtrees,
 };
 pub use cohesion::{
     CohesionFloor, LowCohesion, MIN_COHESION_FILES, MIN_COHESION_UNITS, cluster_low_cohesion,
@@ -90,7 +90,7 @@ pub use config::{
     RelationalBands, TOGGLEABLE_RELATIONAL, discover_config, global_config_path, resolve_profiles,
     resolve_rules, xdg_config_path,
 };
-pub use corpus::{Corpus, CorpusError, LeftOut, collect_corpus, left_out, relative_slashed};
+pub use corpus::{Corpus, CorpusError, CorpusWalk, LeftOut, left_out, relative_slashed};
 pub use corpus_cx::{CorpusCache, CorpusCx, CorpusPass};
 pub use corpus_graph::{
     Adjacency, CORPUS_UBIQUITY, CORPUS_UBIQUITY_FLOOR, CorpusGraph, CorpusUnit, build_corpus_graph,
@@ -106,7 +106,7 @@ pub use diff::{
 };
 pub use digest::{
     CompiledLanguage, DigestDecodeError, DigestError, DigestKey, FileDigest, QueryCache,
-    decode_digest, digest_file, digest_reference, encode_digest,
+    StoredSource, decode_digest, digest_file, digest_reference, encode_digest,
 };
 pub use digest_cache::{
     CacheInfo, CacheNote, CacheStats, DIGEST_CACHE_MAX_BYTES, DIGEST_FORMAT, DIGEST_MAGIC,

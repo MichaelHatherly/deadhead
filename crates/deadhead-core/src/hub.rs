@@ -9,11 +9,9 @@
 //! who references the name, never who dispatches to it.
 
 use crate::corpus_cx::{CorpusCx, CorpusPass};
-use crate::digest::FileDigest;
 use crate::file_graph::FileGraph;
 use crate::placement::{Reading, file_paths};
 use crate::report::{Finding, Location};
-use crate::resolution::{ResolvedLinkage, SymbolTable};
 use crate::rules::relational;
 use crate::scoring::{Ranked, Scored, scored_findings};
 use crate::split_audience::{audience_components, audience_location};
@@ -35,19 +33,13 @@ impl CorpusPass for Hub {
     // deadhead-ignore: near_duplicate, duplicate -- CorpusPass wiring: each pass reads its own band and graph into its cluster function
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
         let reading = cx.reading(cx.config.relational().hub, MIN_HUB_CORPUS_FILES);
-        cx.keep_withheld(cluster_hub(
-            cx.files,
-            cx.file_graph(),
-            cx.symbols(),
-            cx.linkage(),
-            &reading,
-        ))
+        cx.keep_withheld(cluster_hub(cx, &reading))
     }
 }
 
 /// Files both depending on much of the corpus and depended on by much of it, reported as
-/// `:hub`. The score is `min(fan_in, fan_out)` over the distinct files an edge of `fg`
-/// joins, against `reading.band` and the percentile over the files that cross at all. A
+/// `:hub`. The score is `min(fan_in, fan_out)` over the distinct files an edge of `cx`'s
+/// file graph joins, against `reading.band` and the percentile over the files that cross at all. A
 /// corpus below `reading.min_files` files is not scored, and the percentile is withheld
 /// until that many files cross.
 ///
@@ -57,13 +49,8 @@ impl CorpusPass for Hub {
 /// audience follows, earliest line first: the proposed split. The ratchet identifies a hub
 /// by its file, so a consumer change reshaping the audiences reports again only when the
 /// score rises.
-pub fn cluster_hub(
-    files: &[FileDigest],
-    fg: &FileGraph,
-    table: &SymbolTable,
-    linkage: &ResolvedLinkage,
-    reading: &Reading,
-) -> Ranked {
+pub fn cluster_hub(cx: &CorpusCx<'_>, reading: &Reading) -> Ranked {
+    let (files, fg, table, linkage) = (cx.files, cx.file_graph(), cx.symbols(), cx.linkage());
     if fg.len() < reading.min_files {
         return Ranked::default();
     }

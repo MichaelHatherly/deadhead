@@ -160,9 +160,7 @@ impl<'a> CommentSyntax<'a> {
         let mut comments = Vec::with_capacity(lines.len());
         for (i, line) in lines.iter().enumerate() {
             let t = line.trim();
-            let mut comment = open
-                || (i == 0 && (t.starts_with("#!") || self.opener == Some(t)))
-                || self.line.iter().any(|l| t.starts_with(l.as_ref()));
+            let mut comment = open || (i == 0 && self.opens_file(t)) || self.opens_line_comment(t);
             if let Some((start, end)) = self.block {
                 if open {
                     open = !t.contains(end);
@@ -174,6 +172,15 @@ impl<'a> CommentSyntax<'a> {
             comments.push(comment && !t.is_empty());
         }
         comments
+    }
+
+    /// Whether `line`, trimmed, may open a file without being code: a `#!` or the file opener.
+    fn opens_file(self, line: &str) -> bool {
+        line.starts_with("#!") || self.opener == Some(line)
+    }
+
+    fn opens_line_comment(self, line: &str) -> bool {
+        self.line.iter().any(|l| line.starts_with(l.as_ref()))
     }
 }
 
@@ -218,9 +225,16 @@ fn marker_line(head: &str, syntax: CommentSyntax<'_>) -> Option<usize> {
     if let Some(i) = (0..lines.len().min(MARKER_LINES)).find(|&i| marked(i)) {
         return Some(i + 1);
     }
+    opening_note(&lines, &comments)
+}
+
+/// The line, counted from 1, of a marker in the comments that open the file, or of a note
+/// spanning one comment block: `generated` on one line and a warning not to edit the file
+/// on a later one. The search ends at the first line of code.
+fn opening_note(lines: &[&str], comments: &[bool]) -> Option<usize> {
     let mut noted: Option<usize> = None;
-    for (i, line) in lines.iter().enumerate() {
-        if !comments[i] {
+    for (i, (line, &comment)) in lines.iter().zip(comments).enumerate() {
+        if !comment {
             if !line.trim().is_empty() {
                 return None;
             }
@@ -228,7 +242,7 @@ fn marker_line(head: &str, syntax: CommentSyntax<'_>) -> Option<usize> {
             continue;
         }
         let lower = line.to_lowercase();
-        if marked(i) || (noted.is_some() && forbids_editing_the_file(&lower)) {
+        if marks_generated(line) || (noted.is_some() && forbids_editing_the_file(&lower)) {
             return Some(noted.unwrap_or(i) + 1);
         }
         if noted.is_none() && lower.contains("generated") {

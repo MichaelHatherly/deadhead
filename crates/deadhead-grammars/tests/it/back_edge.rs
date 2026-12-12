@@ -7,9 +7,8 @@ use std::fmt::Write as _;
 use std::fs;
 
 use deadhead_core::{
-    AnalyzeRequest, BACK_EDGE_EDGE_CAP, BACK_EDGE_MIN_MAJOR, Band, Config, ConfigChoice, Finding,
-    MIN_BACK_EDGE_PAIRS, Reading, analyze, build_file_graph, cluster_back_edge, corpus_symbols,
-    resolve_linkage,
+    AnalyzeRequest, BACK_EDGE_EDGE_CAP, BACK_EDGE_MIN_MAJOR, Band, Config, ConfigChoice, CorpusCx,
+    Finding, MIN_BACK_EDGE_PAIRS, Reading, analyze, cluster_back_edge,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
@@ -27,15 +26,14 @@ fn back_edge(
         .map(|(p, s)| ("julia", p.as_str(), s.as_str()))
         .collect();
     let files = digest(&spec);
-    let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
-    let fg = build_file_graph(&files, &table, &linkage);
+    let config = Config::default();
+    let cx = CorpusCx::new(&files, &config, &[]);
     let reading = Reading {
         band,
         cut: 0.95,
         min_files: pairs,
     };
-    cluster_back_edge(&files, &fg, &table, &linkage, &reading, min_major).findings
+    cluster_back_edge(&cx, &reading, min_major).findings
 }
 
 fn defaults(spec: &[(String, String)], band: (usize, usize)) -> Vec<Finding> {
@@ -142,17 +140,14 @@ fn back_edge_lists_one_import_statement_once() {
         ),
         ("python", "app/checkout.py", checkout.as_str()),
     ]);
-    let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
-    let fg = build_file_graph(&files, &table, &linkage);
+    let config = Config::default();
+    let cx = CorpusCx::new(&files, &config, &[]);
     let reading = Reading {
         band: (85, 95),
         cut: 0.95,
         min_files: MIN_BACK_EDGE_PAIRS,
     };
-    let finding = only(
-        cluster_back_edge(&files, &fg, &table, &linkage, &reading, BACK_EDGE_MIN_MAJOR).findings,
-    );
+    let finding = only(cluster_back_edge(&cx, &reading, BACK_EDGE_MIN_MAJOR).findings);
     let sites: Vec<_> = finding
         .locations
         .iter()

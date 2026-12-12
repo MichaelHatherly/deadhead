@@ -44,6 +44,23 @@ impl Config {
                 ("min_lines".to_owned(), integer(floor.min_lines)),
             ])),
         );
+        self.insert_walk_settings(&mut out);
+        out.insert("languages".into(), Value::Table(self.language_table()));
+        out.insert("libraries".into(), Value::Table(self.library_table()));
+        out.insert(
+            "patterns".into(),
+            Value::Table(self.patterns().iter().map(pattern_entry).collect()),
+        );
+        out.insert(
+            "scripts".into(),
+            Value::Table(self.scripts().iter().map(script_entry).collect()),
+        );
+        out.to_string()
+    }
+
+    /// What the walk reads: the ignore and test patterns, the source limits and the pattern
+    /// directory.
+    fn insert_walk_settings(&self, out: &mut Table) {
         out.insert("ignore".into(), strings(self.ignore()));
         out.insert("tests".into(), strings(self.tests()));
         let limits = self.source_limits();
@@ -63,17 +80,6 @@ impl Config {
         if let Some(dir) = self.patterns_dir() {
             out.insert("patterns_dir".into(), path(dir));
         }
-        out.insert("languages".into(), Value::Table(self.language_table()));
-        out.insert("libraries".into(), Value::Table(self.library_table()));
-        out.insert(
-            "patterns".into(),
-            Value::Table(self.patterns().iter().map(pattern_entry).collect()),
-        );
-        out.insert(
-            "scripts".into(),
-            Value::Table(self.scripts().iter().map(script_entry).collect()),
-        );
-        out.to_string()
     }
 
     fn band_table(&self) -> Table {

@@ -44,28 +44,83 @@ pub struct Corpus {
     pub skipped_files: Vec<SkippedFile>,
 }
 
-/// Resolves `roots` into the unique files to parse, in a fixed order. A directory is walked
-/// for source a grammar claims, pruning dot-directories, other repositories nested in it,
-/// the paths `git` ignores, and the paths `ignore` matches relative to that directory, and
-/// leaving out the files `limits` withholds. A named file is taken as-is, ignore patterns and
-/// limits included, but only when its language can be inferred or `language` forces one.
-/// `cache` keeps each file's generated-marker verdict, so a later walk of an unchanged file
-/// reads no bytes of it.
-pub fn collect_corpus<P: AsRef<Path>>(
-    roots: &[P],
-    ignore: &IgnoreSet,
-    limits: &SourceLimits,
-    grammars: &impl GrammarSource,
-    language: Option<&str>,
-    cache: Option<&DigestCache>,
-    git: Option<&dyn IgnoredPaths>,
-) -> Result<Corpus, CorpusError> {
-    if roots.is_empty() {
-        return Err(CorpusError::NoPaths);
+/// What a scan's walk admits: the paths `ignore` matches and the files `limits` withholds
+/// are left out, and `grammars` says which files are source. A walk may also force one
+/// `language` on a named file, keep each file's generated-marker verdict in `cache`, and
+/// prune what `git` ignores.
+pub struct CorpusWalk<'a, G> {
+    ignore: &'a IgnoreSet,
+    limits: &'a SourceLimits,
+    grammars: &'a G,
+    language: Option<&'a str>,
+    cache: Option<&'a DigestCache>,
+    git: Option<&'a dyn IgnoredPaths>,
+}
+
+impl<'a, G: GrammarSource> CorpusWalk<'a, G> {
+    pub fn new(ignore: &'a IgnoreSet, limits: &'a SourceLimits, grammars: &'a G) -> Self {
+        Self {
+            ignore,
+            limits,
+            grammars,
+            language: None,
+            cache: None,
+            git: None,
+        }
     }
-    let mut corpus = Corpus::default();
-    for root in roots {
-        let path = root.as_ref();
+
+    /// This walk taking a named file as `language` whatever its extension, when given.
+    #[must_use]
+    pub fn with_language(mut self, language: Option<&'a str>) -> Self {
+        self.language = language;
+        self
+    }
+
+    /// This walk keeping each file's generated-marker verdict in `cache`, so a later walk of
+    /// an unchanged file reads no bytes of it.
+    #[must_use]
+    pub fn with_cache(mut self, cache: Option<&'a DigestCache>) -> Self {
+        self.cache = cache;
+        self
+    }
+
+    /// This walk pruning the paths `git` ignores, when given.
+    #[must_use]
+    pub fn with_git(mut self, git: Option<&'a dyn IgnoredPaths>) -> Self {
+        self.git = git;
+        self
+    }
+
+    /// Resolves `roots` into the unique files to parse, in a fixed order. A directory is
+    /// walked for source a grammar claims, pruning dot-directories, other repositories nested
+    /// in it, the paths `git` ignores, and the paths `ignore` matches relative to that
+    /// directory, and leaving out the files `limits` withholds. A named file is taken as-is,
+    /// ignore patterns and limits included, but only when its language can be inferred or
+    /// `language` forces one.
+    pub fn collect<P: AsRef<Path>>(&self, roots: &[P]) -> Result<Corpus, CorpusError> {
+        if roots.is_empty() {
+            return Err(CorpusError::NoPaths);
+        }
+        let mut corpus = Corpus::default();
+        for root in roots {
+            self.add_root(root.as_ref(), &mut corpus)?;
+        }
+        dedup(&mut corpus.files);
+        drop_aliases(&mut corpus.files);
+        dedup(&mut corpus.skipped);
+        corpus.skipped_files.sort();
+        corpus.skipped_files.dedup_by(|a, b| a.path == b.path);
+        for path in corpus.files.iter_mut().chain(&mut corpus.skipped) {
+            *path = slash_separated(path);
+        }
+        for skipped in &mut corpus.skipped_files {
+            skipped.path = slash_separated(&skipped.path);
+        }
+        Ok(corpus)
+    }
+
+    /// Adds what `path`, one root, holds to `corpus`: a directory's walk, or a named file.
+    fn add_root(&self, path: &Path, corpus: &mut Corpus) -> Result<(), CorpusError> {
         if !path.exists() {
             return Err(CorpusError::NoSuchPath {
                 path: path.to_owned(),
@@ -74,38 +129,49 @@ pub fn collect_corpus<P: AsRef<Path>>(
         if path.is_dir() {
             let walk = Walk {
                 root: path,
-                ignore,
-                git: GitView::new(git, path),
-                limits,
-                grammars,
+                ignore: self.ignore,
+                git: GitView::new(self.git, path),
+                limits: self.limits,
+                grammars: self.grammars,
             };
             let mut walked = Corpus::default();
             walk.dir(path, &mut Vec::new(), &mut walked)?;
-            screen_files(walked.files, limits, grammars, cache, &mut corpus);
+            self.screen_files(walked.files, corpus);
             corpus.skipped.extend(walked.skipped);
             corpus.skipped_files.extend(walked.skipped_files);
-        } else if language.is_none() && grammars.unparseable_reason(path).is_some() {
+        } else if self.language.is_none() && self.grammars.unparseable_reason(path).is_some() {
             corpus.skipped.push(path.to_owned());
-        } else if language.is_none() && grammars.for_path(path).is_none() {
+        } else if self.language.is_none() && self.grammars.for_path(path).is_none() {
             return Err(CorpusError::UnknownLanguage {
                 path: path.to_owned(),
             });
         } else {
             corpus.files.push(path.to_owned());
         }
+        Ok(())
     }
-    dedup(&mut corpus.files);
-    drop_aliases(&mut corpus.files);
-    dedup(&mut corpus.skipped);
-    corpus.skipped_files.sort();
-    corpus.skipped_files.dedup_by(|a, b| a.path == b.path);
-    for path in corpus.files.iter_mut().chain(&mut corpus.skipped) {
-        *path = slash_separated(path);
+
+    /// Adds each of `files` to `out`, as a file to parse or, when [`screen`] withholds it,
+    /// as a skipped one, reading comments as the language `grammars` gives each file writes
+    /// them. The files are opened across the pool, and keep their order.
+    fn screen_files(&self, files: Vec<PathBuf>, out: &mut Corpus) {
+        let syntaxes: Vec<_> = files
+            .iter()
+            .map(|path| CommentSyntax::of(self.grammars.for_path(path)))
+            .collect();
+        let (limits, cache) = (self.limits, self.cache);
+        let screened: Vec<_> = files
+            .into_par_iter()
+            .zip(syntaxes)
+            .map(|(path, syntax)| (screen(&path, syntax, limits, cache), path))
+            .collect();
+        for (reason, path) in screened {
+            match reason {
+                Some(reason) => out.skipped_files.push(SkippedFile { path, reason }),
+                None => out.files.push(path),
+            }
+        }
     }
-    for skipped in &mut corpus.skipped_files {
-        skipped.path = slash_separated(&skipped.path);
-    }
-    Ok(corpus)
 }
 
 /// `path` relative to `root` when under it, else as given, in the `/`-separated spelling
@@ -125,33 +191,6 @@ pub(crate) fn slash_separated(path: &Path) -> PathBuf {
         PathBuf::from(text.replace('\\', "/"))
     } else {
         path.to_owned()
-    }
-}
-
-/// Adds each of `files` to `out`, as a file to parse or, when [`screen`] withholds it, as a
-/// skipped one, reading comments as the language `grammars` gives each file writes them.
-/// The files are opened across the pool, and keep their order.
-fn screen_files(
-    files: Vec<PathBuf>,
-    limits: &SourceLimits,
-    grammars: &impl GrammarSource,
-    cache: Option<&DigestCache>,
-    out: &mut Corpus,
-) {
-    let syntaxes: Vec<_> = files
-        .iter()
-        .map(|path| CommentSyntax::of(grammars.for_path(path)))
-        .collect();
-    let screened: Vec<_> = files
-        .into_par_iter()
-        .zip(syntaxes)
-        .map(|(path, syntax)| (screen(&path, syntax, limits, cache), path))
-        .collect();
-    for (reason, path) in screened {
-        match reason {
-            Some(reason) => out.skipped_files.push(SkippedFile { path, reason }),
-            None => out.files.push(path),
-        }
     }
 }
 

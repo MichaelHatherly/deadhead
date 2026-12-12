@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use super::near::{ClassScan, CloneUnit, KeyClasses};
+use super::near::{ClassScan, CloneUnit, KeyClasses, VerdictSettings};
 use crate::digest_cache::DigestCache;
 
 /// What the near-miss verdict reads of a unit, hashed: its exact digest, its whole subtree-hash
@@ -22,6 +22,21 @@ struct NearState {
     settings: (u64, u64),
     keys: HashSet<UnitKey>,
     pairs: Vec<(UnitKey, UnitKey, f64)>,
+}
+
+impl NearState {
+    /// The reading of a scan that held `classes` and confirmed `pairs` under `settings`.
+    fn new(
+        settings: (u64, u64),
+        classes: &KeyClasses,
+        pairs: Vec<(UnitKey, UnitKey, f64)>,
+    ) -> Self {
+        Self {
+            settings,
+            keys: classes.keys.iter().copied().collect(),
+            pairs,
+        }
+    }
 }
 
 /// The near-miss pairs a scan confirmed, kept so the next scan of an edited corpus queries
@@ -73,44 +88,46 @@ impl PairCache {
     }
 }
 
+/// Where a scan reads back and keeps its confirmed pairs: in memory between scans of one
+/// process, and on disk between processes.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PairStores<'a> {
+    pub(crate) memory: Option<&'a PairCache>,
+    pub(crate) disk: Option<&'a DigestCache>,
+}
+
 /// Every confirmed near-miss pair within one language's units `idxs` as `(i, j,
 /// similarity)`, indices into `units`, in index order. A pair is decided once per pair of
 /// [`UnitKey`]s: by the candidate filter (a shared prefix token, within one size band of
 /// each other and the L1 distance of their histograms inside the radius of the lower band)
 /// and then the similarity. An exact clone (equal digests) is left to `:duplicate`.
 ///
-/// With `pairs`, the keys the last scan held keep its verdicts among themselves and only
-/// the keys it did not hold are queried, against every key. Every input to a verdict is the
-/// two units and the two settings, never the rest of the corpus, so the result is the same
-/// as querying everything. With `store` and no reading in `pairs`, the pairs an earlier
-/// scan of the same keys wrote to disk are read back whole, and a scan that finds none
-/// writes its own.
+/// With a memory store, the keys the last scan held keep its verdicts among themselves and
+/// only the keys it did not hold are queried, against every key. Every input to a verdict is
+/// the two units and the two `verdict` settings, never the rest of the corpus, so the result
+/// is the same as querying everything. With a disk store and no reading in memory, the pairs
+/// an earlier scan of the same keys wrote to disk are read back whole, and a scan that finds
+/// none writes its own.
 pub(super) fn near_miss_edges(
     units: &[CloneUnit<'_>],
     idxs: &[usize],
-    threshold: f64,
-    radius_factor: f64,
-    pairs: Option<&PairCache>,
-    store: Option<&DigestCache>,
+    verdict: VerdictSettings,
+    stores: PairStores<'_>,
 ) -> Vec<(usize, usize, f64)> {
     let Some(&first) = idxs.first() else {
         return Vec::new();
     };
     let language = units[first].language;
-    let settings = (threshold.to_bits(), radius_factor.to_bits());
+    let settings = verdict.bits();
     let classes = KeyClasses::new(units, idxs);
-    let mut prior = pairs.and_then(|p| p.prior(language, settings));
-    let stored = match (prior, store) {
+    let mut prior = stores.memory.and_then(|p| p.prior(language, settings));
+    let on_disk = match (prior, stores.disk) {
         (None, Some(store)) => Some((store, store.pairs_key(language, settings, &classes.keys))),
         _ => None,
     };
-    let loaded = stored.and_then(|(store, entry)| {
+    let loaded = on_disk.and_then(|(store, entry)| {
         let pairs = decode_pairs(&store.load_pairs(&entry)?)?;
-        Some(NearState {
-            settings,
-            keys: classes.keys.iter().copied().collect(),
-            pairs,
-        })
+        Some(NearState::new(settings, &classes, pairs))
     });
     prior = prior.or(loaded.as_ref());
     let fresh: Vec<bool> = classes
@@ -119,7 +136,9 @@ pub(super) fn near_miss_edges(
         .map(|k| prior.is_none_or(|state| !state.keys.contains(k)))
         .collect();
     let mut found = if fresh.contains(&true) {
-        ClassScan::new(units, &classes, &fresh, threshold, radius_factor, pairs).confirmed_pairs()
+        ClassScan::new(units, &classes, &fresh, verdict)
+            .with_pairs(stores.memory)
+            .confirmed_pairs()
     } else {
         Vec::new()
     };
@@ -127,21 +146,14 @@ pub(super) fn near_miss_edges(
         found.extend(class_pairs(&classes, prior));
     }
     found.sort_by_key(|&(a, b, _)| (a, b));
-    if let Some((store, entry)) = stored.filter(|_| loaded.is_none()) {
+    if let Some((store, entry)) = on_disk.filter(|_| loaded.is_none()) {
         store.store_pairs(&entry, &encode_pairs(keyed_pairs(&classes, &found)));
     }
-    if let Some(pairs) = pairs {
-        pairs
-            .queries
-            .fetch_add(fresh.iter().filter(|&&f| f).count(), Ordering::Relaxed);
-        pairs.record(
-            language,
-            NearState {
-                settings,
-                keys: classes.keys.iter().copied().collect(),
-                pairs: keyed_pairs(&classes, &found).collect(),
-            },
-        );
+    if let Some(memory) = stores.memory {
+        let queried = fresh.iter().filter(|&&f| f).count();
+        memory.queries.fetch_add(queried, Ordering::Relaxed);
+        let pairs = keyed_pairs(&classes, &found).collect();
+        memory.record(language, NearState::new(settings, &classes, pairs));
     }
     member_edges(&classes, &found)
 }

@@ -12,6 +12,7 @@ use crate::analyze::{
     resolve_pattern_dirs,
 };
 use crate::config::Overrides;
+use crate::diff::BaseCorpus;
 use crate::profile::GrammarSource;
 use crate::report::{Band, Finding, Findings};
 use crate::rules::relational;
@@ -251,23 +252,7 @@ pub fn errors(
             let keys = if base.paths().is_empty() {
                 Vec::new()
             } else {
-                let at_base = AnalyzeRequest {
-                    roots: base.paths().to_vec(),
-                    base: None,
-                    repository: None,
-                    checkout: true,
-                    ..pinned
-                };
-                let found = analyze(&at_base, grammars)?;
-                let paths = RootedPaths::new(base.root()).following(base.renames().clone());
-                let mut floor = high_floor(&found.findings.active()).items().to_vec();
-                floor.extend(
-                    found
-                        .covered
-                        .into_iter()
-                        .filter(|f| f.absolute == Band::High),
-                );
-                keys_through(&found.findings.with_items(floor), paths)
+                base_floor_keys(&base, pinned, grammars)?
             };
             ratchet(&floor, &keys, repo.toplevel())
         }
@@ -279,4 +264,30 @@ pub fn errors(
         withheld: head.withheld,
         covered: head.covered,
     })
+}
+
+/// The ratchet keys of the error floor at `base`, high-band covered clones included, scanned
+/// under `pinned`'s config and keyed under each file's path in the working tree.
+fn base_floor_keys(
+    base: &BaseCorpus,
+    pinned: AnalyzeRequest<'_>,
+    grammars: &(impl GrammarSource + Sync),
+) -> Result<Vec<FloorKey>, AnalyzeError> {
+    let at_base = AnalyzeRequest {
+        roots: base.paths().to_vec(),
+        base: None,
+        repository: None,
+        checkout: true,
+        ..pinned
+    };
+    let found = analyze(&at_base, grammars)?;
+    let paths = RootedPaths::new(base.root()).following(base.renames().clone());
+    let mut floor = high_floor(&found.findings.active()).items().to_vec();
+    floor.extend(
+        found
+            .covered
+            .into_iter()
+            .filter(|f| f.absolute == Band::High),
+    );
+    Ok(keys_through(&found.findings.with_items(floor), paths))
 }

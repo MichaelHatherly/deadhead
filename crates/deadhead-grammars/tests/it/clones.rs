@@ -12,8 +12,9 @@ use crate::support::{self, digests};
 use deadhead_core::{
     AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, CorpusCx, CorpusPass,
     DEFAULT_MIN_SIZE, DEFAULT_THRESHOLD, ExactClones, Finding, FindingKind, Findings,
-    GrammarSource, LineRange, Overrides, PairCache, analyze, clone_similarity, clone_units,
-    cluster_duplicates, cluster_near_duplicates, digest_file, errors, pair_similarity, unit_floor,
+    GrammarSource, LineRange, NearSettings, Overrides, PairCache, analyze, clone_similarity,
+    clone_units, cluster_duplicates, cluster_near_duplicates, digest_file, errors, pair_similarity,
+    unit_floor,
 };
 use deadhead_grammars::Registry;
 use deadhead_testkit::julia::chain;
@@ -614,13 +615,7 @@ fn floors(dir: &Path) -> (Vec<CloneKey>, Vec<CloneKey>, Findings) {
     let files = digest_tree(dir);
     let c = config.clones();
     let mut before = cluster_duplicates(&files, c.min_size);
-    before.extend(cluster_near_duplicates(
-        &files,
-        c.min_size,
-        c.threshold,
-        c.radius_factor,
-        None,
-    ));
+    before.extend(cluster_near_duplicates(&files, c.near(), None));
     let req = AnalyzeRequest {
         config: ConfigChoice::Given(config),
         ..AnalyzeRequest {
@@ -790,7 +785,12 @@ fn chains(spec: &[(&str, &str, String)]) -> Vec<deadhead_core::FileDigest> {
 }
 
 fn near(files: &[deadhead_core::FileDigest], pairs: Option<&PairCache>) -> Vec<Finding> {
-    cluster_near_duplicates(files, 10, 0.85, 0.5, pairs)
+    let settings = NearSettings {
+        min_size: 10,
+        threshold: 0.85,
+        radius_factor: 0.5,
+    };
+    cluster_near_duplicates(files, settings, pairs)
 }
 
 #[test]

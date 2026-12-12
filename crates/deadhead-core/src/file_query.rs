@@ -4,6 +4,8 @@
 //! reading of the query its pattern came from, in the order the walk yields it, which is the
 //! order that query's own walk yields it in.
 
+use std::ops::Range;
+
 use tree_sitter::{
     CaptureQuantifier, Language, Query, QueryCursor, QueryError, QueryErrorKind, StreamingIterator,
     Tree,
@@ -74,41 +76,10 @@ impl FileQuery {
         scopes: Option<&str>,
         imports: Option<&str>,
     ) -> Result<Self, QueryIndexError> {
-        let mut text = String::new();
-        let mut spans = Vec::new();
-        for (part, source) in [
-            (Part::Concepts, Some(concepts)),
-            (Part::Scopes, scopes),
-            (Part::Imports, imports),
-        ] {
-            if let Some(source) = source {
-                spans.push((part, text.len()..text.len() + source.len()));
-                text.push_str(source);
-                text.push('\n');
-            }
-        }
+        let (text, spans) = combined_text(concepts, scopes, imports);
         let (query, any_text) = compile_query(language, &text)?;
-        // A pattern's end counts the blank lines and comments after it, which may sit in the
-        // next query's text; anything else there means the pattern runs on into it.
         let parts = (0..query.pattern_count())
-            .map(|i| {
-                let start = query.start_byte_for_pattern(i);
-                let (part, span) = spans
-                    .iter()
-                    .find(|(_, span)| span.contains(&start))
-                    .expect("every pattern starts in one of the texts it was compiled from");
-                let end = query.end_byte_for_pattern(i);
-                let overhang = text.get(span.end.min(end)..end).unwrap_or_default();
-                let trivia = overhang
-                    .lines()
-                    .map(str::trim)
-                    .all(|l| l.is_empty() || l.starts_with(';'));
-                if trivia {
-                    Ok(*part)
-                } else {
-                    Err(crossing(&text, start))
-                }
-            })
+            .map(|i| pattern_part(&query, &text, &spans, i))
             .collect::<Result<Vec<_>, _>>()?;
         let within =
             |part| -> Vec<usize> { (0..parts.len()).filter(|&i| parts[i] == part).collect() };
@@ -207,6 +178,57 @@ fn roles<R: Copy>(
             None => Ok(foreign),
         })
         .collect()
+}
+
+/// The given query texts joined in part order, each followed by a newline, with the span of
+/// the combined text each part fills.
+fn combined_text(
+    concepts: &str,
+    scopes: Option<&str>,
+    imports: Option<&str>,
+) -> (String, Vec<(Part, Range<usize>)>) {
+    let mut text = String::new();
+    let mut spans = Vec::new();
+    for (part, source) in [
+        (Part::Concepts, Some(concepts)),
+        (Part::Scopes, scopes),
+        (Part::Imports, imports),
+    ] {
+        if let Some(source) = source {
+            spans.push((part, text.len()..text.len() + source.len()));
+            text.push_str(source);
+            text.push('\n');
+        }
+    }
+    (text, spans)
+}
+
+/// The part pattern `i` of `query` belongs to, read off where it starts in `text`. A pattern
+/// running on past its part's text is an error at its start.
+fn pattern_part(
+    query: &Query,
+    text: &str,
+    spans: &[(Part, Range<usize>)],
+    i: usize,
+) -> Result<Part, QueryIndexError> {
+    // A pattern's end counts the blank lines and comments after it, which may sit in the
+    // next query's text; anything else there means the pattern runs on into it.
+    let start = query.start_byte_for_pattern(i);
+    let (part, span) = spans
+        .iter()
+        .find(|(_, span)| span.contains(&start))
+        .expect("every pattern starts in one of the texts it was compiled from");
+    let end = query.end_byte_for_pattern(i);
+    let overhang = text.get(span.end.min(end)..end).unwrap_or_default();
+    let trivia = overhang
+        .lines()
+        .map(str::trim)
+        .all(|l| l.is_empty() || l.starts_with(';'));
+    if trivia {
+        Ok(*part)
+    } else {
+        Err(crossing(text, start))
+    }
 }
 
 /// A pattern starting at byte `offset` of `text` that runs on into the next query's text,

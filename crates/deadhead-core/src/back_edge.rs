@@ -16,7 +16,7 @@ use crate::digest::FileDigest;
 use crate::file_graph::{FileGraph, ModuleGraph};
 use crate::placement::Reading;
 use crate::report::{Band, Finding, FindingKind, Location};
-use crate::resolution::{CorpusReference, ResolvedLinkage, SymbolTable};
+use crate::resolution::{CorpusReference, SymbolTable};
 use crate::rules::relational;
 use crate::scoring::{Ranked, by_value, fires, two_scores};
 use crate::suppress::{is_suppressed, line_of};
@@ -42,14 +42,7 @@ impl CorpusPass for BackEdge {
     // deadhead-ignore: duplicate, near_duplicate -- CorpusPass wiring: each pass reads its own band and graph into its cluster function
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
         let reading = cx.reading(cx.config.relational().back_edge, MIN_BACK_EDGE_PAIRS);
-        cx.keep_withheld(cluster_back_edge(
-            cx.files,
-            cx.file_graph(),
-            cx.symbols(),
-            cx.linkage(),
-            &reading,
-            BACK_EDGE_MIN_MAJOR,
-        ))
+        cx.keep_withheld(cluster_back_edge(cx, &reading, BACK_EDGE_MIN_MAJOR))
     }
 }
 
@@ -67,14 +60,8 @@ impl CorpusPass for BackEdge {
 /// it, so a diff adding a use of an already-imported name still scopes the finding in. The
 /// ratchet keys on that set, so one more reference across a back edge re-reports it, which
 /// is the worsening the ratchet exists to catch.
-pub fn cluster_back_edge(
-    files: &[FileDigest],
-    fg: &FileGraph,
-    table: &SymbolTable,
-    linkage: &ResolvedLinkage,
-    reading: &Reading,
-    min_major: usize,
-) -> Ranked {
+pub fn cluster_back_edge(cx: &CorpusCx<'_>, reading: &Reading, min_major: usize) -> Ranked {
+    let fg = cx.file_graph();
     let (flagged, withheld) = flagged_edges(fg, &dominated_pairs(&fg.modules, min_major), reading);
     if flagged.is_empty() {
         return Ranked {
@@ -84,44 +71,55 @@ pub fn cluster_back_edge(
     }
 
     let wanted: BTreeSet<(usize, usize)> = flagged.iter().map(|f| f.edge).collect();
-    let mut sites = edge_reference_sites(files, table, &wanted, &linkage.references);
+    let mut sites = edge_reference_sites(cx.files, cx.symbols(), &wanted, &cx.linkage().references);
     let findings = flagged
         .into_iter()
         .map(|flag| {
-            let FlaggedEdge {
-                edge,
-                dominance,
-                absolute,
-                percentile,
-            } = flag;
-            let mut locations = fg.edges[&edge].declared.clone();
-            // A name the import statement brings in is a reference on the statement's line.
-            let sites = sites.remove(&edge).unwrap_or_default();
-            let undeclared: Vec<Location> = sites
-                .into_iter()
-                .filter(|s| !locations.contains(s))
-                .collect();
-            locations.extend(undeclared);
-            let suppressed = is_suppressed(
-                &files[edge.0].suppressions().directives,
-                locations[0].line,
-                relational::BACK_EDGE,
-            );
-            Finding {
-                metric: relational::BACK_EDGE.to_owned(),
-                kind: FindingKind::Scalar,
-                value: Some(i64::try_from(dominance).unwrap_or(i64::MAX)),
-                absolute,
-                percentile,
-                suppressed,
-                locations,
-                distance: None,
-            }
+            let edge_sites = sites.remove(&flag.edge).unwrap_or_default();
+            back_edge_finding(cx.files, fg, &flag, edge_sites)
         })
         .collect();
     Ranked {
         findings: by_value(findings),
         withheld,
+    }
+}
+
+/// The `:back_edge` finding for `flag`, located at its edge's import statements and then at
+/// each of the edge's reference `sites` no statement already names.
+fn back_edge_finding(
+    files: &[FileDigest],
+    fg: &FileGraph,
+    flag: &FlaggedEdge,
+    sites: Vec<Location>,
+) -> Finding {
+    let &FlaggedEdge {
+        edge,
+        dominance,
+        absolute,
+        percentile,
+    } = flag;
+    let mut locations = fg.edges[&edge].declared.clone();
+    // A name the import statement brings in is a reference on the statement's line.
+    let undeclared: Vec<Location> = sites
+        .into_iter()
+        .filter(|s| !locations.contains(s))
+        .collect();
+    locations.extend(undeclared);
+    let suppressed = is_suppressed(
+        &files[edge.0].suppressions().directives,
+        locations[0].line,
+        relational::BACK_EDGE,
+    );
+    Finding {
+        metric: relational::BACK_EDGE.to_owned(),
+        kind: FindingKind::Scalar,
+        value: Some(i64::try_from(dominance).unwrap_or(i64::MAX)),
+        absolute,
+        percentile,
+        suppressed,
+        locations,
+        distance: None,
     }
 }
 

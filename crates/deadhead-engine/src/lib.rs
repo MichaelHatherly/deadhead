@@ -21,7 +21,7 @@ use std::sync::Arc;
 use deadhead_core::{
     Analysis, AnalyzeError, AnalyzeRequest, Config, CorpusCache, DigestCache, DigestSource,
     FileDigest, Focus, GrammarSource, Granularity, GraphKind, GraphRequest, PreparedScan,
-    QueryCache, Repository, ScanInputs, ScriptHost, analyze_digests, mermaid_digests, prepare_scan,
+    QueryCache, Repository, ScanInputs, ScriptHost, mermaid_digests, prepare_scan,
 };
 use rayon::prelude::*;
 
@@ -314,13 +314,8 @@ impl<'a, G: GrammarSource + Send + Sync> Engine<'a, G> {
             return Ok(());
         }
         let files: Vec<FileDigest> = refreshed.into_iter().map(|(f, _)| f).collect();
-        let analysis = analyze_digests(
-            &self.request,
-            &self.grammars,
-            scan,
-            &files,
-            Some(&self.cache),
-        )?;
+        let analysis =
+            scan.analyze_digests(&self.request, &self.grammars, &files, Some(&self.cache))?;
         self.cache.rotate();
         self.digests = files
             .into_iter()

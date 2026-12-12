@@ -68,12 +68,7 @@ pub fn cluster_dependency_cycles(
     let paths = file_paths(files);
     // Every tie-break below reads files in path order, never the order the corpus walk found
     // them in, so the proposed cuts depend on the paths alone.
-    let mut by_path: Vec<usize> = (0..fg.len()).collect();
-    by_path.sort_by(|&a, &b| paths[a].cmp(&paths[b]));
-    let mut rank = vec![0; fg.len()];
-    for (r, &node) in by_path.iter().enumerate() {
-        rank[node] = r;
-    }
+    let rank = path_ranks(&paths);
     let mut order: Vec<(usize, usize)> = fg.edges.keys().copied().collect();
     order.sort_by_key(|&(s, d)| (rank[s], rank[d]));
     let comps: Vec<Vec<usize>> = strong_components(&successors(fg.len(), &order))
@@ -103,18 +98,34 @@ pub fn cluster_dependency_cycles(
         reading.min_files,
         0,
     );
+    mark_suppressed(&mut ranked.findings, files, &paths);
+    ranked
+}
+
+/// Each file's position when the files are sorted by path.
+fn path_ranks(paths: &[String]) -> Vec<usize> {
+    let mut by_path: Vec<usize> = (0..paths.len()).collect();
+    by_path.sort_by(|&a, &b| paths[a].cmp(&paths[b]));
+    let mut rank = vec![0; paths.len()];
+    for (r, &node) in by_path.iter().enumerate() {
+        rank[node] = r;
+    }
+    rank
+}
+
+/// Marks each finding a directive at any of its locations accepts.
+fn mark_suppressed(findings: &mut [Finding], files: &[FileDigest], paths: &[String]) {
     let node_of: HashMap<&str, usize> = paths
         .iter()
         .enumerate()
         .map(|(node, p)| (p.as_str(), node))
         .collect();
-    for f in &mut ranked.findings {
+    for f in findings {
         f.suppressed = f.locations.iter().any(|l| {
             let directives = &files[node_of[l.file.as_str()]].suppressions().directives;
             is_suppressed(directives, l.line, relational::DEPENDENCY_CYCLE)
         });
     }
-    ranked
 }
 
 /// The successor list of each of `n` nodes, in edge order.

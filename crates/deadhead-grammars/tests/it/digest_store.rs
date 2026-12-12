@@ -6,8 +6,8 @@ use crate::support;
 use std::path::Path;
 
 use deadhead_core::{
-    CompiledLanguage, FileDigest, GrammarSource, NodeId, builtin_rules, decode_digest, digest_file,
-    encode_digest,
+    CompiledLanguage, FileDigest, GrammarSource, NodeId, StoredSource, builtin_rules,
+    decode_digest, digest_file, encode_digest,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
@@ -52,8 +52,14 @@ fn every_fixture_digest_reads_back_unchanged() {
             let bytes = std::fs::read(&path).unwrap();
             let digest = digest_file(&language, &rules, &[], &path, &bytes, 7).unwrap();
             let stored = encode_digest(&digest);
-            let back = decode_digest(&stored, &language, moved, &bytes, digest.key().clone())
-                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let file = StoredSource {
+                path: moved,
+                source: &bytes,
+                language: &language,
+                key: digest.key().clone(),
+            };
+            let back =
+                decode_digest(&stored, file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             assert_same(&digest, &back, moved);
             files += 1;
         }
@@ -72,14 +78,13 @@ fn a_directive_warning_names_the_path_read_back_under() {
     let digest = digest_file(&language, &rules, &[], Path::new("a.jl"), source, 0).unwrap();
     assert_eq!(digest.suppressions().warnings[0].file, "a.jl");
     let stored = encode_digest(&digest);
-    let back = decode_digest(
-        &stored,
-        &language,
-        Path::new("b.jl"),
+    let file = StoredSource {
+        path: Path::new("b.jl"),
         source,
-        digest.key().clone(),
-    )
-    .unwrap();
+        language: &language,
+        key: digest.key().clone(),
+    };
+    let back = decode_digest(&stored, file).unwrap();
     assert_eq!(back.suppressions().warnings.len(), 1);
     assert_eq!(back.suppressions().warnings[0].file, "b.jl");
     assert_eq!(
@@ -104,7 +109,12 @@ fn truncated_bytes_fail_to_decode() {
     .unwrap();
     let stored = encode_digest(&digest);
     for cut in [0, 1, stored.len() / 2, stored.len() - 1] {
-        let key = digest.key().clone();
-        assert!(decode_digest(&stored[..cut], &language, Path::new("a.py"), source, key).is_err());
+        let file = StoredSource {
+            path: Path::new("a.py"),
+            source,
+            language: &language,
+            key: digest.key().clone(),
+        };
+        assert!(decode_digest(&stored[..cut], file).is_err());
     }
 }

@@ -10,6 +10,7 @@
 mod near;
 mod pair_cache;
 mod prefix_filter;
+mod rank;
 #[cfg(test)]
 pub(crate) mod test_corpus;
 
@@ -21,7 +22,6 @@ use tree_sitter::Language;
 
 use crate::corpus_cx::{CorpusCx, CorpusPass};
 use crate::digest::FileDigest;
-use crate::file_graph::FileGraph;
 use crate::flat_tree::{FlatTree, NodeId};
 use crate::metrics::has_control;
 use crate::query_index::{ConceptName, QueryIndex, Unit};
@@ -31,14 +31,16 @@ use crate::suppress::{accept_every, is_suppressed};
 use crate::units::FileView;
 
 pub use near::{
-    BandedSide, CloneUnit, DEFAULT_RADIUS_FACTOR, DEFAULT_THRESHOLD, Histogram, LCS_CAP,
-    NearClones, banded_candidates, clone_similarity, clone_units, cluster_near_duplicates,
-    cross_candidates, histogram_of, lcs_length, multiset_overlap, pair_similarity, sorted_prefix,
+    BandedScan, BandedSide, CloneUnit, DEFAULT_RADIUS_FACTOR, DEFAULT_THRESHOLD, Histogram,
+    LCS_CAP, NearClones, NearSettings, clone_similarity, clone_units, cluster_near_duplicates,
+    histogram_of, lcs_length, multiset_overlap, pair_similarity, sorted_prefix,
 };
 pub(crate) use near::{
-    NearSettings, capped_length, cluster_near_duplicates_in, ratio, type_overlap, unit_digest,
+    capped_length, cluster_near_duplicates_in, ratio, type_overlap, unit_digest,
 };
 pub use pair_cache::PairCache;
+pub(crate) use pair_cache::PairStores;
+pub use rank::{ModulePlacement, clone_distance, rank_clones};
 
 /// The default minimum size, in named nodes, for a subtree to count as a possible clone.
 /// Below it a fragment is too small to be a meaningful duplicate: a one-line getter or a
@@ -276,6 +278,25 @@ pub(crate) struct ExactClusters {
 }
 
 impl ExactClusters {
+    /// Each `(finding, shape, cover's shape)`, larger clusters first, then by sites, each
+    /// cover resolved to its cluster's position.
+    fn sorted(mut clusters: Vec<(Finding, ShapeKey<'_>, Option<ShapeKey<'_>>)>) -> Self {
+        clusters.sort_by(|(a, ..), (b, ..)| {
+            b.locations
+                .len()
+                .cmp(&a.locations.len())
+                .then_with(|| a.locations.cmp(&b.locations))
+        });
+        let at: HashMap<ShapeKey<'_>, usize> = clusters
+            .iter()
+            .enumerate()
+            .map(|(i, &(_, k, _))| (k, i))
+            .collect();
+        let cover = clusters.iter().map(|(.., c)| c.map(|k| at[&k])).collect();
+        let findings = clusters.into_iter().map(|(f, ..)| f).collect();
+        Self { findings, cover }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.findings.is_empty()
     }
@@ -475,25 +496,12 @@ pub(crate) fn exact_clusters(files: &[FileDigest], min_size: usize) -> ExactClus
         };
         (outer.all(|k| k == Some(first)) && buckets[&first].len() >= members.len()).then_some(first)
     };
-    let mut clusters: Vec<(Finding, ShapeKey<'_>, Option<ShapeKey<'_>>)> = buckets
+    let clusters: Vec<(Finding, ShapeKey<'_>, Option<ShapeKey<'_>>)> = buckets
         .iter()
         .filter(|(_, members)| members.len() > 1)
         .map(|(&k, members)| (clone_finding(&anchors, members), k, cover_of(members)))
         .collect();
-    clusters.sort_by(|(a, ..), (b, ..)| {
-        b.locations
-            .len()
-            .cmp(&a.locations.len())
-            .then_with(|| a.locations.cmp(&b.locations))
-    });
-    let at: HashMap<ShapeKey<'_>, usize> = clusters
-        .iter()
-        .enumerate()
-        .map(|(i, &(_, k, _))| (k, i))
-        .collect();
-    let cover = clusters.iter().map(|(.., c)| c.map(|k| at[&k])).collect();
-    let findings = clusters.into_iter().map(|(f, ..)| f).collect();
-    ExactClusters { findings, cover }
+    ExactClusters::sorted(clusters)
 }
 
 fn clone_finding(anchors: &[Anchor<'_>], members: &[usize]) -> Finding {
@@ -540,78 +548,4 @@ fn file_anchors(file: usize, f: &FileDigest, min_size: usize) -> Vec<Anchor<'_>>
         }
     }
     out
-}
-
-/// Where each corpus file sits in the module graph: its directory node in the file graph's
-/// contraction, and the community each directory falls in. Everything [`clone_distance`]
-/// reads, resolved once so every clone pass over a corpus shares one community
-/// optimisation. Read off the same contraction `:back_edge` reads the grain between, so a
-/// clone's distance and a back edge's grain are measured over the same groups.
-#[derive(Clone, Debug)]
-pub struct ModulePlacement {
-    module_of: HashMap<String, usize>,
-    community: Vec<usize>,
-}
-
-impl ModulePlacement {
-    pub fn new(files: &[FileDigest], fg: &FileGraph) -> Self {
-        let module_of = fg
-            .modules
-            .members
-            .iter()
-            .enumerate()
-            .flat_map(|(g, members)| {
-                members
-                    .iter()
-                    .map(move |&i| (files[i].path().to_string_lossy().into_owned(), g))
-            })
-            .collect();
-        Self {
-            module_of,
-            community: fg.modules.communities(),
-        }
-    }
-}
-
-/// How far apart a clone cluster's members sit: `0` within one file, `1` within one
-/// directory, `2` within one community of directories, `3` across communities.
-///
-/// Two copies inside one file are an edit one reader makes in one sitting. Two copies
-/// either side of a community boundary are a missing abstraction: parts of the system that
-/// do not otherwise couple each built the same thing. The levels nest, so the widest gap
-/// between any two members is the level the cluster reads at.
-pub fn clone_distance(f: &Finding, placement: &ModulePlacement) -> u8 {
-    let file = &f.locations[0].file;
-    if f.locations.iter().all(|l| l.file == *file) {
-        return 0;
-    }
-    let module = |file: &str| placement.module_of[file];
-    let first = module(file);
-    if f.locations.iter().all(|l| module(&l.file) == first) {
-        return 1;
-    }
-    let community = placement.community[first];
-    if f.locations
-        .iter()
-        .all(|l| placement.community[module(&l.file)] == community)
-    {
-        2
-    } else {
-        3
-    }
-}
-
-/// Records each clone finding's [`clone_distance`] in its `distance` and re-ranks the
-/// findings widest spread first, stably, so a pass's own order still decides ties inside
-/// one distance. The report orders clone clusters by that distance too.
-///
-/// Ranking only: every finding's value, band and locations come through untouched, so the
-/// result is a permutation. The gate depends on that, since `:duplicate` sits at the `High`
-/// band inside the floor [`errors`](crate::errors) returns and the ratchet keys a finding by
-/// its metric and sites, never its distance.
-pub fn rank_clones(findings: &mut [Finding], placement: &ModulePlacement) {
-    for f in findings.iter_mut() {
-        f.distance = Some(clone_distance(f, placement));
-    }
-    findings.sort_by_key(|f| std::cmp::Reverse(f.distance));
 }

@@ -22,7 +22,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use toml::{Table, Value};
 
-use crate::clones::{DEFAULT_MIN_SIZE, DEFAULT_RADIUS_FACTOR, DEFAULT_THRESHOLD};
+use crate::clones::{DEFAULT_MIN_SIZE, DEFAULT_RADIUS_FACTOR, DEFAULT_THRESHOLD, NearSettings};
 use crate::cohesion::CohesionFloor;
 use crate::corpus::slash_separated;
 use crate::generated::SourceLimits;
@@ -204,6 +204,17 @@ pub struct CloneThresholds {
     pub library_threshold: f64,
     pub library_gate_coverage: usize,
     pub library_anchor_grain: bool,
+}
+
+impl CloneThresholds {
+    /// The settings the within-corpus near-miss pass reads.
+    pub fn near(&self) -> NearSettings {
+        NearSettings {
+            min_size: self.min_size,
+            threshold: self.threshold,
+            radius_factor: self.radius_factor,
+        }
+    }
 }
 
 impl Default for CloneThresholds {
@@ -739,24 +750,37 @@ impl Loader {
                 let bytes = integer(value, key, source)?;
                 c.source_limits.max_file_bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
             }
-            "clones" => self.apply_clones(table(value, key, source)?, source)?,
-            "reimplementation" => {
-                self.apply_reimplementation(table(value, key, source)?, source)?;
-            }
-            "unreferenced" => self.apply_unreferenced(table(value, key, source)?, source)?,
-            "low_cohesion" => self.apply_low_cohesion(table(value, key, source)?, source)?,
-            "bands" => self.apply_bands(table(value, key, source)?, source)?,
-            "rules" => self.apply_rules(table(value, key, source)?, source)?,
-            _ => {
-                for (name, entry) in table(value, key, source)? {
-                    let entry = table(entry, &format!("{key}.{name}"), source)?;
-                    match key {
-                        "languages" => self.apply_language(name, entry, source)?,
-                        "libraries" => self.apply_library(name, entry, source)?,
-                        "scripts" => self.apply_script(name, entry, source)?,
-                        _ => self.apply_pattern(name, entry, source)?,
-                    }
-                }
+            _ => self.apply_table(key, table(value, key, source)?, source)?,
+        }
+        Ok(())
+    }
+
+    fn apply_table(&mut self, key: &str, table: &Table, source: &Path) -> Result<(), ConfigError> {
+        match key {
+            "clones" => self.apply_clones(table, source),
+            "reimplementation" => self.apply_reimplementation(table, source),
+            "unreferenced" => self.apply_unreferenced(table, source),
+            "low_cohesion" => self.apply_low_cohesion(table, source),
+            "bands" => self.apply_bands(table, source),
+            "rules" => self.apply_rules(table, source),
+            _ => self.apply_declarations(key, table, source),
+        }
+    }
+
+    /// Each named entry of the `languages`, `libraries`, `scripts` or `patterns` table.
+    fn apply_declarations(
+        &mut self,
+        key: &str,
+        entries: &Table,
+        source: &Path,
+    ) -> Result<(), ConfigError> {
+        for (name, entry) in entries {
+            let entry = table(entry, &format!("{key}.{name}"), source)?;
+            match key {
+                "languages" => self.apply_language(name, entry, source)?,
+                "libraries" => self.apply_library(name, entry, source)?,
+                "scripts" => self.apply_script(name, entry, source)?,
+                _ => self.apply_pattern(name, entry, source)?,
             }
         }
         Ok(())
@@ -950,6 +974,11 @@ impl Loader {
         table: &Table,
         source: &Path,
     ) -> Result<(), ConfigError> {
+        let declared = Declaration {
+            what: "pattern",
+            rule: name,
+            source,
+        };
         let mut message = String::new();
         let mut shape = Shape::default();
         let mut guard = false;
@@ -959,7 +988,7 @@ impl Loader {
                 "message" => message = string(value, &full, source)?,
                 "guard" => guard = boolean(value, &full, source)?,
                 _ => {
-                    if !shape.read(key, value, "pattern", name, source)? {
+                    if !shape.read(key, value, declared)? {
                         self.warn(source, "pattern key", key, Some(name));
                     }
                 }
@@ -971,7 +1000,7 @@ impl Loader {
                 source.display()
             )));
         }
-        let kind = match shape.band("pattern", name, source)? {
+        let kind = match shape.band(declared)? {
             None => PatternKind::Flag,
             Some(band) => PatternKind::Scalar { band },
         };
@@ -1060,6 +1089,11 @@ impl Loader {
         table: &'t Table,
         source: &Path,
     ) -> Result<ScriptKeys<'t>, ConfigError> {
+        let declared = Declaration {
+            what: "script",
+            rule: name,
+            source,
+        };
         let mut keys = ScriptKeys::default();
         for (key, value) in table {
             match key.as_str() {
@@ -1076,14 +1110,13 @@ impl Loader {
                 }
                 "stage" => {
                     let stages = ["file", "corpus", "predicate"];
-                    keys.stage = match declared_symbol(value, &stages, key, "script", name, source)?
-                    {
+                    keys.stage = match declared_symbol(value, &stages, key, declared)? {
                         "corpus" => ScriptStage::Corpus,
                         "predicate" => ScriptStage::Predicate,
                         _ => ScriptStage::File,
                     };
                 }
-                _ if keys.shape.read(key, value, "script", name, source)? => {
+                _ if keys.shape.read(key, value, declared)? => {
                     keys.shape_key.get_or_insert(key);
                 }
                 _ => self.warn(source, "script key", key, Some(name)),
@@ -1122,7 +1155,11 @@ impl ScriptKeys<'_> {
     fn kind(&self, name: &str, source: &Path) -> Result<RuleKind, ConfigError> {
         let shown = source.display();
         let kind = match (
-            self.shape.band("script", name, source)?,
+            self.shape.band(Declaration {
+                what: "script",
+                rule: name,
+                source,
+            })?,
             self.shape.severity,
         ) {
             (None, severity) => RuleKind::Flag {
@@ -1146,6 +1183,27 @@ impl ScriptKeys<'_> {
     }
 }
 
+/// A pattern or script declaration being read, as its errors name it: what it declares, its
+/// name and the file declaring it.
+#[derive(Clone, Copy)]
+struct Declaration<'a> {
+    what: &'a str,
+    rule: &'a str,
+    source: &'a Path,
+}
+
+impl fmt::Display for Declaration<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} `{}` in {}",
+            self.what,
+            self.rule,
+            self.source.display()
+        )
+    }
+}
+
 /// The keys a pattern and a script declaration share: what the rule reports and which
 /// units it reads.
 #[derive(Default)]
@@ -1158,16 +1216,15 @@ struct Shape {
 }
 
 impl Shape {
-    /// Reads `key` of the `what` declaration `rule`, returning whether it is a shape key.
+    /// Reads `key` of `declared`, returning whether it is a shape key.
     fn read(
         &mut self,
         key: &str,
         value: &Value,
-        what: &str,
-        rule: &str,
-        source: &Path,
+        declared: Declaration<'_>,
     ) -> Result<bool, ConfigError> {
-        let symbol = |allowed| declared_symbol(value, allowed, key, what, rule, source);
+        let symbol = |allowed| declared_symbol(value, allowed, key, declared);
+        let Declaration { what, rule, source } = declared;
         match key {
             // deadhead-ignore: duplicate -- two enum-valued keys read the same way
             "severity" => {
@@ -1192,18 +1249,17 @@ impl Shape {
 
     /// The band of a scalar, `None` for a flag. A flag naming a band, a scalar without one,
     /// or a band starting below 1, which would score a unit holding nothing, is an error.
-    fn band(&self, what: &str, rule: &str, source: &Path) -> Result<Option<BandPair>, ConfigError> {
-        let shown = source.display();
+    fn band(&self, declared: Declaration<'_>) -> Result<Option<BandPair>, ConfigError> {
         match (self.scalar, self.band) {
             (false, None) => Ok(None),
             (false, Some(_)) => Err(ConfigError::new(format!(
-                "{what} `{rule}` in {shown} is a flag and cannot carry a `band`"
+                "{declared} is a flag and cannot carry a `band`"
             ))),
             (true, None) => Err(ConfigError::new(format!(
-                "{what} `{rule}` in {shown} is a scalar and needs a `band`"
+                "{declared} is a scalar and needs a `band`"
             ))),
             (true, Some((lo, _))) if lo < 1 => Err(ConfigError::new(format!(
-                "band for {what} `{rule}` in {shown} must start at 1 or higher, got {lo}"
+                "band for {declared} must start at 1 or higher, got {lo}"
             ))),
             (true, Some(band)) => Ok(Some(band)),
         }
@@ -1219,36 +1275,40 @@ fn upsert<T>(items: &mut Vec<T>, item: T, name: impl Fn(&T) -> String) {
     }
 }
 
+impl Config {
+    /// Whether a pattern or script declared so far reports `name` as a scalar.
+    fn is_scalar_declared(&self, name: &str) -> bool {
+        let pattern =
+            |p: &PatternSpec| p.name == name && matches!(p.kind, PatternKind::Scalar { .. });
+        let script = |s: &ScriptSpec| s.name == name && matches!(s.kind, RuleKind::Scalar { .. });
+        self.patterns.iter().any(pattern) || self.scripts.iter().any(script)
+    }
+
+    /// Whether a pattern or a script other than a predicate declared so far reports `name`.
+    fn is_rule_declared(&self, name: &str) -> bool {
+        let script = |s: &ScriptSpec| s.name == name && s.stage != ScriptStage::Predicate;
+        self.patterns.iter().any(|p| p.name == name) || self.scripts.iter().any(script)
+    }
+}
+
 /// Every scalar rule, built-in or optional, plus the scalar patterns and scripts declared
 /// so far.
 fn is_scalar_rule(name: &str, config: &Config) -> bool {
-    BUILTIN_RULES
+    let rule = BUILTIN_RULES
         .iter()
         .chain(&OPTIONAL_RULES)
-        .any(|r| r.name() == name && matches!(r.kind(), RuleKind::Scalar { .. }))
-        || config
-            .patterns
-            .iter()
-            .any(|p| p.name == name && matches!(p.kind, PatternKind::Scalar { .. }))
-        || config
-            .scripts
-            .iter()
-            .any(|s| s.name == name && matches!(s.kind, RuleKind::Scalar { .. }))
+        .any(|r| r.name() == name && matches!(r.kind(), RuleKind::Scalar { .. }));
+    rule || config.is_scalar_declared(name)
 }
 
 /// Every rule a `[rules]` key may toggle: built-in or optional, the toggleable corpus
 /// passes, and the patterns and scripts declared so far, predicates aside.
 fn is_rule_name(name: &str, config: &Config) -> bool {
-    BUILTIN_RULES
+    let rule = BUILTIN_RULES
         .iter()
         .chain(&OPTIONAL_RULES)
-        .any(|r| r.name() == name)
-        || TOGGLEABLE_RELATIONAL.contains(&name)
-        || config.patterns.iter().any(|p| p.name == name)
-        || config
-            .scripts
-            .iter()
-            .any(|s| s.name == name && s.stage != ScriptStage::Predicate)
+        .any(|r| r.name() == name);
+    rule || TOGGLEABLE_RELATIONAL.contains(&name) || config.is_rule_declared(name)
 }
 
 /// Whether a built-in or optional rule, a relational metric or a pattern already reports
@@ -1409,20 +1469,17 @@ fn declared_symbol<'w>(
     value: &Value,
     allowed: &[&'w str],
     key: &str,
-    what: &str,
-    rule: &str,
-    source: &Path,
+    declared: Declaration<'_>,
 ) -> Result<&'w str, ConfigError> {
-    let shown = source.display();
     let Some(word) = value.as_str() else {
         return Err(ConfigError::new(format!(
-            "`{key}` for {what} `{rule}` in {shown} must be a string, got {value}"
+            "`{key}` for {declared} must be a string, got {value}"
         )));
     };
     allowed.iter().copied().find(|a| *a == word).ok_or_else(|| {
         let names: Vec<_> = allowed.iter().map(|a| format!("`{a}`")).collect();
         ConfigError::new(format!(
-            "`{key}` for {what} `{rule}` in {shown} must be one of {}, got `{word}`",
+            "`{key}` for {declared} must be one of {}, got `{word}`",
             names.join(", ")
         ))
     })

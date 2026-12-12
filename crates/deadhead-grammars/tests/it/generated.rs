@@ -3,20 +3,17 @@
 use std::fs;
 use std::path::Path;
 
-use deadhead_core::{IgnoreSet, SkipReason, SourceLimits, collect_corpus};
+use deadhead_core::{CorpusWalk, IgnoreSet, SkipReason, SourceLimits};
 use deadhead_grammars::Registry;
 
 /// Each file a walk of `root` skips for a generated marker, by name, with the marker's line.
 fn marked(root: &Path) -> Vec<(String, usize)> {
-    let corpus = collect_corpus(
-        &[root],
+    let corpus = CorpusWalk::new(
         &IgnoreSet::default(),
         &SourceLimits::default(),
         &Registry::new(),
-        None,
-        None,
-        None,
     )
+    .collect(&[root])
     .unwrap();
     corpus
         .skipped_files

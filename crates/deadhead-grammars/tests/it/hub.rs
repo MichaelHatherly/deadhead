@@ -6,8 +6,7 @@ use crate::support::digests;
 use std::fmt::Write as _;
 
 use deadhead_core::{
-    Band, Finding, FindingKind, MIN_HUB_CORPUS_FILES, Reading, build_file_graph, cluster_hub,
-    corpus_symbols, resolve_linkage,
+    Band, Config, CorpusCx, Finding, FindingKind, MIN_HUB_CORPUS_FILES, Reading, cluster_hub,
 };
 use digests::digest;
 
@@ -20,18 +19,14 @@ fn hubs(sources: &[(&str, &str)], min_files: usize) -> (usize, Vec<Finding>) {
     let mut spec = vec![("julia", "mod.jl", includes.as_str())];
     spec.extend(sources.iter().map(|&(p, s)| ("julia", p, s)));
     let files = digest(&spec);
-    let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
-    let fg = build_file_graph(&files, &table, &linkage);
+    let config = Config::default();
+    let cx = CorpusCx::new(&files, &config, &[]);
     let reading = Reading {
         band: (2, 3),
         cut: 0.95,
         min_files,
     };
-    (
-        fg.len(),
-        cluster_hub(&files, &fg, &table, &linkage, &reading).findings,
-    )
+    (cx.file_graph().len(), cluster_hub(&cx, &reading).findings)
 }
 
 fn only(found: Vec<Finding>) -> Finding {

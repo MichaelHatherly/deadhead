@@ -12,8 +12,8 @@ use std::path::Path;
 use crate::support::digests;
 
 use deadhead_core::{
-    AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind, Vocabulary,
-    analyze, cluster_duplicates, cluster_near_duplicates, cluster_reimplementations,
+    AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind, NearSettings,
+    Vocabulary, analyze, cluster_duplicates, cluster_near_duplicates, cluster_reimplementations,
     reimpl_candidates, reimpl_score, reimpl_units, subtokens,
 };
 use deadhead_grammars::Registry;
@@ -307,7 +307,12 @@ fn cluster_reimplementations_defers_to_clone_findings() {
         ("julia", "b.jl", &src("fetch_b", "log_request(url)")),
         ("julia", "c.jl", BACKGROUND),
     ]);
-    let clones = cluster_near_duplicates(&files, 5, 0.8, 0.5, None);
+    let settings = NearSettings {
+        min_size: 5,
+        threshold: 0.8,
+        radius_factor: 0.5,
+    };
+    let clones = cluster_near_duplicates(&files, settings, None);
     assert!(!clones.is_empty(), "the pair is a near-miss clone");
     assert_eq!(
         cluster_reimplementations(&files, 5, 0.1, &clones),
@@ -547,13 +552,7 @@ end
     };
     let c = config.clones();
     let mut clones = cluster_duplicates(&files, c.min_size);
-    clones.extend(cluster_near_duplicates(
-        &files,
-        c.min_size,
-        c.threshold,
-        c.radius_factor,
-        None,
-    ));
+    clones.extend(cluster_near_duplicates(&files, c.near(), None));
     let before = cluster_reimplementations(&files, c.min_size, config.reimpl_threshold(), &clones);
     assert_eq!(before.len(), 2);
 
