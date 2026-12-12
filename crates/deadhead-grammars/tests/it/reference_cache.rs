@@ -28,8 +28,7 @@ fn dep(dir: &Path, exports: &[&str], defs: &str) -> PathBuf {
 
 fn index_with(
     lib: &Path,
-    min_size: usize,
-    grain: LibraryGrain,
+    (min_size, grain): (usize, LibraryGrain),
     profiles: &impl GrammarSource,
     cache: Option<&Path>,
 ) -> ReferenceIndex {
@@ -45,14 +44,13 @@ fn index_with(
 }
 
 fn uncached(lib: &Path, min_size: usize, grain: LibraryGrain) -> ReferenceIndex {
-    index_with(lib, min_size, grain, &Registry::new(), None)
+    index_with(lib, (min_size, grain), &Registry::new(), None)
 }
 
 fn cached(lib: &Path, min_size: usize, cache: &Path) -> ReferenceIndex {
     index_with(
         lib,
-        min_size,
-        LibraryGrain::Unit,
+        (min_size, LibraryGrain::Unit),
         &Registry::new(),
         Some(cache),
     )
@@ -228,11 +226,15 @@ fn the_anchor_grain_keys_the_cache_apart_from_the_unit_grain() {
     let cache = TempDir::new().unwrap();
     let lib = dep(dir.path(), &["partition"], &chain("partition", 6));
     let registry = Registry::new();
-    let units = index_with(&lib, 10, LibraryGrain::Unit, &registry, Some(cache.path()));
+    let units = index_with(
+        &lib,
+        (10, LibraryGrain::Unit),
+        &registry,
+        Some(cache.path()),
+    );
     let anchors = index_with(
         &lib,
-        10,
-        LibraryGrain::Anchor,
+        (10, LibraryGrain::Anchor),
         &registry,
         Some(cache.path()),
     );
@@ -249,13 +251,23 @@ fn the_reference_cache_keys_on_the_queries_it_read() {
     let cache = TempDir::new().unwrap();
     let lib = dep(dir.path(), &["partition"], &chain("partition", 8));
     let registry = Registry::new();
-    index_with(&lib, 10, LibraryGrain::Unit, &registry, Some(cache.path()));
+    index_with(
+        &lib,
+        (10, LibraryGrain::Unit),
+        &registry,
+        Some(cache.path()),
+    );
     assert_eq!(cache_entries(cache.path()).len(), 1);
     let shipped = registry.language("julia").unwrap().clone();
     let mut retuned = shipped.clone();
     retuned.query = format!("{}\n; a query edited in place\n", shipped.query).into();
     let profiles = Profiles::new(&registry, vec![retuned]);
-    index_with(&lib, 10, LibraryGrain::Unit, &profiles, Some(cache.path()));
+    index_with(
+        &lib,
+        (10, LibraryGrain::Unit),
+        &profiles,
+        Some(cache.path()),
+    );
     assert_eq!(cache_entries(cache.path()).len(), 2);
 }
 
@@ -299,12 +311,12 @@ fn the_reference_cache_keys_on_each_dialect_it_read() {
     )
     .unwrap();
     let registry = Registry::new();
-    index_with(&lib, 1, LibraryGrain::Unit, &registry, Some(cache.path()));
+    index_with(&lib, (1, LibraryGrain::Unit), &registry, Some(cache.path()));
     assert_eq!(cache_entries(cache.path()).len(), 1);
     let mut tsx = registry.for_path(Path::new("b.tsx")).unwrap().clone();
     tsx.query = format!("{}\n; a query edited in place\n", tsx.query).into();
     let retuned = RetunedTsx { registry, tsx };
-    index_with(&lib, 1, LibraryGrain::Unit, &retuned, Some(cache.path()));
+    index_with(&lib, (1, LibraryGrain::Unit), &retuned, Some(cache.path()));
     assert_eq!(cache_entries(cache.path()).len(), 2);
 }
 

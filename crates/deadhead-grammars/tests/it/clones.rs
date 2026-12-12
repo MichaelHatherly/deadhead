@@ -2,8 +2,9 @@
 //! `test/clones.jl` and the duplicate items of `test/corpus.jl`, `test/config.jl` and
 //! `test/ignore.jl`.
 
+use crate::support::findings::{assert_none, only, with_metric};
+use crate::support::libraries::pychain;
 use deadhead_lua::LuaHost;
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,13 +13,13 @@ use crate::support::{self, digests};
 use deadhead_core::{
     AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, CorpusCx, CorpusPass,
     DEFAULT_MIN_SIZE, DEFAULT_THRESHOLD, ExactClones, Finding, FindingKind, Findings,
-    GrammarSource, LineRange, NearSettings, Overrides, PairCache, analyze, clone_similarity,
-    clone_units, cluster_duplicates, cluster_near_duplicates, digest_file, errors, pair_similarity,
-    unit_floor,
+    GrammarSource, LineRange, Location, NearSettings, Overrides, PairCache, analyze,
+    clone_similarity, clone_units, cluster_duplicates, cluster_near_duplicates, digest_file,
+    errors, pair_similarity, unit_floor,
 };
 use deadhead_grammars::Registry;
 use deadhead_testkit::julia::chain;
-use deadhead_testkit::scan;
+use deadhead_testkit::{scan, write_files};
 use tempfile::TempDir;
 
 fn write(path: &Path, text: &str) -> String {
@@ -56,28 +57,35 @@ fn scan_small(roots: &[&Path]) -> Findings {
 }
 
 fn duplicates(findings: &Findings) -> Vec<Finding> {
-    findings
-        .iter()
-        .filter(|f| f.metric == "duplicate")
-        .cloned()
-        .collect()
+    with_metric(findings, "duplicate")
 }
 
-fn only(found: Vec<Finding>) -> Finding {
-    assert_eq!(found.len(), 1, "{found:?}");
-    found.into_iter().next().unwrap()
+/// `read` of each of `f`'s locations, sorted.
+fn sorted<'a>(f: &'a Finding, read: impl Fn(&'a Location) -> &'a String) -> Vec<&'a str> {
+    let mut out: Vec<_> = f.locations.iter().map(|l| read(l).as_str()).collect();
+    out.sort_unstable();
+    out
+}
+
+/// The duplicates a scan finds over a folder holding each `(name, text)` of `files`.
+fn duplicates_between(files: &[(&str, &str)]) -> Vec<Finding> {
+    let dir = TempDir::new().unwrap();
+    write_files(dir.path(), files);
+    duplicates(&scan(dir.path()))
+}
+
+/// Asserts no duplicate joins the Julia files `a.jl` and `b.jl`, holding `a` and `b`.
+#[track_caller]
+fn assert_no_julia_duplicate(a: &str, b: &str) {
+    assert_none(&duplicates_between(&[("a.jl", a), ("b.jl", b)]));
 }
 
 fn units(f: &Finding) -> Vec<&str> {
-    let mut out: Vec<_> = f.locations.iter().map(|l| l.unit.as_str()).collect();
-    out.sort_unstable();
-    out
+    sorted(f, |l| &l.unit)
 }
 
 fn files(f: &Finding) -> Vec<&str> {
-    let mut out: Vec<_> = f.locations.iter().map(|l| l.file.as_str()).collect();
-    out.sort_unstable();
-    out
+    sorted(f, |l| &l.file)
 }
 
 const F: &str = "function f(x)\n    y = x + 1\n    return y * 2\nend\n";
@@ -134,10 +142,7 @@ fn analyze_size_gate() {
     let dir = TempDir::new().unwrap();
     write(&dir.path().join("a.jl"), "function getx()\n    x\nend\n");
     write(&dir.path().join("b.jl"), "function getx()\n    x\nend\n");
-    assert_eq!(
-        duplicates(&scan(dir.path())),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&duplicates(&scan(dir.path())));
     assert_eq!(duplicates(&scan_small(&[dir.path()])).len(), 1);
 }
 
@@ -331,15 +336,9 @@ fn a_nested_callable_inside_each_enclosing_copy_is_not_reported_again() {
 // coincides across unrelated code, so it anchors at the block floor.
 #[test]
 fn trivial_one_line_functions_of_the_same_shape_are_not_duplicates() {
-    let dir = TempDir::new().unwrap();
-    write(
-        &dir.path().join("a.jl"),
+    assert_no_julia_duplicate(
         "_normalize_syms(x::Symbol) = [x]\n",
-    );
-    write(&dir.path().join("b.jl"), "_flatten_cols(c::Symbol) = [c]\n");
-    assert_eq!(
-        duplicates(&scan(dir.path())),
-        [] as [deadhead_core::Finding; 0]
+        "_flatten_cols(c::Symbol) = [c]\n",
     );
 }
 
@@ -347,18 +346,9 @@ fn trivial_one_line_functions_of_the_same_shape_are_not_duplicates() {
 // nodes: a shape, not logic.
 #[test]
 fn trivial_comprehension_wrappers_are_not_duplicates() {
-    let dir = TempDir::new().unwrap();
-    write(
-        &dir.path().join("a.jl"),
+    assert_no_julia_duplicate(
         "_as_pairs(v) = [_as_pair(p) for p in v]\n",
-    );
-    write(
-        &dir.path().join("b.jl"),
         "_truthy_vec(col) = [_truthy_one(v) for v in col]\n",
-    );
-    assert_eq!(
-        duplicates(&scan(dir.path())),
-        [] as [deadhead_core::Finding; 0]
     );
 }
 
@@ -385,19 +375,10 @@ fn rust_accessor(ty: &str, field: &str, method: &str) -> String {
 // not make two unrelated getters a clone.
 #[test]
 fn a_one_line_rust_accessor_does_not_clear_the_floor_on_its_signature() {
-    let dir = TempDir::new().unwrap();
-    write(
-        &dir.path().join("a.rs"),
-        &rust_accessor("A", "ids", "id_at"),
-    );
-    write(
-        &dir.path().join("b.rs"),
-        &rust_accessor("B", "names", "name_at"),
-    );
-    assert_eq!(
-        duplicates(&scan(dir.path())),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&duplicates_between(&[
+        ("a.rs", &rust_accessor("A", "ids", "id_at")),
+        ("b.rs", &rust_accessor("B", "names", "name_at")),
+    ]));
     let files = digests::digest(&[("rust", "a.rs", &rust_accessor("A", "ids", "id_at"))]);
     assert!(clone_units(&files, DEFAULT_MIN_SIZE, "near_duplicate").is_empty());
 }
@@ -443,19 +424,16 @@ fn a_duplicated_block_inside_different_functions_still_anchors() {
 // 18 named nodes each, control-free, on a second grammar.
 #[test]
 fn trivial_python_methods_of_the_same_shape_are_not_duplicates() {
-    let dir = TempDir::new().unwrap();
-    write(
-        &dir.path().join("a.py"),
-        "class A:\n    def __repr__(self):\n        return \"A(%r, %r)\" % (self.x, self.y)\n",
-    );
-    write(
-        &dir.path().join("b.py"),
-        "class B:\n    def __repr__(self):\n        return \"B(%r, %r)\" % (self.u, self.v)\n",
-    );
-    assert_eq!(
-        duplicates(&scan(dir.path())),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&duplicates_between(&[
+        (
+            "a.py",
+            "class A:\n    def __repr__(self):\n        return \"A(%r, %r)\" % (self.x, self.y)\n",
+        ),
+        (
+            "b.py",
+            "class B:\n    def __repr__(self):\n        return \"B(%r, %r)\" % (self.u, self.v)\n",
+        ),
+    ]));
 }
 
 // The `if` keeps the pair above the control-free floor, so this exercises the config knob.
@@ -678,21 +656,7 @@ fn the_clone_re_rank_leaves_deadheads_own_error_floor_unchanged() {
 // Near-miss clones: the near items of Dendro.jl's `test/clones.jl`.
 
 fn near_duplicates(findings: &Findings) -> Vec<Finding> {
-    findings
-        .iter()
-        .filter(|f| f.metric == "near_duplicate")
-        .cloned()
-        .collect()
-}
-
-/// A Python function whose body is `n` chained assignments.
-fn pychain(name: &str, n: usize) -> String {
-    let mut s = format!("def {name}({name}0):\n");
-    for i in 1..=n {
-        let _ = writeln!(s, "    {name}{i} = {name}{} + {i}", i - 1);
-    }
-    let _ = writeln!(s, "    return {name}{n}");
-    s
+    with_metric(findings, "near_duplicate")
 }
 
 #[test]

@@ -1,17 +1,17 @@
 //! `:distant_definition` over inline files. Ports Dendro.jl's `test/distant_definition.jl`.
 
 use crate::support::digests;
+use crate::support::findings::{only, scanned, unit_lines};
 
 use std::fmt::Write as _;
 use std::path::Path;
 
 use deadhead_core::{
-    AnalyzeRequest, Band, CompiledLanguage, Config, ConfigChoice, ConfigSources, FileDigest,
-    Finding, FindingKind, GrammarSource, LanguageProfile, MIN_DISTANT_DEFINITION_DEFS, Reading,
-    analyze, cluster_distant_definition, corpus_symbols, digest_file,
+    Band, CompiledLanguage, Config, ConfigChoice, ConfigSources, FileDigest, Finding, FindingKind,
+    GrammarSource, LanguageProfile, MIN_DISTANT_DEFINITION_DEFS, Reading,
+    cluster_distant_definition, corpus_symbols, digest_file,
 };
 use deadhead_grammars::Registry;
-use deadhead_lua::LuaHost;
 use deadhead_testkit::write;
 use digests::digest;
 use tempfile::TempDir;
@@ -29,18 +29,6 @@ fn distant(src: &str, band: (usize, usize)) -> Vec<Finding> {
     distant_in(&digest(&[("julia", "f.jl", src)]), band)
 }
 
-fn only(found: Vec<Finding>) -> Finding {
-    assert_eq!(found.len(), 1, "{found:?}");
-    found.into_iter().next().unwrap()
-}
-
-fn sites(f: &Finding) -> Vec<(&str, usize)> {
-    f.locations
-        .iter()
-        .map(|l| (l.unit.as_str(), l.line))
-        .collect()
-}
-
 const FAR: &str =
     "const MESSAGE = \"boom\"\n\na() = 1\nb() = 2\nc() = 3\nd() = 4\n\nuse() = MESSAGE\n";
 
@@ -55,7 +43,7 @@ fn distant_definition_flags_a_definition_sitting_far_from_its_nearest_use() {
     assert_eq!(f.absolute, Band::Warn);
     // One file, so the percentile stays off and the absolute band alone fires.
     assert_eq!(f.percentile, None);
-    assert_eq!(sites(&f), [("MESSAGE", 1), ("use", 8)]);
+    assert_eq!(unit_lines(&f), [("MESSAGE", 1), ("use", 8)]);
     assert_eq!(f.locations[1].label, "nearest use of MESSAGE");
 }
 
@@ -81,7 +69,7 @@ fn distant_definition_reads_a_use_above_the_definition_too() {
     let src = "use() = MESSAGE\na() = 1\nb() = 2\nc() = 3\nconst MESSAGE = \"boom\"\n";
     let f = only(distant(src, (3, 5)));
     assert_eq!(f.value, Some(3));
-    assert_eq!(sites(&f), [("MESSAGE", 5), ("use", 1)]);
+    assert_eq!(unit_lines(&f), [("MESSAGE", 5), ("use", 1)]);
 }
 
 // `a` holds a nested short-form definition, a unit of its own. A reader scrolling from
@@ -98,22 +86,6 @@ fn distant_definition_respects_deadhead_ignore() {
     assert!(only(distant(&src, (3, 5))).suppressed);
 }
 
-fn hits(dir: &Path, config: ConfigChoice) -> Vec<Finding> {
-    let req = AnalyzeRequest {
-        config,
-        ..AnalyzeRequest {
-            scripts: Some(LuaHost::builtin()),
-            ..AnalyzeRequest::new(vec![dir.to_owned()])
-        }
-    };
-    let found = analyze(&req, &Registry::new()).unwrap().findings;
-    found
-        .iter()
-        .filter(|f| f.metric == "distant_definition")
-        .cloned()
-        .collect()
-}
-
 // `MESSAGE` and its one use sit either side of six definitions. The band is tightened to a
 // project that defines beside the use, the layer this opinion belongs in.
 #[test]
@@ -128,7 +100,11 @@ fn distant_definition_runs_only_when_the_config_enables_it() {
     write(&src.join("f.jl"), &text);
 
     assert_eq!(
-        hits(&src, ConfigChoice::Given(Config::default())),
+        scanned(
+            &src,
+            ConfigChoice::Given(Config::default()),
+            "distant_definition"
+        ),
         [] as [deadhead_core::Finding; 0]
     );
 
@@ -141,7 +117,7 @@ fn distant_definition_runs_only_when_the_config_enables_it() {
         explicit: Some(toml),
         ..ConfigSources::default()
     });
-    assert_eq!(only(hits(&src, on)).value, Some(6));
+    assert_eq!(only(scanned(&src, on, "distant_definition")).value, Some(6));
 }
 
 // Without bindings there is no reference to measure a distance from, so the pass says

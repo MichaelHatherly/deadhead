@@ -2,17 +2,17 @@
 //! the ratchet item lives with the other git-backed gate tests in `deadhead-git/tests/it/gate.rs`.
 
 use crate::support::digests;
+use crate::support::findings::{at, only, owned_pairs, scanned};
+use deadhead_testkit::write_files;
 
 use std::fmt::Write as _;
 use std::fs;
 
 use deadhead_core::{
-    AnalyzeRequest, Band, CYCLE_LOCATIONS_MAX, ConfigChoice, ConfigSources, FileDigest, FileGraph,
-    Finding, MIN_CYCLE_COMPONENTS, Reading, analyze, build_file_graph, cluster_dependency_cycles,
-    corpus_symbols, resolve_linkage, strong_components,
+    Band, CYCLE_LOCATIONS_MAX, ConfigChoice, ConfigSources, FileDigest, FileGraph, Finding,
+    MIN_CYCLE_COMPONENTS, Reading, build_file_graph, cluster_dependency_cycles, corpus_symbols,
+    resolve_linkage, strong_components,
 };
-use deadhead_grammars::Registry;
-use deadhead_lua::LuaHost;
 use digests::digest;
 
 fn graph(spec: &[(String, String)]) -> (Vec<FileDigest>, FileGraph) {
@@ -36,24 +36,34 @@ fn cycles(spec: &[(String, String)], band: (usize, usize)) -> Vec<Finding> {
     cluster_dependency_cycles(&files, &fg, &reading).findings
 }
 
-fn pairs(spec: &[(&str, &str)]) -> Vec<(String, String)> {
-    spec.iter()
-        .map(|&(p, s)| (p.to_owned(), s.to_owned()))
-        .collect()
+fn cuts(f: &Finding) -> Vec<(&str, &str)> {
+    at(f, |l| (l.file.as_str(), l.unit.as_str()))
 }
 
-fn cuts(f: &Finding) -> Vec<(&str, &str)> {
-    f.locations
-        .iter()
-        .map(|l| (l.file.as_str(), l.unit.as_str()))
-        .collect()
+/// The one cycle over the Julia `(path, source)` pairs of `spec`, under the band `(2, 4)`.
+fn only_cycle(spec: &[(&str, &str)]) -> Finding {
+    only(cycles(&owned_pairs(spec), (2, 4)))
 }
 
 /// `{from}.jl` including `{to}.jl` and naming `g{to}` once.
 fn ring(from: &str, to: &str) -> (String, String) {
+    edge(from, to, 1)
+}
+
+/// `{from}.jl` including `{to}.jl` and naming `g{to}` `refs` times.
+fn edge(from: &str, to: &str, refs: usize) -> (String, String) {
+    let calls: Vec<String> = (0..refs)
+        .map(|k| match k {
+            0 => format!("g{to}(x)"),
+            _ => format!("g{to}(x + {k})"),
+        })
+        .collect();
     (
         format!("{from}.jl"),
-        format!("include(\"{to}.jl\")\nf{from}(x) = g{to}(x)\ng{from}(y) = y\n"),
+        format!(
+            "include(\"{to}.jl\")\nf{from}(x) = {}\ng{from}(y) = y\n",
+            calls.join(" + ")
+        ),
     )
 }
 
@@ -66,7 +76,10 @@ const C1: &str = "include(\"a.jl\")\nfc(x) = ga(x)\ngc(y) = y\n";
 // a leans hard on b, b on c, and c names one thing in a: the one reference is the cut.
 #[test]
 fn a_three_file_cycle_is_reported_as_the_weak_edge_that_breaks_it() {
-    let found = cycles(&pairs(&[("a.jl", A3), ("b.jl", B3), ("c.jl", C1)]), (2, 4));
+    let found = cycles(
+        &owned_pairs(&[("a.jl", A3), ("b.jl", B3), ("c.jl", C1)]),
+        (2, 4),
+    );
     assert_eq!(found.len(), 1);
     // The score is the component size.
     assert_eq!(found[0].value, Some(3));
@@ -83,14 +96,7 @@ fn a_three_file_cycle_is_reported_as_the_weak_edge_that_breaks_it() {
 // Four heavy edges round the ring and one light one closing it.
 #[test]
 fn a_five_file_cycle_names_its_weak_link() {
-    let heavy = |from: &str, to: &str| {
-        (
-            format!("{from}.jl"),
-            format!(
-                "include(\"{to}.jl\")\nf{from}(x) = g{to}(x) + g{to}(x + 1) + g{to}(x + 2)\ng{from}(y) = y\n"
-            ),
-        )
-    };
+    let heavy = |from: &str, to: &str| edge(from, to, 3);
     let mut spec = vec![
         heavy("a", "b"),
         heavy("b", "c"),
@@ -106,7 +112,7 @@ fn a_five_file_cycle_names_its_weak_link() {
 
 #[test]
 fn a_layered_corpus_with_no_cycle_reports_nothing() {
-    let spec = pairs(&[("a.jl", A2), ("b.jl", B2), ("c.jl", "gc(y) = y\n")]);
+    let spec = owned_pairs(&[("a.jl", A2), ("b.jl", B2), ("c.jl", "gc(y) = y\n")]);
     assert_eq!(cycles(&spec, (2, 4)), [] as [deadhead_core::Finding; 0]);
 }
 
@@ -175,7 +181,10 @@ fn a_component_too_tangled_to_cut_reports_the_tangle() {
 #[test]
 fn a_cycle_finding_is_suppressible_inline() {
     let c = format!("# deadhead-ignore: dependency_cycle\n{C1}");
-    let found = cycles(&pairs(&[("a.jl", A2), ("b.jl", B2), ("c.jl", &c)]), (2, 4));
+    let found = cycles(
+        &owned_pairs(&[("a.jl", A2), ("b.jl", B2), ("c.jl", &c)]),
+        (2, 4),
+    );
     assert_eq!(found.len(), 1);
     assert!(found[0].suppressed);
 }
@@ -195,45 +204,30 @@ fn a_directive_at_any_cycle_location_suppresses_it() {
 // Removing the heavy edge would be a far larger edit for the same acyclic result.
 #[test]
 fn the_feedback_set_cuts_the_light_edge_not_the_heavy_one() {
-    let spec = pairs(&[
+    let found = only_cycle(&[
         (
             "a.jl",
             "include(\"b.jl\")\nfa(x) = gb(x) + gb(x + 1) + gb(x + 2) + gb(x + 3)\nga(y) = y\n",
         ),
         ("b.jl", "include(\"a.jl\")\nfb(x) = ga(x)\ngb(y) = y\n"),
     ]);
-    let found = cycles(&spec, (2, 4));
-    assert_eq!(found.len(), 1);
-    assert_eq!(cuts(&found[0]), [("b.jl", "cut -> a.jl")]);
+    assert_eq!(cuts(&found), [("b.jl", "cut -> a.jl")]);
 }
 
 // The band is positional in the config, so this pins that it lands on this metric.
 #[test]
 fn a_config_band_reaches_the_cycle_rule() {
     let dir = tempfile::TempDir::new().unwrap();
-    for (name, src) in [("a.jl", A2), ("b.jl", B2), ("c.jl", C1)] {
-        fs::write(dir.path().join(name), src).unwrap();
-    }
+    write_files(dir.path(), &[("a.jl", A2), ("b.jl", B2), ("c.jl", C1)]);
     let toml = dir.path().join("c.toml");
     fs::write(&toml, "[bands]\ndependency_cycle = [2, 3]\n").unwrap();
-    let run = |explicit: Option<std::path::PathBuf>| -> Vec<Finding> {
-        let req = AnalyzeRequest {
-            config: ConfigChoice::Discover(ConfigSources {
-                global: None,
-                toplevel: None,
-                explicit,
-            }),
-            ..AnalyzeRequest {
-                scripts: Some(LuaHost::builtin()),
-                ..AnalyzeRequest::new(vec![dir.path().to_owned()])
-            }
-        };
-        let found = analyze(&req, &Registry::new()).unwrap().findings;
-        found
-            .iter()
-            .filter(|f| f.metric == "dependency_cycle")
-            .cloned()
-            .collect()
+    let run = |explicit: Option<std::path::PathBuf>| {
+        let config = ConfigChoice::Discover(ConfigSources {
+            global: None,
+            toplevel: None,
+            explicit,
+        });
+        scanned(dir.path(), config, "dependency_cycle")
     };
     assert_eq!(run(None), [] as [deadhead_core::Finding; 0]);
     let tuned = run(Some(toml));
@@ -246,7 +240,7 @@ fn a_config_band_reaches_the_cycle_rule() {
 // a -> b; flatten the weights and the index tie-break would cut c -> a instead.
 #[test]
 fn the_reference_count_not_the_node_order_picks_the_cut() {
-    let spec = pairs(&[
+    let spec = owned_pairs(&[
         ("a.jl", "include(\"b.jl\")\nfa(x) = gb(x)\nga(y) = y\n"),
         (
             "b.jl",
@@ -303,10 +297,9 @@ fn the_component_walk_is_bounded_by_the_graph_not_by_the_stack() {
 // its subdirectories in the walk, so here the walk and the path order disagree.
 #[test]
 fn an_even_cycle_breaks_its_tie_in_path_order() {
-    let spec = pairs(&[
+    let found = only_cycle(&[
         ("z.jl", "include(\"a/x.jl\")\nfz(x) = gx(x)\ngz(y) = y\n"),
         ("a/x.jl", "include(\"../z.jl\")\nfx(x) = gz(x)\ngx(y) = y\n"),
     ]);
-    let found = cycles(&spec, (2, 4));
-    assert_eq!(cuts(&found[0]), [("z.jl", "cut -> a/x.jl")]);
+    assert_eq!(cuts(&found), [("z.jl", "cut -> a/x.jl")]);
 }

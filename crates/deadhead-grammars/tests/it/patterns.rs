@@ -400,8 +400,7 @@ fn a_malformed_tree_predicate_is_rejected_at_load() {
             "((identifier) @x (#has-previous-sibling? @x))",
         ),
     ] {
-        let err = compile("c", query).unwrap_err();
-        assert!(err.contains(name), "{query}: {err}");
+        assert_rejected_naming("c", query, name);
     }
 }
 
@@ -432,6 +431,13 @@ fn an_outside_predicate_registers_by_name() {
     let q = compile_with("julia", query, &[], &registry).unwrap();
     let src = "f(x)\ng(\ny)\n";
     assert_eq!(texts_under("julia", src, "hit", &[q]), ["f(x)"]);
+}
+
+/// Asserts compiling `query` as `lang` fails with an error that names `name`.
+#[track_caller]
+fn assert_rejected_naming(lang: &str, query: &str, name: &str) {
+    let err = compile(lang, query).unwrap_err();
+    assert!(err.contains(name), "{query}: {err}");
 }
 
 // --- compiling a rule query ---------------------------------------------------------
@@ -466,8 +472,7 @@ fn a_malformed_pattern_query_names_what_is_unknown() {
         ),
         ("((identifier) @a (#eq? @nope \"x\"))\n", "`@nope`"),
     ] {
-        let err = compile("julia", src).unwrap_err();
-        assert!(err.contains(name), "{src}: {err}");
+        assert_rejected_naming("julia", src, name);
     }
 }
 

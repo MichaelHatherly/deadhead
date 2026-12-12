@@ -3,6 +3,7 @@
 //! definitions the dead-code pass reaches.
 
 use crate::support::digests;
+use crate::support::findings::{assert_none, owned_pairs};
 
 use std::collections::BTreeSet;
 
@@ -23,6 +24,11 @@ fn unreferenced(spec: &[(&str, &str, &str)]) -> Vec<Finding> {
     unreferenced_with(spec, &[])
 }
 
+/// [`unreferenced`] over the one Julia file `a.jl`.
+fn unreferenced_julia(src: &str) -> Vec<Finding> {
+    unreferenced(&[("julia", "a.jl", src)])
+}
+
 /// The `(file, unit)` sites flagged.
 fn sites(spec: &[(&str, &str, &str)]) -> BTreeSet<(String, String)> {
     unreferenced(spec)
@@ -33,40 +39,30 @@ fn sites(spec: &[(&str, &str, &str)]) -> BTreeSet<(String, String)> {
 }
 
 fn set(items: &[(&str, &str)]) -> BTreeSet<(String, String)> {
-    items
-        .iter()
-        .map(|&(f, u)| (f.to_owned(), u.to_owned()))
-        .collect()
+    owned_pairs(items).into_iter().collect()
 }
 
 // `entry` is public; it calls `helper` within the file, so neither is flagged.
 #[test]
 fn unreferenced_leaves_a_privately_called_helper_alone() {
-    assert_eq!(
-        unreferenced(&[(
-            "julia",
-            "a.jl",
-            "export entry\nentry() = helper()\nhelper() = 1\n"
-        )]),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&unreferenced_julia(
+        "export entry\nentry() = helper()\nhelper() = 1\n",
+    ));
 }
 
 // Declared public, so a root: nothing inside the corpus need reference it.
 #[test]
 fn unreferenced_leaves_a_public_definition_with_no_caller_alone() {
-    assert_eq!(
-        unreferenced(&[("julia", "a.jl", "export lonely\nlonely() = 1\n")]),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&unreferenced_julia("export lonely\nlonely() = 1\n"));
 }
 
 #[test]
 fn unreferenced_leaves_an_exported_typescript_type_alias_alone() {
-    assert_eq!(
-        unreferenced(&[("typescript", "a.ts", "export type Row = { a: number };\n")]),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&unreferenced(&[(
+        "typescript",
+        "a.ts",
+        "export type Row = { a: number };\n",
+    )]));
 }
 
 // A generator declaration defines its name: a private one nothing calls is dead, an
@@ -85,7 +81,7 @@ fn unreferenced_reads_a_generator_declaration_ecmascript() {
 
 #[test]
 fn unreferenced_flags_a_private_definition_nothing_names() {
-    let found = unreferenced(&[("julia", "a.jl", "export keep\nkeep() = 1\ndead() = 2\n")]);
+    let found = unreferenced_julia("export keep\nkeep() = 1\ndead() = 2\n");
     assert_eq!(found.len(), 1);
     let f = &found[0];
     assert_eq!(f.metric, "unreferenced");
@@ -247,19 +243,14 @@ fn unreferenced_does_not_read_a_field_access_as_a_bare_reference() {
 // The bare `main()` runs unconditionally, so `main` is a root; `work` is reached through it.
 #[test]
 fn unreferenced_leaves_a_definition_reached_from_top_level_code_alone() {
-    assert_eq!(
-        unreferenced(&[("julia", "a.jl", "main()\nmain() = work()\nwork() = 1\n")]),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&unreferenced_julia("main()\nmain() = work()\nwork() = 1\n"));
 }
 
 #[test]
 fn unreferenced_respects_deadhead_ignore() {
-    let found = unreferenced(&[(
-        "julia",
-        "a.jl",
+    let found = unreferenced_julia(
         "export keep\nkeep() = 1\n# deadhead-ignore: unreferenced\ndead() = 2\n",
-    )]);
+    );
     assert_eq!(found.len(), 1);
     assert!(found[0].suppressed);
 }
@@ -267,14 +258,9 @@ fn unreferenced_respects_deadhead_ignore() {
 // Name resolution cannot tell overloads apart, so reaching one reaches all.
 #[test]
 fn unreferenced_keeps_every_overload_of_a_referenced_name_alive() {
-    assert_eq!(
-        unreferenced(&[(
-            "julia",
-            "a.jl",
-            "export entry\nentry() = render(1)\nrender(x::Int) = 1\nrender(x::String) = 2\n"
-        )]),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&unreferenced_julia(
+        "export entry\nentry() = render(1)\nrender(x::Int) = 1\nrender(x::String) = 2\n",
+    ));
 }
 
 // The b.jl method is the same function as the a.jl one the call binds to; a same-named
@@ -303,14 +289,9 @@ fn unreferenced_keeps_a_method_defined_in_another_file_of_the_module_alive() {
 // A route macro registers `handler`, so it roots the search, and `helper` lives through it.
 #[test]
 fn unreferenced_roots_a_macro_consumed_definition() {
-    assert_eq!(
-        unreferenced(&[(
-            "julia",
-            "a.jl",
-            "@GET \"/x\" function handler(req)\n    helper()\nend\nhelper() = 1\n"
-        )]),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&unreferenced_julia(
+        "@GET \"/x\" function handler(req)\n    helper()\nend\nhelper() = 1\n",
+    ));
 }
 
 // `@inline` annotates ordinary code, so it does not root.
@@ -759,21 +740,18 @@ fn unreferenced_reads_a_php_private_method_as_private() {
 // The `:package` linkage resolves `Helper` without an import.
 #[test]
 fn unreferenced_resolves_a_java_class_across_its_package() {
-    assert_eq!(
-        unreferenced(&[
-            (
-                "java",
-                "p/Main.java",
-                "package p;\npublic class Main { int run() { return new Helper().work(); } }\n"
-            ),
-            (
-                "java",
-                "p/Helper.java",
-                "package p;\nclass Helper { public int work() { return 1; } }\n"
-            ),
-        ]),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&unreferenced(&[
+        (
+            "java",
+            "p/Main.java",
+            "package p;\npublic class Main { int run() { return new Helper().work(); } }\n",
+        ),
+        (
+            "java",
+            "p/Helper.java",
+            "package p;\nclass Helper { public int work() { return 1; } }\n",
+        ),
+    ]));
 }
 
 #[test]

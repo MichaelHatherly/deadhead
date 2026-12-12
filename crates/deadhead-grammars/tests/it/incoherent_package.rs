@@ -2,17 +2,15 @@
 //! the determinism item lives with the others in `parallel.rs`.
 
 use crate::support::digests;
+use crate::support::findings::scanned;
 
 use std::fmt::Write as _;
-use std::path::Path;
 
 use deadhead_core::{
-    AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind, IgnoreSet,
-    MIN_INCOHERENT_DIRS, Partition, Reading, analyze, build_corpus_graph,
-    cluster_incoherent_packages, corpus_symbols, resolve_linkage, test_files,
+    Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind, IgnoreSet,
+    MIN_INCOHERENT_DIRS, Partition, Reading, build_corpus_graph, cluster_incoherent_packages,
+    corpus_symbols, resolve_linkage, test_files,
 };
-use deadhead_grammars::Registry;
-use deadhead_lua::LuaHost;
 use deadhead_testkit::write;
 use digests::digest;
 use tempfile::TempDir;
@@ -144,22 +142,6 @@ fn incoherent_package_respects_deadhead_ignore_file() {
     assert!(found[0].suppressed);
 }
 
-fn hits(dir: &Path, config: ConfigChoice) -> Vec<Finding> {
-    let req = AnalyzeRequest {
-        config,
-        ..AnalyzeRequest {
-            scripts: Some(LuaHost::builtin()),
-            ..AnalyzeRequest::new(vec![dir.to_owned()])
-        }
-    };
-    let found = analyze(&req, &Registry::new()).unwrap().findings;
-    found
-        .iter()
-        .filter(|f| f.metric == "incoherent_package")
-        .cloned()
-        .collect()
-}
-
 #[test]
 fn incoherent_package_runs_only_when_the_config_enables_it() {
     let dir = TempDir::new().unwrap();
@@ -185,7 +167,11 @@ fn incoherent_package_runs_only_when_the_config_enables_it() {
     write(&root.join("mod.jl"), &includes);
 
     assert_eq!(
-        hits(&root, ConfigChoice::Given(Config::default())),
+        scanned(
+            &root,
+            ConfigChoice::Given(Config::default()),
+            "incoherent_package"
+        ),
         [] as [deadhead_core::Finding; 0]
     );
 
@@ -195,7 +181,7 @@ fn incoherent_package_runs_only_when_the_config_enables_it() {
         explicit: Some(toml),
         ..ConfigSources::default()
     });
-    let found = hits(&root, on);
+    let found = scanned(&root, on, "incoherent_package");
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].value, Some(100));
 }

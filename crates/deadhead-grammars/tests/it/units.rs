@@ -1,10 +1,10 @@
-use crate::support;
 use crate::support::indexer;
+
+use std::path::Path;
 
 use deadhead_core::{FileView, GrammarSource, LanguageProfile};
 use deadhead_grammars::Registry;
-use indexer::Indexer;
-use support::fixtures;
+use indexer::{Indexer, each_fixture};
 
 fn profile<'r>(registry: &'r Registry, name: &str) -> &'r LanguageProfile {
     registry.language(name).unwrap()
@@ -21,10 +21,18 @@ fn names(registry: &Registry, lang: &str, source: &str) -> Vec<String> {
         .collect()
 }
 
+/// Asserts each `(language, source, name)` case's one unit is named `name`.
+#[track_caller]
+fn assert_names(cases: &[(&str, &str, &str)]) {
+    let registry = Registry::new();
+    for &(lang, src, want) in cases {
+        assert_eq!(names(&registry, lang, src), [want], "{lang}: {src}");
+    }
+}
+
 #[test]
 fn units_are_named_by_their_defining_name_across_languages() {
-    let registry = Registry::new();
-    let cases = [
+    assert_names(&[
         // Go: a method's receiver variable precedes its name in the lexical scan.
         ("go", "func (r *T) Foo() {}\n", "Foo"),
         ("go", "func Bar(x int) {}\n", "Bar"),
@@ -60,6 +68,12 @@ fn units_are_named_by_their_defining_name_across_languages() {
             "pAttr",
         ),
         ("php", "<?php #[Attr] function f($x) {}\n", "f"),
+    ]);
+}
+
+#[test]
+fn a_julia_functor_is_named_by_the_type_it_makes_callable() {
+    assert_names(&[
         // Julia: a functor definition names the type it makes callable, not the instance
         // variable the lexical scan reaches first.
         ("julia", "function (o::Foo)(a, b, c)\n    a\nend\n", "Foo"),
@@ -70,6 +84,12 @@ fn units_are_named_by_their_defining_name_across_languages() {
             "function (o::Foo{T})(a) where T\n    a\nend\n",
             "Foo",
         ),
+    ]);
+}
+
+#[test]
+fn an_operator_method_is_named_by_its_operator() {
+    assert_names(&[
         // Julia and Ruby: an operator method names the operator, not its first parameter.
         ("julia", "function +(a, b)\n    a\nend\n", "+"),
         ("julia", "|(a::Int, b::Int) = a\n", "|"),
@@ -87,6 +107,12 @@ fn units_are_named_by_their_defining_name_across_languages() {
         ("ruby", "def self.+(o)\n  o\nend\n", "+"),
         ("ruby", "def x=(v)\n  v\nend\n", "x="),
         ("ruby", "def size(v)\n  v\nend\n", "size"),
+    ]);
+}
+
+#[test]
+fn a_javascript_unit_bound_to_a_name_takes_it_from_its_binder() {
+    assert_names(&[
         // JS/TS: a named function or method names directly; an arrow or function
         // expression bound to a name takes it from its binder.
         ("javascript", "function g(x) {}\n", "g"),
@@ -103,6 +129,12 @@ fn units_are_named_by_their_defining_name_across_languages() {
             "const f = function (key: string) { return key; };\n",
             "f",
         ),
+    ]);
+}
+
+#[test]
+fn an_anonymous_callback_takes_no_name_from_its_body() {
+    assert_names(&[
         // An anonymous arrow callback is labelled by the first name the scan reaches, its
         // parameter.
         ("javascript", "arr.map(key => key.x);\n", "key"),
@@ -113,10 +145,7 @@ fn units_are_named_by_their_defining_name_across_languages() {
             "",
         ),
         ("javascript", "onFrame(function () { draw(box); });\n", ""),
-    ];
-    for (lang, src, want) in cases {
-        assert_eq!(names(&registry, lang, src), [want], "{lang}: {src}");
-    }
+    ]);
 }
 
 #[test]
@@ -159,24 +188,29 @@ fn def_name_captures_are_keyed_by_the_node_holding_them() {
 fn own_nodes_partition_every_fixture_into_its_units() {
     // Every node under a callable unit's root is that unit's own node or the own node of
     // exactly one callable nested in it, so no metric counts a node twice or drops one.
-    let registry = Registry::new();
-    for profile in registry.profiles() {
-        let mut indexer = Indexer::new(profile);
-        for file in fixtures(profile) {
-            let source = std::fs::read_to_string(&file).unwrap();
-            let (flat, index) = indexer.index(&source);
-            let view = FileView::new(&flat, &index, &source);
-            let mut owner = vec![0usize; flat.node_count()];
-            for u in index.units().iter().filter(|u| view.is_callable(u)) {
-                for n in view.own_nodes(u.node()) {
-                    owner[n.index()] += 1;
-                }
-            }
-            for u in index.units().iter().filter(|u| view.is_callable(u)) {
-                for n in flat.descendants(u.node()) {
-                    assert_eq!(owner[n.index()], 1, "{}", file.display());
-                }
-            }
+    each_fixture(assert_own_nodes_partition);
+}
+
+/// Asserts each node under a callable unit of the file at `path` is the own node of exactly
+/// one callable.
+fn assert_own_nodes_partition(indexer: &mut Indexer, path: &Path) {
+    let source = std::fs::read_to_string(path).unwrap();
+    let (flat, index) = indexer.index(&source);
+    let view = FileView::new(&flat, &index, &source);
+    let callables: Vec<_> = index
+        .units()
+        .iter()
+        .filter(|u| view.is_callable(u))
+        .collect();
+    let mut owner = vec![0usize; flat.node_count()];
+    for u in &callables {
+        for n in view.own_nodes(u.node()) {
+            owner[n.index()] += 1;
+        }
+    }
+    for u in &callables {
+        for n in flat.descendants(u.node()) {
+            assert_eq!(owner[n.index()], 1, "{}", path.display());
         }
     }
 }

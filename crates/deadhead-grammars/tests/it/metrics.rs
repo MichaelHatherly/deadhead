@@ -1,36 +1,16 @@
-use crate::support;
 use crate::support::indexer;
 
+use std::path::Path;
+
 use deadhead_core::{
-    FileView, FlatTree, GrammarSource, QueryIndex, Unit, boolean_complexity, cognitive_complexity,
-    cyclomatic, fan_out, function_length, local_count, nesting_depth, npath, parameter_count,
-    return_count,
+    FileView, Unit, boolean_complexity, cognitive_complexity, cyclomatic, fan_out, function_length,
+    local_count, nesting_depth, npath, parameter_count, return_count,
 };
 use deadhead_grammars::Registry;
 use deadhead_testkit::scan::bundled;
-use indexer::Indexer;
-use support::fixtures;
-
-struct Indexed {
-    flat: FlatTree,
-    index: QueryIndex,
-    source: String,
-}
+use indexer::{Indexed, Indexer, each_fixture};
 
 impl Indexed {
-    fn new(registry: &Registry, lang: &str, source: &str) -> Self {
-        let (flat, index) = Indexer::new(registry.language(lang).unwrap()).index(source);
-        Self {
-            flat,
-            index,
-            source: source.to_owned(),
-        }
-    }
-
-    fn view(&self) -> FileView<'_> {
-        FileView::new(&self.flat, &self.index, &self.source)
-    }
-
     /// The only unit, asserting there is one.
     fn only(&self) -> &Unit {
         assert_eq!(self.index.units().len(), 1, "{}", self.source);
@@ -38,13 +18,67 @@ impl Indexed {
     }
 
     /// `metric` over the only unit.
-    fn only_metric(&self, metric: fn(&FileView<'_>, &Unit) -> usize) -> usize {
+    fn only_metric(&self, metric: Metric) -> usize {
         metric(&self.view(), self.only())
     }
 
     /// `metric` over the first unit.
-    fn first_metric(&self, metric: fn(&FileView<'_>, &Unit) -> usize) -> usize {
+    fn first_metric(&self, metric: Metric) -> usize {
         metric(&self.view(), &self.index.units()[0])
+    }
+
+    /// The largest `metric` over any unit, 0 with none.
+    fn widest_metric(&self, metric: Metric) -> usize {
+        let view = self.view();
+        self.index
+            .units()
+            .iter()
+            .map(|u| metric(&view, u))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Each of `metrics` over the only unit.
+    fn only_metrics<const N: usize>(&self, metrics: [Metric; N]) -> [usize; N] {
+        metrics.map(|m| self.only_metric(m))
+    }
+
+    /// Each of `metrics` over the first unit.
+    fn first_metrics<const N: usize>(&self, metrics: [Metric; N]) -> [usize; N] {
+        metrics.map(|m| self.first_metric(m))
+    }
+}
+
+/// A per-unit metric.
+type Metric = fn(&FileView<'_>, &Unit) -> usize;
+
+/// Asserts `metric` over the unit `unit` picks, [`Indexed::only_metric`] or
+/// [`Indexed::first_metric`], in each `(language, source, expected)` case.
+#[track_caller]
+fn assert_metric(
+    unit: fn(&Indexed, Metric) -> usize,
+    metric: Metric,
+    cases: &[(&str, &str, usize)],
+) {
+    let registry = Registry::new();
+    for &(lang, src, want) in cases {
+        let i = Indexed::new(&registry, lang, src);
+        assert_eq!(unit(&i, metric), want, "{lang}: {src}");
+    }
+}
+
+/// Asserts `metrics` over the only unit of each of `sources`, read as `lang`.
+#[track_caller]
+fn assert_only_metrics<const N: usize>(
+    lang: &str,
+    metrics: [Metric; N],
+    sources: &[&str],
+    want: [usize; N],
+) {
+    let registry = Registry::new();
+    for source in sources {
+        let got = Indexed::new(&registry, lang, source).only_metrics(metrics);
+        assert_eq!(got, want, "{source}");
     }
 }
 
@@ -61,19 +95,15 @@ fn cpp_range_based_for_is_a_loop() {
 
 #[test]
 fn bash_c_style_for_is_a_loop() {
-    let registry = Registry::new();
-    for source in [
-        "f() {\n  for ((i = 0; i < 3; i++)); do\n    for ((j = 0; j < 3; j++)); do g; done\n  done\n}\n",
-        "f() {\n  for x in a; do\n    for y in b; do g; done\n  done\n}\n",
-    ] {
-        let i = Indexed::new(&registry, "bash", source);
-        let got = [
-            i.only_metric(cyclomatic),
-            i.only_metric(cognitive_complexity),
-            i.only_metric(nesting_depth),
-        ];
-        assert_eq!(got, [3, 3, 2], "{source}");
-    }
+    assert_only_metrics(
+        "bash",
+        [cyclomatic, cognitive_complexity, nesting_depth],
+        &[
+            "f() {\n  for ((i = 0; i < 3; i++)); do\n    for ((j = 0; j < 3; j++)); do g; done\n  done\n}\n",
+            "f() {\n  for x in a; do\n    for y in b; do g; done\n  done\n}\n",
+        ],
+        [3, 3, 2],
+    );
 }
 
 #[test]
@@ -94,11 +124,7 @@ fn ruby_modifier_forms_branch_like_their_blocks() {
         "ruby",
         "def f(a)\n  return 0 unless a\n  return 1 if a > 1\n  a += 1 while a < 3\n  a -= 1 until a < 2\n  Integer(a) rescue 0\nend\n",
     );
-    let got = [
-        i.only_metric(cyclomatic),
-        i.only_metric(cognitive_complexity),
-        i.only_metric(nesting_depth),
-    ];
+    let got = i.only_metrics([cyclomatic, cognitive_complexity, nesting_depth]);
     assert_eq!(got, [6, 5, 1]);
 }
 
@@ -109,56 +135,53 @@ fn cpp_alternative_operators_short_circuit() {
         "cpp",
         "int f(int a, int b) { return a and b or a; }",
     );
-    let got = [
-        i.only_metric(cyclomatic),
-        i.only_metric(cognitive_complexity),
-        i.only_metric(boolean_complexity),
-    ];
+    let got = i.only_metrics([cyclomatic, cognitive_complexity, boolean_complexity]);
     assert_eq!(got, [3, 2, 2]);
 }
 
 #[test]
 fn cpp_rvalue_reference_is_no_short_circuit() {
-    let registry = Registry::new();
-    for source in [
-        "void rv(int&& a, int b) { }",
-        "template <class T> void fw(T&& x) { }",
-        "void rv(int and a) { }",
-    ] {
-        let i = Indexed::new(&registry, "cpp", source);
-        let got = [
-            i.only_metric(cyclomatic),
-            i.only_metric(cognitive_complexity),
-            i.only_metric(boolean_complexity),
-        ];
-        assert_eq!(got, [1, 0, 0], "{source}");
-    }
+    assert_only_metrics(
+        "cpp",
+        [cyclomatic, cognitive_complexity, boolean_complexity],
+        &[
+            "void rv(int&& a, int b) { }",
+            "template <class T> void fw(T&& x) { }",
+            "void rv(int and a) { }",
+        ],
+        [1, 0, 0],
+    );
 }
 
 #[test]
-fn npath_per_grammar() {
-    let registry = Registry::new();
+fn npath_counts_a_branch_or_loop_as_two_paths() {
     let cases = [
         ("c", "int f(int x){ if(x>0){a();} }", 2),
         ("c", "int f(int x){ if(x>0){a();}else{b();} }", 2),
         ("c", "int f(int x){ while(x>0){a();} }", 2),
+        ("c", "int f(int x){ return x>0?a():b(); }", 2),
+        ("php", "<?php function f($x){ return $x>0?a():b(); }", 2),
+        (
+            "php",
+            "<?php function f($xs){ foreach($xs as $x){ g($x); } }",
+            2,
+        ),
+    ];
+    assert_metric(Indexed::only_metric, npath, &cases);
+}
+
+#[test]
+fn npath_counts_each_arm_of_a_switch() {
+    let cases = [
         (
             "c",
             "int f(int x){ switch(x){case 1:a();break;case 2:b();break;default:c();} }",
             3,
         ),
-        ("c", "int f(int x){ return x>0?a():b(); }", 2),
-        ("c", "int f(int x){ if(x>0&&x<9){a();} }", 3),
-        ("cpp", "int f(){ try{a();}catch(...){b();} return 0; }", 2),
         (
             "go",
             "func f(x int){ switch x { case 1: a(); default: b() } }",
             2,
-        ),
-        (
-            "go",
-            "func f(x int){ if x>0 {a()} else if x<0 {b()} else {c()} }",
-            3,
         ),
         (
             "java",
@@ -166,33 +189,59 @@ fn npath_per_grammar() {
             2,
         ),
         (
-            "java",
-            "class C{ void f(){ try{a();}catch(Exception e){b();}finally{c();} } }",
-            3,
-        ),
-        (
             "javascript",
             "function f(x){ switch(x){ case 1: a(); break; default: b(); } }",
             2,
         ),
-        ("typescript", "function f(){ try{a();}catch(e){b();} }", 2),
-        ("php", "<?php function f($x){ return $x>0?a():b(); }", 2),
-        (
-            "php",
-            "<?php function f($xs){ foreach($xs as $x){ g($x); } }",
-            2,
-        ),
         ("rust", "fn f(x: i32){ match x { 1 => a(), _ => b() } }", 2),
+    ];
+    assert_metric(Indexed::only_metric, npath, &cases);
+}
+
+#[test]
+fn npath_counts_a_short_circuit_as_a_path() {
+    let cases = [("c", "int f(int x){ if(x>0&&x<9){a();} }", 3)];
+    assert_metric(Indexed::only_metric, npath, &cases);
+}
+
+#[test]
+fn npath_counts_each_handler_of_a_try() {
+    let cases = [
+        ("cpp", "int f(){ try{a();}catch(...){b();} return 0; }", 2),
+        (
+            "java",
+            "class C{ void f(){ try{a();}catch(Exception e){b();}finally{c();} } }",
+            3,
+        ),
+        ("typescript", "function f(){ try{a();}catch(e){b();} }", 2),
+    ];
+    assert_metric(Indexed::only_metric, npath, &cases);
+}
+
+#[test]
+fn npath_counts_each_link_of_an_else_if_chain() {
+    let cases = [
+        (
+            "go",
+            "func f(x int){ if x>0 {a()} else if x<0 {b()} else {c()} }",
+            3,
+        ),
         (
             "rust",
             "fn f(x: i32){ if x>0 { a(); } else if x<0 { b(); } else { c(); } }",
             3,
         ),
     ];
-    for (lang, src, want) in cases {
-        let i = Indexed::new(&registry, lang, src);
-        assert_eq!(i.only_metric(npath), want, "{lang}: {src}");
-    }
+    assert_metric(Indexed::only_metric, npath, &cases);
+}
+
+/// Asserts each three-way switch, whose second case holds an `if`, scores a cognitive
+/// complexity of 3 and the cyclomatic complexity its case gives.
+#[track_caller]
+fn assert_switch_scores(cases: &[(&str, &str, usize)]) {
+    let cognitive: Vec<_> = cases.iter().map(|&(lang, src, _)| (lang, src, 3)).collect();
+    assert_metric(Indexed::only_metric, cognitive_complexity, &cognitive);
+    assert_metric(Indexed::only_metric, cyclomatic, cases);
 }
 
 #[test]
@@ -200,13 +249,7 @@ fn cognitive_complexity_scores_a_switch_once_not_per_case() {
     // SonarSource adds one for the switch and nothing per case, and the switch nests what
     // its cases hold. Each is a three-way switch whose second case holds an `if`: switch(1)
     // + if(1 + 1 nesting) = 3. Cyclomatic still counts each case but the default as a path.
-    let registry = Registry::new();
     let cases = [
-        (
-            "bash",
-            "f() {\n  case \"$1\" in\n    a) echo a ;;\n    b) if [ -n \"$2\" ]; then echo b; fi ;;\n    *) echo c ;;\n  esac\n}\n",
-            4,
-        ),
         (
             "c",
             "int f(int x, int y){ switch(x){ case 1: a(); break; case 2: if (y) { b(); } break; default: c(); } return 0; }\n",
@@ -215,11 +258,6 @@ fn cognitive_complexity_scores_a_switch_once_not_per_case() {
         (
             "cpp",
             "int f(int x, int y){ switch(x){ case 1: a(); break; case 2: if (y) { b(); } break; default: c(); } return 0; }\n",
-            4,
-        ),
-        (
-            "go",
-            "func f(x int, y bool) {\n\tswitch x {\n\tcase 1:\n\t\ta()\n\tcase 2:\n\t\tif y {\n\t\t\tb()\n\t\t}\n\tdefault:\n\t\tc()\n\t}\n}\n",
             4,
         ),
         (
@@ -238,6 +276,42 @@ fn cognitive_complexity_scores_a_switch_once_not_per_case() {
             4,
         ),
         (
+            "typescript",
+            "function f(x: number, y: boolean){ switch(x){ case 1: a(); break; case 2: if (y) { b(); } break; default: c(); } }\n",
+            4,
+        ),
+    ];
+    assert_switch_scores(&cases);
+}
+
+// Bash's `case`, Go's brace-light `switch` and Ruby's `case`/`when` score the same way.
+#[test]
+fn cognitive_complexity_scores_a_case_statement_once_not_per_branch() {
+    let cases = [
+        (
+            "bash",
+            "f() {\n  case \"$1\" in\n    a) echo a ;;\n    b) if [ -n \"$2\" ]; then echo b; fi ;;\n    *) echo c ;;\n  esac\n}\n",
+            4,
+        ),
+        (
+            "go",
+            "func f(x int, y bool) {\n\tswitch x {\n\tcase 1:\n\t\ta()\n\tcase 2:\n\t\tif y {\n\t\t\tb()\n\t\t}\n\tdefault:\n\t\tc()\n\t}\n}\n",
+            4,
+        ),
+        (
+            "ruby",
+            "def f(x, y)\n  case x\n  when 1\n    a\n  when 2\n    if y\n      b\n    end\n  else\n    c\n  end\nend\n",
+            4,
+        ),
+    ];
+    assert_switch_scores(&cases);
+}
+
+// A pattern match scores as the switch above does, arm for case.
+#[test]
+fn cognitive_complexity_scores_a_match_once_not_per_arm() {
+    let cases = [
+        (
             "php",
             "<?php\nfunction f($x, $y){ return match($x){ 1 => a(), 2 => $y ? b() : d(), default => c() }; }\n",
             4,
@@ -245,11 +319,6 @@ fn cognitive_complexity_scores_a_switch_once_not_per_case() {
         (
             "python",
             "def f(x, y):\n    match x:\n        case 1:\n            a()\n        case 2:\n            if y:\n                b()\n        case _:\n            c()\n",
-            4,
-        ),
-        (
-            "ruby",
-            "def f(x, y)\n  case x\n  when 1\n    a\n  when 2\n    if y\n      b\n    end\n  else\n    c\n  end\nend\n",
             4,
         ),
         (
@@ -262,27 +331,24 @@ fn cognitive_complexity_scores_a_switch_once_not_per_case() {
             "fn f(x: i32, y: bool){ match x { 1 => a(), 2 => if y { b() }, _ => c() } }\n",
             4,
         ),
-        (
-            "typescript",
-            "function f(x: number, y: boolean){ switch(x){ case 1: a(); break; case 2: if (y) { b(); } break; default: c(); } }\n",
-            4,
-        ),
     ];
-    for (lang, src, cyc) in cases {
-        let i = Indexed::new(&registry, lang, src);
-        assert_eq!(i.only_metric(cognitive_complexity), 3, "{lang}");
-        assert_eq!(i.only_metric(cyclomatic), cyc, "{lang}");
-    }
+    assert_switch_scores(&cases);
+}
 
-    // A switch is itself a decision that pays the nesting it sits under: if(1) + switch(2).
+// A switch is itself a decision that pays the nesting it sits under: if(1) + switch(2).
+#[test]
+fn a_switch_pays_the_nesting_it_sits_under() {
     let nested = Indexed::new(
-        &registry,
+        &Registry::new(),
         "typescript",
         "function f(x: number, y: boolean){ if (y) { switch(x){ case 1: a(); break; case 2: b(); break; } } }\n",
     );
     assert_eq!(nested.only_metric(cognitive_complexity), 3);
+}
 
-    // The default arm is no decision in any spelling; a guarded wildcard still is.
+// The default arm is no decision in any spelling; a guarded wildcard still is.
+#[test]
+fn a_default_arm_is_no_decision() {
     let defaults = [
         (
             "java",
@@ -300,10 +366,7 @@ fn cognitive_complexity_scores_a_switch_once_not_per_case() {
             3,
         ),
     ];
-    for (lang, src, cyc) in defaults {
-        let i = Indexed::new(&registry, lang, src);
-        assert_eq!(i.only_metric(cyclomatic), cyc, "{lang}");
-    }
+    assert_metric(Indexed::only_metric, cyclomatic, &defaults);
 }
 
 #[test]
@@ -352,12 +415,7 @@ fn an_else_if_chain_reads_like_an_elif_chain() {
     ];
     for (lang, src) in cases {
         let i = Indexed::new(&registry, lang, src);
-        let got = [
-            i.first_metric(nesting_depth),
-            i.first_metric(cognitive_complexity),
-            i.first_metric(cyclomatic),
-            i.first_metric(npath),
-        ];
+        let got = i.first_metrics([nesting_depth, cognitive_complexity, cyclomatic, npath]);
         assert_eq!(got, [2, 5, 5, 5], "{lang}");
     }
 }
@@ -545,7 +603,6 @@ fn language_profiles_read_the_same_scalars_and_flags() {
 
 #[test]
 fn parameter_count_counts_each_name_of_a_grouped_declaration() {
-    let registry = Registry::new();
     let cases = [
         ("go", "func f(a, b, c, d, e, g int) int { return a }\n", 6),
         (
@@ -571,10 +628,7 @@ fn parameter_count_counts_each_name_of_a_grouped_declaration() {
             2,
         ),
     ];
-    for (lang, src, want) in cases {
-        let i = Indexed::new(&registry, lang, src);
-        assert_eq!(i.first_metric(parameter_count), want, "{lang}: {src}");
-    }
+    assert_metric(Indexed::first_metric, parameter_count, &cases);
 }
 
 #[test]
@@ -589,7 +643,6 @@ fn parameter_count_reads_a_go_method_signature_not_its_receiver() {
 
 #[test]
 fn parameter_count_skips_a_marker_that_names_no_parameter() {
-    let registry = Registry::new();
     let cases = [
         ("python", "def f(self, a, /, b, *, c):\n    return a\n", 3),
         ("python", "def f(a, /):\n    return a\n", 1),
@@ -597,15 +650,11 @@ fn parameter_count_skips_a_marker_that_names_no_parameter() {
         ("cpp", "int f(void) { return 0; }", 0),
         ("c", "int f(void *p) { return 0; }", 1),
     ];
-    for (lang, src, want) in cases {
-        let i = Indexed::new(&registry, lang, src);
-        assert_eq!(i.first_metric(parameter_count), want, "{lang}: {src}");
-    }
+    assert_metric(Indexed::first_metric, parameter_count, &cases);
 }
 
 #[test]
-fn parameter_count_skips_a_methods_receiver() {
-    let registry = Registry::new();
+fn parameter_count_skips_a_python_methods_receiver() {
     let cases = [
         // A method's first parameter is its receiver, whatever its name.
         (
@@ -633,6 +682,13 @@ fn parameter_count_skips_a_methods_receiver() {
             "class A:\n    @property\n    def m(self):\n        return 1\n",
             0,
         ),
+    ];
+    assert_metric(Indexed::widest_metric, parameter_count, &cases);
+}
+
+#[test]
+fn parameter_count_reads_no_receiver_where_python_has_none() {
+    let cases = [
         // A static method has no receiver, and a function outside a class none either.
         (
             "python",
@@ -657,6 +713,13 @@ fn parameter_count_skips_a_methods_receiver() {
             "class A:\n    def m(self):\n        def g(x, y):\n            return x\n        return g\n",
             2,
         ),
+    ];
+    assert_metric(Indexed::widest_metric, parameter_count, &cases);
+}
+
+#[test]
+fn parameter_count_skips_a_methods_receiver() {
+    let cases = [
         ("rust", "impl A { fn m(&self, a: i32) -> i32 { a } }", 1),
         (
             "rust",
@@ -670,25 +733,13 @@ fn parameter_count_skips_a_methods_receiver() {
         ),
         ("java", "class A { int m(A this, int a) { return a; } }", 1),
     ];
-    for (lang, src, want) in cases {
-        let i = Indexed::new(&registry, lang, src);
-        let view = i.view();
-        let got = i
-            .index
-            .units()
-            .iter()
-            .map(|u| parameter_count(&view, u))
-            .max()
-            .unwrap_or(0);
-        assert_eq!(got, want, "{lang}: {src}");
-    }
+    assert_metric(Indexed::widest_metric, parameter_count, &cases);
 }
 
 #[test]
 fn parameter_count_stops_at_rubys_keyword_region() {
     // As at Python's `*args`: a splat, keyword, hash-splat, block or forwarding parameter
     // is passed by name or outside the positional list.
-    let registry = Registry::new();
     let cases = [
         (
             "ruby",
@@ -700,17 +751,13 @@ fn parameter_count_stops_at_rubys_keyword_region() {
         ("ruby", "def f(a, ...)\n  a\nend\n", 1),
         ("ruby", "def f(a, b)\n  a\nend\n", 2),
     ];
-    for (lang, src, want) in cases {
-        let i = Indexed::new(&registry, lang, src);
-        assert_eq!(i.first_metric(parameter_count), want, "{lang}: {src}");
-    }
+    assert_metric(Indexed::first_metric, parameter_count, &cases);
 }
 
 #[test]
 fn parameter_count_reads_the_definitions_own_list() {
     // A function type in a generic bound or a return type, and a nested callable, carry
     // parameter lists of their own ahead of or in place of the signature's.
-    let registry = Registry::new();
     let cases = [
         (
             "typescript",
@@ -746,15 +793,11 @@ fn parameter_count_reads_the_definitions_own_list() {
         ("ruby", "def f\n  x = 1\n  def g(a)\n    a\n  end\nend\n", 0),
         ("ruby", "def f\n  [1].map { |a, b| a }\nend\n", 0),
     ];
-    for (lang, src, want) in cases {
-        let i = Indexed::new(&registry, lang, src);
-        assert_eq!(i.first_metric(parameter_count), want, "{lang}: {src}");
-    }
+    assert_metric(Indexed::first_metric, parameter_count, &cases);
 }
 
 #[test]
 fn local_count_across_languages() {
-    let registry = Registry::new();
     let cases = [
         (
             "python",
@@ -778,15 +821,11 @@ fn local_count_across_languages() {
             0,
         ),
     ];
-    for (lang, src, want) in cases {
-        let i = Indexed::new(&registry, lang, src);
-        assert_eq!(i.first_metric(local_count), want, "{lang}");
-    }
+    assert_metric(Indexed::first_metric, local_count, &cases);
 }
 
 #[test]
 fn fan_out_across_languages() {
-    let registry = Registry::new();
     let cases = [
         ("python", "def f(x):\n    a(x)\n    obj.b(x)\n    a(x)\n", 2),
         ("javascript", "function f(x) { a(x); obj.b(x); a(x); }", 2),
@@ -801,36 +840,32 @@ fn fan_out_across_languages() {
         // The method name is the callee; the receiver is not part of the fan.
         ("python", "def f(x, y):\n    x.push(1)\n    y.push(2)\n", 1),
     ];
-    for (lang, src, want) in cases {
-        let i = Indexed::new(&registry, lang, src);
-        assert_eq!(i.first_metric(fan_out), want, "{lang}: {src}");
-    }
+    assert_metric(Indexed::first_metric, fan_out, &cases);
 }
 
 #[test]
 fn every_fixture_unit_reads_every_metric() {
-    let registry = Registry::new();
-    for profile in registry.profiles() {
-        let mut indexer = Indexer::new(profile);
-        for path in fixtures(profile) {
-            let source = std::fs::read_to_string(&path).unwrap();
-            let (flat, index) = indexer.index(&source);
-            let view = FileView::new(&flat, &index, &source);
-            for u in index.units() {
-                assert!(cyclomatic(&view, u) >= 1, "{}", path.display());
-                for metric in [
-                    cognitive_complexity,
-                    nesting_depth,
-                    parameter_count,
-                    boolean_complexity,
-                    return_count,
-                    npath,
-                    fan_out,
-                    local_count,
-                ] {
-                    metric(&view, u);
-                }
-            }
+    each_fixture(read_every_metric);
+}
+
+/// Reads every metric of every unit of the file at `path`, asserting each unit has a path.
+fn read_every_metric(indexer: &mut Indexer, path: &Path) {
+    let source = std::fs::read_to_string(path).unwrap();
+    let (flat, index) = indexer.index(&source);
+    let view = FileView::new(&flat, &index, &source);
+    for u in index.units() {
+        assert!(cyclomatic(&view, u) >= 1, "{}", path.display());
+        for metric in [
+            cognitive_complexity,
+            nesting_depth,
+            parameter_count,
+            boolean_complexity,
+            return_count,
+            npath,
+            fan_out,
+            local_count,
+        ] {
+            metric(&view, u);
         }
     }
 }
@@ -846,11 +881,7 @@ fn nullish_coalescing_short_circuits() {
         ("php", "<?php function f($a, $b) { return $a ?? $b ?? 0; }"),
     ] {
         let i = Indexed::new(&registry, language, source);
-        let got = [
-            i.only_metric(cyclomatic),
-            i.only_metric(cognitive_complexity),
-            i.only_metric(boolean_complexity),
-        ];
+        let got = i.only_metrics([cyclomatic, cognitive_complexity, boolean_complexity]);
         assert_eq!(got, [3, 1, 2], "{language}");
     }
     let i = Indexed::new(&registry, "javascript", "function f(a) { return a?.b?.c; }");
@@ -859,66 +890,81 @@ fn nullish_coalescing_short_circuits() {
 
 // Cognitive complexity after SonarSource: a `try` adds no nesting and its body reads at the
 // depth around it, while a `catch` costs one plus that depth and nests its own body.
+/// (language, an `if` inside the try body, an `if` inside the handler)
+const TRY_CASES: [(&str, &str, &str); 8] = [
+    (
+        "javascript",
+        "function f(a) { try { if (a) g(); } catch (e) { h(); } }",
+        "function f(a) { try { g(); } catch (e) { if (a) h(); } }",
+    ),
+    (
+        "typescript",
+        "function f(a) { try { if (a) g(); } catch (e) { h(); } }",
+        "function f(a) { try { g(); } catch (e) { if (a) h(); } }",
+    ),
+    (
+        "java",
+        "class C { void f(int a) { try { if (a > 0) g(); } catch (E e) { h(); } } }",
+        "class C { void f(int a) { try { g(); } catch (E e) { if (a > 0) h(); } } }",
+    ),
+    (
+        "cpp",
+        "void f(int a) { try { if (a) g(); } catch (E e) { h(); } }",
+        "void f(int a) { try { g(); } catch (E e) { if (a) h(); } }",
+    ),
+    (
+        "php",
+        "<?php function f($a) { try { if ($a) g(); } catch (E $e) { h(); } }",
+        "<?php function f($a) { try { g(); } catch (E $e) { if ($a) h(); } }",
+    ),
+    (
+        "python",
+        "def f(a):\n    try:\n        if a:\n            g()\n    except E:\n        h()\n",
+        "def f(a):\n    try:\n        g()\n    except E:\n        if a:\n            h()\n",
+    ),
+    (
+        "julia",
+        "function f(a)\n    try\n        if a\n            g()\n        end\n    catch e\n        h()\n    end\nend\n",
+        "function f(a)\n    try\n        g()\n    catch e\n        if a\n            h()\n        end\n    end\nend\n",
+    ),
+    (
+        "ruby",
+        "def f(a)\n  begin\n    if a\n      g\n    end\n  rescue E\n    h\n  end\nend\n",
+        "def f(a)\n  begin\n    g\n  rescue E\n    if a\n      h\n    end\n  end\nend\n",
+    ),
+];
+
+/// Which block of a [`TRY_CASES`] function holds the `if`.
+#[derive(Clone, Copy)]
+enum IfIn {
+    Body,
+    Handler,
+}
+
+/// Asserts the cognitive complexity and nesting depth of each [`TRY_CASES`] function that
+/// holds its `if` in `block`.
+#[track_caller]
+fn assert_try_scores(block: IfIn, want: [usize; 2]) {
+    let registry = Registry::new();
+    for (language, in_try, in_catch) in TRY_CASES {
+        let src = match block {
+            IfIn::Body => in_try,
+            IfIn::Handler => in_catch,
+        };
+        let got = Indexed::new(&registry, language, src)
+            .only_metrics([cognitive_complexity, nesting_depth]);
+        assert_eq!(got, want, "{language}: {src}");
+    }
+}
+
+#[test]
+fn a_try_body_reads_at_the_depth_around_it() {
+    assert_try_scores(IfIn::Body, [2, 1]);
+}
+
 #[test]
 fn a_try_nests_only_its_handler() {
-    let registry = Registry::new();
-    // (language, an `if` inside the try body, an `if` inside the handler)
-    let cases = [
-        (
-            "javascript",
-            "function f(a) { try { if (a) g(); } catch (e) { h(); } }",
-            "function f(a) { try { g(); } catch (e) { if (a) h(); } }",
-        ),
-        (
-            "typescript",
-            "function f(a) { try { if (a) g(); } catch (e) { h(); } }",
-            "function f(a) { try { g(); } catch (e) { if (a) h(); } }",
-        ),
-        (
-            "java",
-            "class C { void f(int a) { try { if (a > 0) g(); } catch (E e) { h(); } } }",
-            "class C { void f(int a) { try { g(); } catch (E e) { if (a > 0) h(); } } }",
-        ),
-        (
-            "cpp",
-            "void f(int a) { try { if (a) g(); } catch (E e) { h(); } }",
-            "void f(int a) { try { g(); } catch (E e) { if (a) h(); } }",
-        ),
-        (
-            "php",
-            "<?php function f($a) { try { if ($a) g(); } catch (E $e) { h(); } }",
-            "<?php function f($a) { try { g(); } catch (E $e) { if ($a) h(); } }",
-        ),
-        (
-            "python",
-            "def f(a):\n    try:\n        if a:\n            g()\n    except E:\n        h()\n",
-            "def f(a):\n    try:\n        g()\n    except E:\n        if a:\n            h()\n",
-        ),
-        (
-            "julia",
-            "function f(a)\n    try\n        if a\n            g()\n        end\n    catch e\n        h()\n    end\nend\n",
-            "function f(a)\n    try\n        g()\n    catch e\n        if a\n            h()\n        end\n    end\nend\n",
-        ),
-        (
-            "ruby",
-            "def f(a)\n  begin\n    if a\n      g\n    end\n  rescue E\n    h\n  end\nend\n",
-            "def f(a)\n  begin\n    g\n  rescue E\n    if a\n      h\n    end\n  end\nend\n",
-        ),
-    ];
-    for (language, in_try, in_catch) in cases {
-        let i = Indexed::new(&registry, language, in_try);
-        let got = [
-            i.only_metric(cognitive_complexity),
-            i.only_metric(nesting_depth),
-        ];
-        assert_eq!(got, [2, 1], "{language}: {in_try}");
-        let i = Indexed::new(&registry, language, in_catch);
-        let got = [
-            i.only_metric(cognitive_complexity),
-            i.only_metric(nesting_depth),
-        ];
-        assert_eq!(got, [3, 2], "{language}: {in_catch}");
-    }
+    assert_try_scores(IfIn::Handler, [3, 2]);
 }
 
 // A definition's length runs from its signature, the line its parameter list opens on, to
@@ -957,7 +1003,6 @@ fn function_length_starts_at_the_signature() {
 // with those read as bodies NPath follows the same arithmetic as every other grammar.
 #[test]
 fn npath_reads_ruby_branches_and_loops() {
-    let registry = Registry::new();
     let cases = [
         ("def f(a)\n  if a\n    g\n  end\nend\n", 2),
         ("def f(a)\n  if a\n    g\n  else\n    h\n  end\nend\n", 2),
@@ -983,10 +1028,11 @@ fn npath_reads_ruby_branches_and_loops() {
         ("def f(a)\n  a ? g : h\nend\n", 2),
         ("def f(a, b)\n  if a && b\n    g\n  end\nend\n", 3),
     ];
-    for (src, want) in cases {
-        let i = Indexed::new(&registry, "ruby", src);
-        assert_eq!(i.only_metric(npath), want, "{src}");
-    }
+    assert_metric(
+        Indexed::only_metric,
+        npath,
+        &cases.map(|(src, want)| ("ruby", src, want)),
+    );
 }
 
 // Bash holds a loop's commands in a `do_group` and a `case` arm's in the item itself, so
@@ -994,7 +1040,6 @@ fn npath_reads_ruby_branches_and_loops() {
 // arm has no node of its own and still adds no path.
 #[test]
 fn npath_reads_bash_loops_and_cases() {
-    let registry = Registry::new();
     let cases = [
         ("f() {\n  while a; do g; done\n}\n", 2),
         ("f() {\n  until a; do g; done\n}\n", 2),
@@ -1014,8 +1059,9 @@ fn npath_reads_bash_loops_and_cases() {
         ),
         ("f() {\n  case $x in\n    a) g ;;\n  esac\n}\n", 1),
     ];
-    for (src, want) in cases {
-        let i = Indexed::new(&registry, "bash", src);
-        assert_eq!(i.only_metric(npath), want, "{src}");
-    }
+    assert_metric(
+        Indexed::only_metric,
+        npath,
+        &cases.map(|(src, want)| ("bash", src, want)),
+    );
 }

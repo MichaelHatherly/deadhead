@@ -2,6 +2,7 @@
 //! the other git-backed gate tests in `deadhead-git/tests/it/gate.rs`.
 
 use crate::support::digests;
+use crate::support::findings::only;
 
 use std::fmt::Write as _;
 
@@ -27,11 +28,6 @@ fn hubs(sources: &[(&str, &str)], min_files: usize) -> (usize, Vec<Finding>) {
         min_files,
     };
     (cx.file_graph().len(), cluster_hub(&cx, &reading).findings)
-}
-
-fn only(found: Vec<Finding>) -> Finding {
-    assert_eq!(found.len(), 1, "{found:?}");
-    found.into_iter().next().unwrap()
 }
 
 fn sites(f: &Finding) -> Vec<(&str, usize, &str)> {

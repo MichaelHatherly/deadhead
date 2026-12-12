@@ -7,22 +7,14 @@ use crate::support::digests;
 
 use std::collections::BTreeMap;
 
-use deadhead_core::{
-    CorpusGraph, FileDigest, build_corpus_graph, components, corpus_symbols, resolve_linkage,
-};
-use digests::digest;
+use deadhead_core::{CorpusGraph, build_corpus_graph, components};
+use digests::{Linked, digest_julia, linked_at_any_thread_count};
 
-struct Built {
-    files: Vec<FileDigest>,
-    graph: CorpusGraph,
-}
+type Built = Linked<CorpusGraph>;
 
 impl Built {
     fn new(spec: &[(&str, &str, &str)]) -> Self {
-        let files = digest(spec);
-        let table = corpus_symbols(&files);
-        let graph = build_corpus_graph(&files, &table, &resolve_linkage(&files, &table));
-        Self { files, graph }
+        Self::build(spec, build_corpus_graph)
     }
 
     /// The node of the unit called `name` in the file at `path`.
@@ -440,24 +432,6 @@ fn the_corpus_graph_is_identical_at_any_thread_count() {
             format!("g{i}(x) = g{prev}(x) + shared(x) + h{i}(x)\nh{i}(x) = x\n{shared}"),
         ));
     }
-    let spec: Vec<_> = owned
-        .iter()
-        .map(|(p, s)| ("julia", p.as_str(), s.as_str()))
-        .collect();
-    let files = digest(&spec);
-    let run = |threads| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| {
-                let table = corpus_symbols(&files);
-                build_corpus_graph(&files, &table, &resolve_linkage(&files, &table))
-            })
-    };
-    let one = run(1);
+    let one = linked_at_any_thread_count(&digest_julia(&owned), build_corpus_graph);
     assert!(!one.edges.is_empty());
-    for threads in [2, 4, 8] {
-        assert_eq!(run(threads), one);
-    }
 }

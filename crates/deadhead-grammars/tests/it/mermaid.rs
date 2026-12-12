@@ -5,9 +5,9 @@
 
 use crate::support::digests;
 use crate::support::libraries;
+use deadhead_testkit::write_files;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 
 use deadhead_core::{
     AnalyzeRequest, Config, ConfigChoice, CorpusCx, EdgeDelta, FileEdge, Focus, Granularity,
@@ -142,9 +142,7 @@ fn render(dir: &TempDir, kind: GraphKind, granularity: Granularity, focus: Focus
 
 fn folder(files: &[(&str, &str)]) -> TempDir {
     let dir = TempDir::new().unwrap();
-    for (name, text) in files {
-        fs::write(dir.path().join(name), text).unwrap();
-    }
+    write_files(dir.path(), files);
     dir
 }
 
@@ -266,7 +264,7 @@ fn change_deltas_report_an_added_dropped_and_reweighted_edge() {
     assert_eq!(deltas[2].names, ["born"]);
 }
 
-fn edge_delta(from: &str, to: &str, base: usize, head: usize, names: &[&str]) -> EdgeDelta {
+fn edge_delta((from, to): (&str, &str), (base, head): (usize, usize), names: &[&str]) -> EdgeDelta {
     EdgeDelta {
         from: from.to_owned(),
         to: to.to_owned(),
@@ -280,10 +278,10 @@ fn edge_delta(from: &str, to: &str, base: usize, head: usize, names: &[&str]) ->
 fn change_view_draws_growth_thick_and_shrinkage_dotted() {
     let out = change_file(
         &[
-            edge_delta("a.jl", "b.jl", 0, 2, &["born"]),
-            edge_delta("a.jl", "c.jl", 3, 5, &["fresh"]),
-            edge_delta("b.jl", "c.jl", 4, 1, &[]),
-            edge_delta("c.jl", "d.jl", 2, 0, &[]),
+            edge_delta(("a.jl", "b.jl"), (0, 2), &["born"]),
+            edge_delta(("a.jl", "c.jl"), (3, 5), &["fresh"]),
+            edge_delta(("b.jl", "c.jl"), (4, 1), &[]),
+            edge_delta(("c.jl", "d.jl"), (2, 0), &[]),
         ],
         &BTreeMap::new(),
     );
@@ -298,7 +296,7 @@ fn change_view_draws_growth_thick_and_shrinkage_dotted() {
 #[test]
 fn change_view_labels_a_file_by_its_path() {
     let out = change_file(
-        &[edge_delta("app/m.js", "lib/m.js", 0, 1, &["born"])],
+        &[edge_delta(("app/m.js", "lib/m.js"), (0, 1), &["born"])],
         &BTreeMap::new(),
     );
     let found = labels(&out);
@@ -378,7 +376,7 @@ fn a_digest_shared_by_two_units_is_no_evidence_of_a_rename() {
     assert!(unit_renames(&basedig, &headdig).is_empty());
 }
 
-fn unit_delta(file: &str, from: &str, to: &str, base: f64, head: f64) -> UnitDelta {
+fn unit_delta(file: &str, (from, to): (&str, &str), (base, head): (f64, f64)) -> UnitDelta {
     UnitDelta {
         file: file.to_owned(),
         from: from.to_owned(),
@@ -392,9 +390,9 @@ fn unit_delta(file: &str, from: &str, to: &str, base: f64, head: f64) -> UnitDel
 fn unit_change_view_boxes_each_file_and_shares_the_arrow_vocabulary() {
     let out = change_unit(
         &[
-            unit_delta("a.jl", "run", "born", 0.0, 1.0),
-            unit_delta("a.jl", "run", "helper", 2.0, 5.0),
-            unit_delta("b.jl", "main", "dropped", 1.0, 0.0),
+            unit_delta("a.jl", ("run", "born"), (0.0, 1.0)),
+            unit_delta("a.jl", ("run", "helper"), (2.0, 5.0)),
+            unit_delta("b.jl", ("main", "dropped"), (1.0, 0.0)),
         ],
         &BTreeMap::new(),
     );
@@ -410,14 +408,14 @@ fn unit_change_view_boxes_each_file_and_shares_the_arrow_vocabulary() {
 #[test]
 fn unit_change_view_names_the_unit_a_rename_came_from() {
     let was = BTreeMap::from([(ukey("a.jl", "renamed"), "original".to_owned())]);
-    let out = change_unit(&[unit_delta("a.jl", "run", "renamed", 0.0, 1.0)], &was);
+    let out = change_unit(&[unit_delta("a.jl", ("run", "renamed"), (0.0, 1.0))], &was);
     assert!(out.contains("renamed (was original)"), "{out}");
 }
 
 #[test]
 fn a_split_weight_reads_to_one_decimal() {
     let out = change_unit(
-        &[unit_delta("a.jl", "run", "helper", 1.0, 2.5)],
+        &[unit_delta("a.jl", ("run", "helper"), (1.0, 2.5))],
         &BTreeMap::new(),
     );
     assert!(out.contains("==>|+1.5|"), "{out}");
@@ -438,12 +436,12 @@ fn declared_ids(out: &str) -> Vec<String> {
 fn unit_change_view_gives_every_file_and_unit_its_own_id() {
     let out = change_unit(
         &[
-            unit_delta("sub/日本.py", "gamma", "h", 0.0, 1.0),
-            unit_delta("sub/中国.py", "delta", "k", 0.0, 1.0),
-            unit_delta("a-b.py", "f", "g", 0.0, 1.0),
-            unit_delta("a_b.py", "f", "g", 0.0, 1.0),
-            unit_delta("a.py", "b_py", "c", 0.0, 1.0),
-            unit_delta("a.py/b.py", "f", "g", 0.0, 1.0),
+            unit_delta("sub/日本.py", ("gamma", "h"), (0.0, 1.0)),
+            unit_delta("sub/中国.py", ("delta", "k"), (0.0, 1.0)),
+            unit_delta("a-b.py", ("f", "g"), (0.0, 1.0)),
+            unit_delta("a_b.py", ("f", "g"), (0.0, 1.0)),
+            unit_delta("a.py", ("b_py", "c"), (0.0, 1.0)),
+            unit_delta("a.py/b.py", ("f", "g"), (0.0, 1.0)),
         ],
         &BTreeMap::new(),
     );

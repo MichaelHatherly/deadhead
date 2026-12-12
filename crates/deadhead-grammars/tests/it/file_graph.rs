@@ -4,23 +4,14 @@
 
 use crate::support::digests;
 
-use deadhead_core::{
-    EDGE_NAMES_MAX, FileDigest, FileEdge, FileGraph, build_file_graph, corpus_symbols,
-    resolve_linkage,
-};
-use digests::digest;
+use deadhead_core::{EDGE_NAMES_MAX, FileEdge, FileGraph, build_file_graph};
+use digests::{Linked, digest_julia, linked_at_any_thread_count};
 
-struct Built {
-    files: Vec<FileDigest>,
-    graph: FileGraph,
-}
+type Built = Linked<FileGraph>;
 
 impl Built {
     fn new(spec: &[(&str, &str, &str)]) -> Self {
-        let files = digest(spec);
-        let table = corpus_symbols(&files);
-        let graph = build_file_graph(&files, &table, &resolve_linkage(&files, &table));
-        Self { files, graph }
+        Self::build(spec, build_file_graph)
     }
 
     fn node(&self, path: &str) -> usize {
@@ -321,24 +312,6 @@ fn the_file_graph_is_identical_at_any_thread_count() {
         };
         owned.push((format!("f{i}.jl"), body));
     }
-    let spec: Vec<_> = owned
-        .iter()
-        .map(|(p, s)| ("julia", p.as_str(), s.as_str()))
-        .collect();
-    let files = digest(&spec);
-    let run = |threads| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| {
-                let table = corpus_symbols(&files);
-                build_file_graph(&files, &table, &resolve_linkage(&files, &table))
-            })
-    };
-    let one = run(1);
+    let one = linked_at_any_thread_count(&digest_julia(&owned), build_file_graph);
     assert!(!one.edges.is_empty());
-    for threads in [2, 4, 8] {
-        assert_eq!(run(threads), one);
-    }
 }

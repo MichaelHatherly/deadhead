@@ -3,6 +3,7 @@
 //! in `graph_edges.rs` here and in deadhead-core.
 
 use crate::support::digests;
+use crate::support::findings::unit_lines;
 
 use deadhead_core::{
     Band, COHESION_UBIQUITY, CohesionFloor, Config, Finding, FindingKind, IgnoreSet,
@@ -17,17 +18,16 @@ const NO_FLOOR: CohesionFloor = CohesionFloor {
     min_lines: 0,
 };
 
-/// `:low_cohesion` over one file under `band` and `floor`, its graph's within-file links
-/// dropping any binding more than `ubiquity` of the file's units reference.
+/// `:low_cohesion` over the `(language, path, source)` `file` under `band` and `floor`, its
+/// graph's within-file links dropping any binding more than `ubiquity` of the file's units
+/// reference.
 fn low_cohesion_with(
-    lang: &str,
-    path: &str,
-    src: &str,
+    file: (&str, &str, &str),
     ubiquity: f64,
     band: (usize, usize),
     floor: &CohesionFloor,
 ) -> Vec<Finding> {
-    let files = digest(&[(lang, path, src)]);
+    let files = digest(&[file]);
     let table = corpus_symbols(&files);
     let linkage = resolve_linkage(&files, &table);
     let graph = build_corpus_graph_within(&files, &table, &linkage, ubiquity);
@@ -54,7 +54,7 @@ fn low_cohesion_with(
 
 /// `:low_cohesion` over one file under the band `(2, 3)` and no size floor.
 fn low_cohesion_at(lang: &str, path: &str, src: &str, ubiquity: f64) -> Vec<Finding> {
-    low_cohesion_with(lang, path, src, ubiquity, (2, 3), &NO_FLOOR)
+    low_cohesion_with((lang, path, src), ubiquity, (2, 3), &NO_FLOOR)
 }
 
 fn low_cohesion(lang: &str, path: &str, src: &str) -> Vec<Finding> {
@@ -64,13 +64,6 @@ fn low_cohesion(lang: &str, path: &str, src: &str) -> Vec<Finding> {
 /// Whether a one-file Julia corpus holds a single concern.
 fn cohesive(src: &str) -> bool {
     low_cohesion("julia", "c.jl", src).is_empty()
-}
-
-fn sites(f: &Finding) -> Vec<(&str, usize)> {
-    f.locations
-        .iter()
-        .map(|l| (l.unit.as_str(), l.line))
-        .collect()
 }
 
 // Two groups, each sharing a helper, with no binding between them: two components.
@@ -85,7 +78,7 @@ fn low_cohesion_flags_a_file_split_into_independent_concerns() {
     assert_eq!(hit.value, Some(2));
     assert_eq!(hit.absolute, Band::Warn);
     // One representative per component, ordered by line: each group's helper.
-    assert_eq!(sites(hit), [("ha", 1), ("hb", 4)]);
+    assert_eq!(unit_lines(hit), [("ha", 1), ("hb", 4)]);
 }
 
 // A test file is a set of independent tests by design, so it is not scored: the same split
@@ -203,9 +196,7 @@ export function clamp(x: number, lo: number, hi: number): number {
 fn low_cohesion_by_default(path: &str, src: &str) -> Vec<Finding> {
     let config = Config::default();
     low_cohesion_with(
-        "typescript",
-        path,
-        src,
+        ("typescript", path, src),
         COHESION_UBIQUITY,
         config.relational().low_cohesion,
         config.cohesion_floor(),
@@ -222,9 +213,7 @@ fn low_cohesion_skips_a_small_helper_file() {
     );
     // The floor is all that withholds it: without one it reads four groups.
     let unfloored = low_cohesion_with(
-        "typescript",
-        "src/util.ts",
-        UTIL_TS,
+        ("typescript", "src/util.ts", UTIL_TS),
         COHESION_UBIQUITY,
         (4, 6),
         &NO_FLOOR,
@@ -282,7 +271,7 @@ fn low_cohesion_floor_reads_units_and_lines_apart() {
         min_units: 6,
         min_lines: 0,
     };
-    let at = |floor: &CohesionFloor| low_cohesion_with("julia", "c.jl", bag, 1.0, (2, 3), floor);
+    let at = |floor: &CohesionFloor| low_cohesion_with(("julia", "c.jl", bag), 1.0, (2, 3), floor);
     assert_eq!(at(&units_only).len(), 1);
     assert_eq!(at(&lines_only), [] as [deadhead_core::Finding; 0]);
     assert_eq!(at(&five_units), [] as [deadhead_core::Finding; 0]);
