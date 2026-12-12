@@ -6,16 +6,12 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use deadhead_testkit::chain_body;
 pub use deadhead_testkit::julia::chain;
 
 /// [`chain`] in Python.
 pub fn pychain(name: &str, n: usize) -> String {
-    let mut s = format!("def {name}({name}0):\n");
-    for i in 1..=n {
-        let _ = writeln!(s, "    {name}{i} = {name}{} + {i}", i - 1);
-    }
-    let _ = writeln!(s, "    return {name}{n}");
-    s
+    format!("def {name}({name}0):\n{}", chain_body(name, n))
 }
 
 /// [`chain`]'s body behind a guard, so the inner block has the shape of a whole `chain`

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use deadhead_core::{
     Band, CompiledLanguage, Config, DirectiveScope, FileDigest, LanguageProfile, Measure,
-    PredicateRegistry, Rule, RuleCx, RuleError, RuleKind, RuleSet, UnitScope,
+    PatternCx, PredicateRegistry, Rule, RuleCx, RuleError, RuleKind, RuleSet, ScanRules, UnitScope,
     build_pattern_queries, builtin_rules, corpus_symbols, digest_file, digest_reference,
 };
 use deadhead_lua::LuaHost;
@@ -39,7 +39,16 @@ fn compiled(
 }
 
 fn digest(lang: &CompiledLanguage, path: &str, src: &[u8], config: u64) -> FileDigest {
-    digest_file(lang, &RuleSet::new(), &[], Path::new(path), src, config).unwrap()
+    digest_file(
+        lang,
+        ScanRules {
+            config,
+            ..ScanRules::default()
+        },
+        Path::new(path),
+        src,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -110,9 +119,11 @@ fn digest_key_follows_the_pattern_query_text() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("julia.patterns.scm"), text).unwrap();
         let jl = CompiledLanguage::new(julia().profile().clone()).unwrap();
-        let builtin = PredicateRegistry::builtin();
-        let queries =
-            build_pattern_queries(jl.profile(), &[dir], config.patterns(), &builtin).unwrap();
+        let cx = PatternCx {
+            specs: config.patterns(),
+            registry: &PredicateRegistry::builtin(),
+        };
+        let queries = build_pattern_queries(jl.profile(), &[dir], cx).unwrap();
         digest(&jl.with_patterns(queries), "a.jl", b"x = 1\n", 0)
     };
     let a = with_patterns("((identifier) @hit)", "one");
@@ -175,10 +186,18 @@ fn scripted(source: &str, fails: bool) -> RuleSet {
 fn digest_key_follows_the_rules_script_hashes() {
     let jl = julia();
     let key = |rules: &RuleSet| {
-        digest_file(jl, rules, &[], Path::new("a.jl"), b"x = 1\n", 7)
-            .unwrap()
-            .key()
-            .clone()
+        digest_file(
+            jl,
+            ScanRules {
+                config: 7,
+                ..ScanRules::measuring(rules)
+            },
+            Path::new("a.jl"),
+            b"x = 1\n",
+        )
+        .unwrap()
+        .key()
+        .clone()
     };
     let rules = builtin_rules(&LuaHost::default()).unwrap();
     let builtin = key(&rules);
@@ -199,11 +218,9 @@ fn digest_key_follows_the_rules_script_hashes() {
 fn a_failing_rule_names_the_file_the_rule_and_the_script() {
     let err = digest_file(
         julia(),
-        &scripted("", true),
-        &[],
+        ScanRules::measuring(&scripted("", true)),
         Path::new("src/a.jl"),
         b"x = 1\n",
-        0,
     )
     .unwrap_err()
     .to_string();
@@ -235,7 +252,13 @@ fn digest_reads_source_that_is_not_utf8() {
 fn digest_holds_rule_readings_and_directives() {
     let rules = builtin_rules(&LuaHost::default()).unwrap();
     let src = b"# deadhead-ignore-file: cyclomatic, no_such_metric\nfunction f(a, b)\n    a\nend\n";
-    let d = digest_file(julia(), &rules, &[], Path::new("m.jl"), src, 0).unwrap();
+    let d = digest_file(
+        julia(),
+        ScanRules::measuring(&rules),
+        Path::new("m.jl"),
+        src,
+    )
+    .unwrap();
     assert_eq!(d.measures().len(), rules.len());
     let k = rules
         .iter()
@@ -265,11 +288,9 @@ fn a_reference_digest_keeps_definitions_and_resolves_no_binding() {
     let path = Path::new("dep.jl");
     let scanned = digest_file(
         &julia,
-        &builtin_rules(&LuaHost::default()).unwrap(),
-        &[],
+        ScanRules::measuring(&builtin_rules(&LuaHost::default()).unwrap()),
         path,
         src,
-        0,
     )
     .unwrap();
     let reference = digest_reference(&julia, path, src).unwrap();

@@ -3,7 +3,8 @@ use crate::support;
 use std::path::Path;
 
 use deadhead_core::{
-    CompiledLanguage, ConceptQuery, FlatTree, QueryIndex, digest_file, digest_reference,
+    CompiledLanguage, ConceptQuery, FlatTree, ParsedFile, QueryIndex, ScanRules, digest_file,
+    digest_reference,
 };
 use deadhead_grammars::Registry;
 use support::fixtures;
@@ -67,7 +68,15 @@ fn every_fixture_indexes_with_units_in_source_order() {
             let source = std::fs::read_to_string(&file).unwrap();
             let tree = parser.parse(&source, None).unwrap();
             let flat = FlatTree::from_tree(&tree);
-            let index = QueryIndex::build(&tree, &flat, &query, None, &source);
+            let index = QueryIndex::build(
+                ParsedFile {
+                    tree: &tree,
+                    flat: &flat,
+                    source: &source,
+                },
+                &query,
+                None,
+            );
             let label = file.display();
             assert!(!index.units().is_empty(), "{label}: units");
             let lines: Vec<_> = index
@@ -113,13 +122,18 @@ fn one_walk_reads_what_each_query_reads_alone_in_every_language() {
             let source = std::str::from_utf8(&bytes).unwrap();
             let tree = parser.parse(source, None).unwrap();
             let flat = FlatTree::from_tree(&tree);
-            let scanned = digest_file(&together, &[], &[], &file, &bytes, 0).unwrap();
-            let bound = QueryIndex::build(&tree, &flat, concepts, scopes, source);
+            let parsed = ParsedFile {
+                tree: &tree,
+                flat: &flat,
+                source,
+            };
+            let scanned = digest_file(&together, ScanRules::default(), &file, &bytes).unwrap();
+            let bound = QueryIndex::build(parsed, concepts, scopes);
             assert!(*scanned.index() == bound, "{label}: bound");
             let library = digest_reference(&together, &file, &bytes).unwrap();
-            let unbound = QueryIndex::build_unbound(&tree, &flat, concepts, scopes, source);
+            let unbound = QueryIndex::build_unbound(parsed, concepts, scopes);
             assert!(*library.index() == unbound, "{label}: unbound");
-            let imports = digest_file(&imports_alone, &[], &[], Path::new("x"), &bytes, 0);
+            let imports = digest_file(&imports_alone, ScanRules::default(), Path::new("x"), &bytes);
             assert!(
                 scanned.linkage() == imports.unwrap().linkage(),
                 "{label}: imports"

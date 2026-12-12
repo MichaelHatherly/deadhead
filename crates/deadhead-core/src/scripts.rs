@@ -165,15 +165,8 @@ impl ScriptedPass {
             }
         }
         if let RuleKind::Scalar { band } = self.spec.kind {
-            let cut = cx.config.cut();
-            out = cx.keep_withheld(scored_findings(
-                name,
-                scored,
-                band,
-                cut,
-                MIN_PASS_READINGS,
-                0,
-            ));
+            let reading = cx.reading(band, MIN_PASS_READINGS);
+            out = cx.keep_withheld(scored_findings(name, scored, &reading, 0));
         }
         Ok(out)
     }
@@ -216,14 +209,29 @@ impl ScriptedPass {
     }
 }
 
-/// A scripted rule its host declined to run, so it measured nothing. A report lists it,
-/// since a rule that never ran would otherwise read as a clean result.
+/// A scripted rule a report lists beside its findings, for the reason `kind` names.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct SkippedScript {
+pub struct ScriptNote<K> {
     pub rule: String,
     pub script: PathBuf,
     pub reason: String,
+    #[serde(skip)]
+    pub kind: K,
 }
+
+/// A script its host declined to run, so it measured nothing. A report lists it, since a
+/// rule that never ran would otherwise read as a clean result.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Skipped;
+
+/// A script its host ran only under an opt-in that waived its usual check, such as a run
+/// trusting a repository whose scripts nobody has reviewed. A report lists it, so a run
+/// that executed unreviewed code says so.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OptedIn;
+
+pub type SkippedScript = ScriptNote<Skipped>;
+pub type OptedInScript = ScriptNote<OptedIn>;
 
 impl fmt::Display for SkippedScript {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -235,16 +243,6 @@ impl fmt::Display for SkippedScript {
             self.reason
         )
     }
-}
-
-/// A scripted rule its host ran only under an opt-in that waived its usual check, such as
-/// a run trusting a repository whose scripts nobody has reviewed. A report lists it, so a
-/// run that executed unreviewed code says so.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct OptedInScript {
-    pub rule: String,
-    pub script: PathBuf,
-    pub reason: String,
 }
 
 impl fmt::Display for OptedInScript {
@@ -395,6 +393,7 @@ fn hosted<T>(
                     rule: spec.name.clone(),
                     script: spec.path.clone(),
                     reason,
+                    kind: OptedIn,
                 });
                 loaded.run.push((spec, t));
             }
@@ -402,6 +401,7 @@ fn hosted<T>(
                 rule: spec.name,
                 script: spec.path,
                 reason,
+                kind: Skipped,
             }),
         }
     }

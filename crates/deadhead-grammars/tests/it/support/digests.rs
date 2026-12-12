@@ -4,8 +4,8 @@ use std::fmt::Debug;
 use std::path::Path;
 
 use deadhead_core::{
-    FileDigest, GrammarSource, ResolvedLinkage, SymbolTable, corpus_symbols, digest_file,
-    resolve_linkage,
+    FileDigest, GrammarSource, ResolvedLinkage, ScanRules, SymbolTable, corpus_symbols,
+    digest_file, resolve_linkage,
 };
 use deadhead_grammars::Registry;
 
@@ -27,7 +27,7 @@ pub fn digest(files: &[(&str, &str, &str)]) -> Vec<FileDigest> {
                 .or_else(|| registry.language(lang))
                 .unwrap();
             let lang = queries::compiled(profile.clone());
-            digest_file(lang, &[], &[], path, src.as_bytes(), 0).unwrap()
+            digest_file(lang, ScanRules::default(), path, src.as_bytes()).unwrap()
         })
         .collect()
 }

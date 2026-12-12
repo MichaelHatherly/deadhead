@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use deadhead_core::{
     BUILTIN_RULES, CompiledLanguage, FileDigest, GrammarSource, Measure, OPTIONAL_RULES, RuleSet,
-    digest_file, measure_file,
+    ScanRules, digest_file, measure_file,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
@@ -67,7 +67,7 @@ fn digest_one(
     rules: &RuleSet,
     (at, path, bytes): &File,
 ) -> Option<FileDigest> {
-    digest_file(&languages[*at], rules, &[], path, bytes, 0).ok()
+    digest_file(&languages[*at], ScanRules::measuring(rules), path, bytes).ok()
 }
 
 fn fastest(reps: usize, mut pass: impl FnMut()) -> Duration {

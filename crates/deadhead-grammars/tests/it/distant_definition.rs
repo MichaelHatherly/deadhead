@@ -8,7 +8,7 @@ use std::path::Path;
 
 use deadhead_core::{
     Band, CompiledLanguage, Config, ConfigChoice, ConfigSources, FileDigest, Finding, FindingKind,
-    GrammarSource, LanguageProfile, MIN_DISTANT_DEFINITION_DEFS, Reading,
+    GrammarSource, LanguageProfile, MIN_DISTANT_DEFINITION_DEFS, Reading, ScanRules,
     cluster_distant_definition, corpus_symbols, digest_file,
 };
 use deadhead_grammars::Registry;
@@ -134,7 +134,13 @@ fn distant_definition_says_nothing_without_resolved_bindings() {
     ))
     .unwrap();
     let src = "const M = 1\na() = 1\nb() = M\n";
-    let file = digest_file(&bare, &[], &[], Path::new("f.jl"), src.as_bytes(), 0).unwrap();
+    let file = digest_file(
+        &bare,
+        ScanRules::default(),
+        Path::new("f.jl"),
+        src.as_bytes(),
+    )
+    .unwrap();
     assert_eq!(file.index().bindings(), []);
     assert_eq!(
         distant_in(&[file], (0, 1)),

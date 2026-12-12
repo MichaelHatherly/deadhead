@@ -29,6 +29,14 @@ impl NodeId {
     }
 }
 
+/// A file as parsed: the native `tree`, its flattening `flat`, and the `source` both read.
+#[derive(Clone, Copy)]
+pub struct ParsedFile<'a> {
+    pub tree: &'a Tree,
+    pub flat: &'a FlatTree,
+    pub source: &'a str,
+}
+
 const NONE: u32 = u32::MAX;
 
 fn link(raw: u32) -> Option<NodeId> {

@@ -30,8 +30,8 @@ use crate::corpus_cx::{CorpusCache, CorpusCx, CorpusPass};
 use crate::dependency_cycle::DependencyCycle;
 use crate::diff::{Repository, RepositoryError};
 use crate::digest::{
-    CompiledLanguage, DigestError, DigestKey, FileDigest, QueryCache, StoredSource, digest_file,
-    digest_key,
+    CompiledLanguage, DigestError, DigestKey, FileDigest, QueryCache, ScanRules, StoredSource,
+    digest_file, digest_key,
 };
 use crate::digest_cache::DigestCache;
 use crate::distant_definition::DistantDefinition;
@@ -57,8 +57,8 @@ use crate::rules::{Rule, RuleError, RuleSet};
 use crate::scattered::Scattered;
 use crate::scope::{Scope, scope_clusters};
 use crate::scripts::{
-    OptedInScript, ScriptHost, ScriptRules, ScriptedPass, SkippedScript, pass_names, script_passes,
-    script_predicates, script_rules,
+    OptedInScript, ScriptHost, ScriptRules, ScriptedPass, Skipped, SkippedScript, pass_names,
+    script_passes, script_predicates, script_rules,
 };
 use crate::split_audience::SplitAudience;
 use crate::suppress::UnknownMetric;
@@ -383,11 +383,13 @@ impl PreparedScan {
         let config = self.config.fingerprint();
         Ok(digest_file(
             language,
-            &self.rules,
-            &self.pass_names,
+            ScanRules {
+                rules: &self.rules,
+                passes: &self.pass_names,
+                config,
+            },
             path,
             bytes,
-            config,
         )?)
     }
 }
@@ -629,6 +631,7 @@ pub(crate) fn declined_patterns<'a>(
                     "its query calls `#{predicate}`, which did not run: {}",
                     declined.reason
                 ),
+                kind: Skipped,
             })
         })
         .collect()

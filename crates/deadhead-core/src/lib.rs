@@ -105,7 +105,7 @@ pub use diff::{
     coalesce_lines, in_ranges, intersects,
 };
 pub use digest::{
-    CompiledLanguage, DigestDecodeError, DigestError, DigestKey, FileDigest, QueryCache,
+    CompiledLanguage, DigestDecodeError, DigestError, DigestKey, FileDigest, QueryCache, ScanRules,
     StoredSource, decode_digest, digest_file, digest_reference, encode_digest,
 };
 pub use digest_cache::{
@@ -124,7 +124,7 @@ pub use divisible_package::{
 pub use file_graph::{EDGE_NAMES_MAX, FileEdge, FileGraph, ModuleGraph, build_file_graph};
 pub use first_seen::first_seen_id;
 pub use flags::broad_catches;
-pub use flat_tree::{Children, FlatColumns, FlatTree, NodeId};
+pub use flat_tree::{Children, FlatColumns, FlatTree, NodeId, ParsedFile};
 pub use fragments::{ExpandedQuery, Fragment, collect_fragments, expand_fragments};
 pub use gate::{
     FLOOR_HOMES, FloorHome, FloorKey, RootedPaths, errors, fkey, floor_home, floor_keys,
@@ -173,9 +173,9 @@ pub use naturalness::{
 };
 pub use pattern_tests::{FailureKind, PatternTestFailure, PatternTests, check_patterns};
 pub use patterns::{
-    DEFAULT_PATTERNS_DIR, PatternBucket, PatternIndex, PatternKind, PatternQuery, PatternRule,
-    PatternSource, PatternSpec, build_pattern_queries, check_declared_rules, compile_pattern_query,
-    index_patterns, pattern_count, pattern_dirs, unmatched_patterns,
+    DEFAULT_PATTERNS_DIR, PatternBucket, PatternCx, PatternIndex, PatternKind, PatternQuery,
+    PatternRule, PatternSource, PatternSpec, build_pattern_queries, check_declared_rules,
+    compile_pattern_query, index_patterns, pattern_count, pattern_dirs, unmatched_patterns,
 };
 pub use placement::{
     MIN_MISPLACED_FILES, MIN_MISPLACED_REFS, Misplaced, Partition, Reading, cluster_misplaced,
@@ -217,13 +217,14 @@ pub use scoring::{
     Ranked, Scored, directory_findings, fires, rank_floor, scored_findings, two_scores,
 };
 pub use scripts::{
-    Hosted, MIN_PASS_READINGS, OptedInScript, PassReading, PassSite, ScriptHost, ScriptPass,
-    ScriptPasses, ScriptPredicates, ScriptRules, ScriptSpec, ScriptStage, ScriptedPass,
-    SkippedScript, pass_names, script_passes, script_predicates, script_rules,
+    Hosted, MIN_PASS_READINGS, OptedIn, OptedInScript, PassReading, PassSite, ScriptHost,
+    ScriptNote, ScriptPass, ScriptPasses, ScriptPredicates, ScriptRules, ScriptSpec, ScriptStage,
+    ScriptedPass, Skipped, SkippedScript, pass_names, script_passes, script_predicates,
+    script_rules,
 };
 pub use split_audience::{
-    AUDIENCE_CONSUMERS_MAX, MIN_AUDIENCE_DEFS, MIN_AUDIENCE_FILES, MIN_AUDIENCE_UNITS,
-    MIN_SPLIT_CONSUMERS, MIN_SPLIT_GROUPS, SplitAudience, audience_components, audience_location,
+    AUDIENCE_CONSUMERS_MAX, FileAudience, MIN_AUDIENCE_DEFS, MIN_AUDIENCE_FILES,
+    MIN_AUDIENCE_UNITS, MIN_SPLIT_CONSUMERS, MIN_SPLIT_GROUPS, SplitAudience, audience_components,
     cluster_split_audience,
 };
 pub use suppress::{

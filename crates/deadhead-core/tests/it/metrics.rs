@@ -59,10 +59,11 @@ fn first(i: &Indexed, metric: Metric) -> usize {
     i.metric(metric, &i.units()[0])
 }
 
-/// Asserts `metric` reads the only unit of each `(source, value)` Julia case at `value`.
-fn assert_julia_reads(metric: Metric, cases: &[(&str, usize)]) {
+/// Asserts `metric` reads the only unit of each `(source, value)` case at `value`, parsing
+/// it with `parse`.
+fn assert_reads(parse: fn(&str) -> Indexed, metric: Metric, cases: &[(&str, usize)]) {
     for &(src, want) in cases {
-        assert_eq!(only(&julia(src), metric), want, "{src}");
+        assert_eq!(only(&parse(src), metric), want, "{src}");
     }
 }
 
@@ -90,7 +91,8 @@ fn cyclomatic_julia() {
     return [i for i in 1:x if i > 2]
 end
 ";
-    assert_julia_reads(
+    assert_reads(
+        julia,
         cyclomatic,
         &[("function f(x)\n    x + 1\nend\n", 1), (src, 9)],
     );
@@ -153,7 +155,8 @@ fn nesting_depth_julia() {
     end
 end
 ";
-    assert_julia_reads(
+    assert_reads(
+        julia,
         nesting_depth,
         &[("function f(x)\n    x + 1\nend\n", 0), (src, 3)],
     );
@@ -161,23 +164,25 @@ end
 
 #[test]
 fn parameter_count_julia() {
-    let count = |src: &str| only(&julia(src), parameter_count);
-    assert_eq!(count("function f(x, y, z)\n    x\nend\n"), 3);
-    assert_eq!(count("function g()\n    0\nend\n"), 0);
-    // Type annotations on parameters still count as one parameter each.
-    assert_eq!(count("function h(a::Int, b)\n    a\nend\n"), 2);
-    // Keyword arguments are named at the call site, so only the positional parameters
-    // before the `;` separator count.
-    assert_eq!(count("function k(a, b::Int; c=1, d=2)\n    a\nend\n"), 2);
-    // A keyword-only signature has no positional parameters.
-    assert_eq!(count("function m(; a=1, b=2)\n    a\nend\n"), 0);
-    // A line comment among the parameters is not a parameter.
-    assert_eq!(
-        count("function n(  # a note\n    a, b, c, d,\n)\n    a\nend\n"),
-        4
+    assert_reads(
+        julia,
+        parameter_count,
+        &[
+            ("function f(x, y, z)\n    x\nend\n", 3),
+            ("function g()\n    0\nend\n", 0),
+            // Type annotations on parameters still count as one parameter each.
+            ("function h(a::Int, b)\n    a\nend\n", 2),
+            // Keyword arguments are named at the call site, so only the positional parameters
+            // before the `;` separator count.
+            ("function k(a, b::Int; c=1, d=2)\n    a\nend\n", 2),
+            // A keyword-only signature has no positional parameters.
+            ("function m(; a=1, b=2)\n    a\nend\n", 0),
+            // A line comment among the parameters is not a parameter.
+            ("function n(  # a note\n    a, b, c, d,\n)\n    a\nend\n", 4),
+            // A block comment between parameters likewise does not count.
+            ("function p(a, #= inline =# b, c)\n    a\nend\n", 3),
+        ],
     );
-    // A block comment between parameters likewise does not count.
-    assert_eq!(count("function p(a, #= inline =# b, c)\n    a\nend\n"), 3);
 }
 
 #[test]
@@ -189,42 +194,47 @@ fn parameter_count_reads_no_signature_from_top_level_code_julia() {
 
 #[test]
 fn parameter_count_counts_only_positional_params_python() {
-    let count = |src: &str| only(&python(src), parameter_count);
-    // `*args`, `**kwargs`, and the keyword-only params after a bare `*` are named at the
-    // call site, so they do not count.
-    assert_eq!(count("def f(self, a, b, *args, **kwargs):\n    pass\n"), 3);
-    assert_eq!(count("def f(a, *, b):\n    pass\n"), 1);
-    assert_eq!(count("def f(a, **kwargs):\n    pass\n"), 1);
-    // An annotated splat (`*args: T`) wraps the splat in a typed parameter; it still opens
-    // the keyword region.
-    assert_eq!(
-        count("def f(self, a, *args: int, b: str, **kwargs: int):\n    pass\n"),
-        2
-    );
-    // A receiver (`self`/`cls`) is positional and counts.
-    assert_eq!(count("def f(self, a, b, c, d, e):\n    pass\n"), 6);
-    // A comment inside the parameter list is not a parameter.
-    assert_eq!(
-        count("def f(  # a note\n    a, b, c, d,\n):\n    pass\n"),
-        4
+    assert_reads(
+        python,
+        parameter_count,
+        &[
+            // `*args`, `**kwargs`, and the keyword-only params after a bare `*` are named at the
+            // call site, so they do not count.
+            ("def f(self, a, b, *args, **kwargs):\n    pass\n", 3),
+            ("def f(a, *, b):\n    pass\n", 1),
+            ("def f(a, **kwargs):\n    pass\n", 1),
+            // An annotated splat (`*args: T`) wraps the splat in a typed parameter; it still opens
+            // the keyword region.
+            (
+                "def f(self, a, *args: int, b: str, **kwargs: int):\n    pass\n",
+                2,
+            ),
+            // A receiver (`self`/`cls`) is positional and counts.
+            ("def f(self, a, b, c, d, e):\n    pass\n", 6),
+            // A comment inside the parameter list is not a parameter.
+            ("def f(  # a note\n    a, b, c, d,\n):\n    pass\n", 4),
+        ],
     );
 }
 
 #[test]
 fn boolean_complexity_julia() {
-    let bc = |src: &str| only(&julia(src), boolean_complexity);
-    assert_eq!(bc("function f(a)\n    return a\nend\n"), 0);
-    // Four operands joined by three operators is one expression of size 3.
-    assert_eq!(
-        bc("function f(a, b, c, d)\n    return a && b && c && d\nend\n"),
-        3
-    );
-    // Two separate two-operator conditions: the max is 2, not 4.
-    assert_eq!(
-        bc(
-            "function f(a, b, c, d, e, f)\n    if a && b && c\n        x = 1\n    end\n    if d && e && f\n        y = 2\n    end\nend\n"
-        ),
-        2
+    assert_reads(
+        julia,
+        boolean_complexity,
+        &[
+            ("function f(a)\n    return a\nend\n", 0),
+            // Four operands joined by three operators is one expression of size 3.
+            (
+                "function f(a, b, c, d)\n    return a && b && c && d\nend\n",
+                3,
+            ),
+            // Two separate two-operator conditions: the max is 2, not 4.
+            (
+                "function f(a, b, c, d, e, f)\n    if a && b && c\n        x = 1\n    end\n    if d && e && f\n        y = 2\n    end\nend\n",
+                2,
+            ),
+        ],
     );
 }
 
@@ -242,7 +252,8 @@ fn return_count_julia() {
 // Straight-line code breaks the flow nowhere.
 #[test]
 fn cognitive_complexity_of_straight_line_code_is_zero_julia() {
-    assert_julia_reads(
+    assert_reads(
+        julia,
         cognitive_complexity,
         &[("function f(x)\n    x + 1\nend\n", 0)],
     );
@@ -261,13 +272,14 @@ fn cognitive_complexity_charges_each_if_its_nesting_julia() {
     end
 end
 ";
-    assert_julia_reads(cognitive_complexity, &[(src, 6)]);
+    assert_reads(julia, cognitive_complexity, &[(src, 6)]);
 }
 
 // A boolean run adds one however long; an operator change starts a new run.
 #[test]
 fn cognitive_complexity_charges_each_boolean_run_once_julia() {
-    assert_julia_reads(
+    assert_reads(
+        julia,
         cognitive_complexity,
         &[
             (
@@ -298,7 +310,7 @@ fn cognitive_complexity_nests_under_a_loop_but_not_a_try_julia() {
     end
 end
 ";
-    assert_julia_reads(cognitive_complexity, &[(src, 4)]);
+    assert_reads(julia, cognitive_complexity, &[(src, 4)]);
 }
 
 // A nested function carries its own complexity, not the enclosing unit's.
@@ -345,12 +357,13 @@ fn cognitive_complexity_scores_else_if_chains_flat() {
 // A straight-line function has one path.
 #[test]
 fn npath_of_straight_line_code_is_one_julia() {
-    assert_julia_reads(npath, &[("function f(x)\n    x + 1\nend\n", 1)]);
+    assert_reads(julia, npath, &[("function f(x)\n    x + 1\nend\n", 1)]);
 }
 
 #[test]
 fn npath_counts_an_ifs_branches_and_its_fall_through_julia() {
-    assert_julia_reads(
+    assert_reads(
+        julia,
         npath,
         &[
             // if without else: NP(then) + B(cond) + 1.
@@ -374,7 +387,8 @@ fn npath_counts_an_ifs_branches_and_its_fall_through_julia() {
 
 #[test]
 fn npath_counts_loop_ternary_and_try_paths_julia() {
-    assert_julia_reads(
+    assert_reads(
+        julia,
         npath,
         &[
             // A loop adds the skip-the-loop path; a for-each has no boolean guard.
@@ -399,7 +413,8 @@ fn npath_counts_loop_ternary_and_try_paths_julia() {
 
 #[test]
 fn npath_adds_conditions_and_multiplies_statements_julia() {
-    assert_julia_reads(
+    assert_reads(
+        julia,
         npath,
         &[
             // Each && / || in a condition adds one path.

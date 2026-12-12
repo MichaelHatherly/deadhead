@@ -195,3 +195,7 @@
 ; A top-level form that declares rather than executes. A run of top-level code breaks
 ; at one, so a type or a macro is never folded into the code around it.
 [(struct_definition) (abstract_definition) (macro_definition) (module_definition)] @declaration
+
+; A string's literal text, which a clone reads as part of the one literal node.
+([(string_literal) (command_literal) (prefixed_string_literal) (prefixed_command_literal)]
+  [(content) (escape_sequence)] @literal_text)

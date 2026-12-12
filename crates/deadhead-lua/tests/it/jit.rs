@@ -10,8 +10,8 @@
 use std::path::Path;
 
 use deadhead_core::{
-    CompiledLanguage, Config, CorpusCx, FileDigest, GrammarSource, builtin_rules, digest_file,
-    path_extension,
+    CompiledLanguage, Config, CorpusCx, FileDigest, GrammarSource, ScanRules, builtin_rules,
+    digest_file, path_extension,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::{LuaHost, Script, call, call_corpus};
@@ -81,7 +81,7 @@ fn fixture() -> FileDigest {
     let profile = registry.for_path(&path).unwrap();
     let compiled = CompiledLanguage::new(profile.clone()).unwrap();
     let bytes = std::fs::read(&path).unwrap();
-    digest_file(&compiled, &[], &[], &path, &bytes, 0).unwrap()
+    digest_file(&compiled, ScanRules::default(), &path, &bytes).unwrap()
 }
 
 #[test]
@@ -158,7 +158,15 @@ fn a_corpus_walk_compiles_without_trace_aborts() {
     let paths = crate::support::core_sample();
     let files: Vec<FileDigest> = paths
         .iter()
-        .map(|p| digest_file(&rust, &rules, &[], p, &std::fs::read(p).unwrap(), 0).unwrap())
+        .map(|p| {
+            digest_file(
+                &rust,
+                ScanRules::measuring(&rules),
+                p,
+                &std::fs::read(p).unwrap(),
+            )
+            .unwrap()
+        })
         .collect();
     let config = Config::default();
     let cx = CorpusCx::new(&files, &config, &rules);
@@ -215,7 +223,7 @@ fn fixtures() -> Vec<FileDigest> {
         let compiled = CompiledLanguage::new(profile.clone()).unwrap();
         for path in paths {
             let bytes = std::fs::read(&path).unwrap();
-            digests.push(digest_file(&compiled, &[], &[], &path, &bytes, 0).unwrap());
+            digests.push(digest_file(&compiled, ScanRules::default(), &path, &bytes).unwrap());
         }
     }
     digests

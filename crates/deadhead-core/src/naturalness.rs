@@ -524,29 +524,7 @@ fn unnatural_in_language(
     global: &NGramModel,
     reading: &UnnaturalReading,
 ) -> Vec<Finding> {
-    // Units arrive grouped by file in corpus order, so each file's run is contiguous.
-    let runs: Vec<&[NaturalnessUnit<'_>]> = units.chunk_by(|a, b| a.file == b.file).collect();
-    let scored: Vec<(&NaturalnessUnit<'_>, f64)> = runs
-        .par_iter()
-        .flat_map_iter(|run| {
-            let scored: Vec<&NaturalnessUnit<'_>> = run
-                .iter()
-                .filter(|u| u.tokens.len() >= reading.min_unit_tokens)
-                .collect();
-            let cache = if scored.is_empty() {
-                NGramModel::default()
-            } else {
-                NGramModel::new(run.iter().map(|u| u.tokens))
-            };
-            scored
-                .into_iter()
-                .map(|u| {
-                    let h = interpolated_cross_entropy(u.tokens, global, &cache, CACHE_LAMBDA);
-                    (u, h)
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let scored = cross_entropies(units, global, reading.min_unit_tokens);
     let mut sorted: Vec<f64> = scored.iter().map(|&(_, h)| h).collect();
     sorted.sort_by(f64::total_cmp);
     scored
@@ -566,6 +544,37 @@ fn unnatural_in_language(
                 locations: vec![u.location.clone()],
                 distance: None,
             })
+        })
+        .collect()
+}
+
+/// Each unit of at least `min_unit_tokens` tokens with its cross-entropy against `global`
+/// and its own file's cache, in the order `units` holds them.
+fn cross_entropies<'u, 'a>(
+    units: &'u [NaturalnessUnit<'a>],
+    global: &NGramModel,
+    min_unit_tokens: usize,
+) -> Vec<(&'u NaturalnessUnit<'a>, f64)> {
+    // Units arrive grouped by file in corpus order, so each file's run is contiguous.
+    let runs: Vec<&[NaturalnessUnit<'_>]> = units.chunk_by(|a, b| a.file == b.file).collect();
+    runs.par_iter()
+        .flat_map_iter(|run| {
+            let scored: Vec<&NaturalnessUnit<'_>> = run
+                .iter()
+                .filter(|u| u.tokens.len() >= min_unit_tokens)
+                .collect();
+            let cache = if scored.is_empty() {
+                NGramModel::default()
+            } else {
+                NGramModel::new(run.iter().map(|u| u.tokens))
+            };
+            scored
+                .into_iter()
+                .map(|u| {
+                    let h = interpolated_cross_entropy(u.tokens, global, &cache, CACHE_LAMBDA);
+                    (u, h)
+                })
+                .collect::<Vec<_>>()
         })
         .collect()
 }

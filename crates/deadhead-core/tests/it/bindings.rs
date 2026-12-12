@@ -1,6 +1,6 @@
 use crate::support::indexed::{Indexed, JULIA_QUERY, julia, python};
 use crate::support::queries as Q;
-use deadhead_core::{DefKind, Definition, FlatTree, QueryIndex};
+use deadhead_core::{DefKind, Definition, FlatTree, ParsedFile, QueryIndex};
 use deadhead_testkit::tree::{Site, site};
 
 /// Each binding of `source`, indexed by `indexed`, as `(ref_text, ref_line) =>
@@ -21,21 +21,25 @@ fn binds(name: &str, ref_line: usize, def_line: usize) -> (Site, Site) {
     ((name.to_owned(), ref_line), (name.to_owned(), def_line))
 }
 
+/// Asserts the bindings of the Julia `source` are exactly the references to `name`, each
+/// `(ref_line, def_line)` of `lines`.
+fn assert_julia_binds_only(source: &str, name: &str, lines: &[(usize, usize)]) {
+    let expected: Vec<_> = lines.iter().map(|&(r, d)| binds(name, r, d)).collect();
+    assert_eq!(bound(julia, source), expected, "{source}");
+}
+
 #[test]
 fn bindings_link_sibling_functions_through_a_shared_file_local_name() {
     let src = "function helper(x)\n    x + 1\nend\nfunction f(a)\n    helper(a)\nend\nfunction g(b)\n    helper(b)\nend\n";
     // Both calls resolve to the one definition on line 1. Parameters are not captured, and
     // the definition itself is never bound as a reference.
-    assert_eq!(
-        bound(julia, src),
-        [binds("helper", 5, 1), binds("helper", 8, 1)]
-    );
+    assert_julia_binds_only(src, "helper", &[(5, 1), (8, 1)]);
 }
 
 #[test]
 fn bindings_keep_same_named_locals_in_separate_functions_apart() {
     let src = "function a()\n    tmp = 1\n    tmp + 1\nend\nfunction b()\n    tmp = 2\n    tmp + 2\nend\n";
-    assert_eq!(bound(julia, src), [binds("tmp", 3, 2), binds("tmp", 7, 6)]);
+    assert_julia_binds_only(src, "tmp", &[(3, 2), (7, 6)]);
 }
 
 #[test]
@@ -96,7 +100,15 @@ fn a_file_without_a_scopes_query_binds_nothing() {
     let tree = parser.parse(src, None).unwrap();
     let flat = FlatTree::from_tree(&tree);
     let query = Q::concept(&language, JULIA_QUERY);
-    let i = QueryIndex::build(&tree, &flat, query, None, src);
+    let i = QueryIndex::build(
+        ParsedFile {
+            tree: &tree,
+            flat: &flat,
+            source: src,
+        },
+        query,
+        None,
+    );
     assert_eq!(i.bindings(), []);
     assert_eq!(i.scope_captures().references(), []);
 }

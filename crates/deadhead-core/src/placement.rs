@@ -99,14 +99,7 @@ pub fn cluster_misplaced(
         .iter()
         .filter_map(|(&src, mass)| envy.score(src, mass, min_refs))
         .collect();
-    scored_findings(
-        relational::MISPLACED,
-        scored,
-        reading.band,
-        reading.cut,
-        reading.min_files,
-        0,
-    )
+    scored_findings(relational::MISPLACED, scored, reading, 0)
 }
 
 /// What `:misplaced` reads to score one unit's envy: where each community is anchored, who

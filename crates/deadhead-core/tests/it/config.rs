@@ -8,7 +8,7 @@ use deadhead_core::{
     BUILTIN_RULES, Band, Config, ConfigSources, CorpusWalk, DEFAULT_MIN_SIZE, GrammarSource,
     Hosted, IgnoreSet, IgnoredConfig, Library, Loaded, Overrides, PatternKind, Predicate,
     PredicateRegistry, RELATIONAL_BANDS, Rule, RuleError, RuleKind, ScriptHost, ScriptPass,
-    ScriptSpec, ScriptStage, SkippedScript, SourceLimits, UnitScope, builtin_rules,
+    ScriptSpec, ScriptStage, Skipped, SkippedScript, SourceLimits, UnitScope, builtin_rules,
     discover_config, resolve_profiles, resolve_rules, script_predicates, script_rules,
     xdg_config_path,
 };
@@ -1161,6 +1161,7 @@ fn script_predicates_register_through_the_host() {
             rule: "skip_me".to_owned(),
             script: dir.path().join("s.lua"),
             reason: "skip_me declined".to_owned(),
+            kind: Skipped,
         }]
     );
     let Err(err) = script_predicates(&config, None, &base) else {
@@ -1237,6 +1238,7 @@ fn a_declined_script_is_listed_as_skipped() {
             rule: "skip_me".to_owned(),
             script: dir.path().join("s.lua"),
             reason: "skip_me declined".to_owned(),
+            kind: Skipped,
         }]
     );
 }

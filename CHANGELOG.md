@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Clone detection reads a string literal as one node whatever its text and escapes hold, so
+  copies differing only in a literal's line breaks are duplicates, and a long multi-line
+  literal no longer carries a block past the clone floor. `duplicate`, `near_duplicate` and
+  `reimplementation` counts move.
+- `cyclomatic` counts a Rust `match` of N arms as N-1 decisions whatever its last arm is, so
+  a match ending in `None =>` or a binding reads as one ending in `_ =>` does.
 - `empty_body` no longer reports a Rust function that takes no arguments and carries trait
   bounds, such as `fn assert_send_sync<T: Send + Sync>() {}`: the compiler checks the bounds.
 

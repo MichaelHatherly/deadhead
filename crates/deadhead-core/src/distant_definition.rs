@@ -140,12 +140,5 @@ pub fn cluster_distant_definition(
             });
         }
     }
-    scored_findings(
-        relational::DISTANT_DEFINITION,
-        scored,
-        reading.band,
-        reading.cut,
-        reading.min_files,
-        1,
-    )
+    scored_findings(relational::DISTANT_DEFINITION, scored, reading, 1)
 }

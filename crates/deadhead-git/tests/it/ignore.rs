@@ -30,6 +30,23 @@ fn walk(root: &Path) -> Vec<String> {
     names(root, &corpus.files)
 }
 
+/// The files a walk of `root.join(at)` collects once each `(path, rules)` ignore file and
+/// each source in `sources` is written under `root`.
+fn walk_after_writing(
+    root: &Path,
+    at: &str,
+    ignores: &[(&str, &str)],
+    sources: &[&str],
+) -> Vec<String> {
+    for (path, rules) in ignores {
+        write(&root.join(path), rules);
+    }
+    for path in sources {
+        write(&root.join(path), "x = 1\n");
+    }
+    walk(&root.join(at))
+}
+
 fn names(root: &Path, files: &[PathBuf]) -> Vec<String> {
     files
         .iter()
@@ -45,19 +62,23 @@ fn names(root: &Path, files: &[PathBuf]) -> Vec<String> {
 #[test]
 fn a_walk_leaves_out_what_gitignore_files_ignore() {
     let (_dir, root, _) = gitrepo();
-    write(
-        &root.join(".gitignore"),
-        "# build output\nbuild/\n*.gen.jl\n/top.jl\n",
+    let ignores = [
+        (".gitignore", "# build output\nbuild/\n*.gen.jl\n/top.jl\n"),
+        ("sub/.gitignore", "local.jl\n"),
+    ];
+    let sources = [
+        "s.jl",
+        "top.jl",
+        "build/b.jl",
+        "x.gen.jl",
+        "sub/local.jl",
+        "sub/top.jl",
+        "local.jl",
+    ];
+    assert_eq!(
+        walk_after_writing(&root, "", &ignores, &sources),
+        ["local.jl", "s.jl", "sub/top.jl"]
     );
-    write(&root.join("s.jl"), "x = 1\n");
-    write(&root.join("top.jl"), "x = 1\n");
-    write(&root.join("build/b.jl"), "x = 1\n");
-    write(&root.join("x.gen.jl"), "x = 1\n");
-    write(&root.join("sub/.gitignore"), "local.jl\n");
-    write(&root.join("sub/local.jl"), "x = 1\n");
-    write(&root.join("sub/top.jl"), "x = 1\n");
-    write(&root.join("local.jl"), "x = 1\n");
-    assert_eq!(walk(&root), ["local.jl", "s.jl", "sub/top.jl"]);
 }
 
 // Git never ignores a file its index tracks, whatever a `.gitignore` added later says.
@@ -75,15 +96,22 @@ fn a_tracked_file_an_ignore_pattern_matches_is_read() {
 #[test]
 fn a_walk_below_the_top_reads_the_ignore_rules_above_it() {
     let (_dir, top, _) = gitrepo();
-    write(&top.join(".git/info/exclude"), "scratch.jl\n");
-    write(&top.join(".gitignore"), "out/\n/src/pkg/anchored.jl\n");
-    write(&top.join("src/.gitignore"), "*.tmp.jl\n");
-    write(&top.join("src/pkg/a.jl"), "x = 1\n");
-    write(&top.join("src/pkg/anchored.jl"), "x = 1\n");
-    write(&top.join("src/pkg/out/o.jl"), "x = 1\n");
-    write(&top.join("src/pkg/scratch.jl"), "x = 1\n");
-    write(&top.join("src/pkg/x.tmp.jl"), "x = 1\n");
-    assert_eq!(walk(&top.join("src/pkg")), ["a.jl"]);
+    let ignores = [
+        (".git/info/exclude", "scratch.jl\n"),
+        (".gitignore", "out/\n/src/pkg/anchored.jl\n"),
+        ("src/.gitignore", "*.tmp.jl\n"),
+    ];
+    let sources = [
+        "src/pkg/a.jl",
+        "src/pkg/anchored.jl",
+        "src/pkg/out/o.jl",
+        "src/pkg/scratch.jl",
+        "src/pkg/x.tmp.jl",
+    ];
+    assert_eq!(
+        walk_after_writing(&top, "src/pkg", &ignores, &sources),
+        ["a.jl"]
+    );
 }
 
 #[test]

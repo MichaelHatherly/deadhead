@@ -15,8 +15,10 @@ a call, and each stays within one language.
 ## Exact clones
 
 deadhead hashes each subtree by its node types and ignores the text, so renaming a variable or
-changing a literal leaves the hash alone. Fragments that match this way are Type-2 clones in the
-clone-detection literature, and they are what copy-paste-then-rename produces.
+changing a literal leaves the hash alone. A string literal hashes and counts as one node
+whatever its text and escapes hold; an interpolation inside it is code and keeps its own
+shape. Fragments that match this way are Type-2 clones in the clone-detection literature, and
+they are what copy-paste-then-rename produces.
 
 The same mechanism works at two scales. A whole function can be the copy, or one block, an
 `if` body or a loop, copied between functions that otherwise differ. deadhead indexes every
@@ -62,7 +64,7 @@ the cluster's weakest pairwise similarity, in percent:
 
 ```console,excerpt
 $ deadhead check examples/clones
-examples/clones/invoices.py:11  parse_invoice_header  near_duplicate 86 (high) within one directory
+examples/clones/invoices.py:11  parse_invoice_header  near_duplicate 85 (high) within one directory
     also at examples/clones/quotes.py:11  parse_quote_header
 ```
 

@@ -4,7 +4,8 @@
 use std::path::Path;
 
 use deadhead_core::{
-    ConceptQuery, FileView, FlatTree, GrammarSource, LanguageProfile, QueryIndex, ScopesQuery,
+    ConceptQuery, FileView, FlatTree, GrammarSource, LanguageProfile, ParsedFile, QueryIndex,
+    ScopesQuery,
 };
 use deadhead_grammars::Registry;
 use deadhead_testkit::fixtures::fixtures;
@@ -34,7 +35,15 @@ impl Indexer {
     pub fn index(&mut self, source: &str) -> (FlatTree, QueryIndex) {
         let tree = self.parser.parse(source, None).unwrap();
         let flat = FlatTree::from_tree(&tree);
-        let index = QueryIndex::build(&tree, &flat, self.query, self.scopes, source);
+        let index = QueryIndex::build(
+            ParsedFile {
+                tree: &tree,
+                flat: &flat,
+                source,
+            },
+            self.query,
+            self.scopes,
+        );
         (flat, index)
     }
 }

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use deadhead_core::{
-    AnalyzeError, AnalyzeRequest, AnalyzeWarning, Band, BaseCorpus, ChangedRanges, Config,
-    ConfigChoice, ConfigSources, CorpusCx, Finding, Hosted, IgnoredPaths, MIN_RANK_SAMPLES,
+    Analysis, AnalyzeError, AnalyzeRequest, AnalyzeWarning, Band, BaseCorpus, ChangedRanges,
+    Config, ConfigChoice, ConfigSources, CorpusCx, Finding, Hosted, IgnoredPaths, MIN_RANK_SAMPLES,
     Measure, Overrides, PassReading, PassSite, Predicate, Repository, RepositoryError, Rule,
     RuleCx, RuleError, RuleKind, ScriptHost, ScriptPass, ScriptSpec, UnitScope, analyze,
     builtin_rules,
@@ -819,24 +819,29 @@ fn a_failing_scripted_pass_fails_the_scan() {
 // still accepted: the name is declared, so it is no typo.
 #[test]
 fn a_declined_scripted_pass_is_listed_as_skipped() {
-    let dir = TempDir::new().unwrap();
-    three_files(dir.path());
-    let config = script_config(
-        dir.path(),
+    let analysis = scan_declining_by_index(
         "[scripts.by_index]\nscript = \"lint/pass.lua\"\nstage = \"corpus\"\n",
     );
+    assert!(analysis.findings.iter().all(|f| f.metric != "by_index"));
+}
+
+/// Scans `three_files` under a config declaring `toml` with a host that declines every
+/// script, and asserts the scan skips `by_index` alone and warns once.
+fn scan_declining_by_index(toml: &str) -> Analysis {
+    let dir = TempDir::new().unwrap();
+    three_files(dir.path());
     let req = AnalyzeRequest {
-        config: ConfigChoice::Given(config),
+        config: ConfigChoice::Given(script_config(dir.path(), toml)),
         scripts: Some(&DecliningHost),
         ..request(&[dir.path()])
     };
     let analysis = analyze(&req, &TestGrammars::new()).unwrap();
-    assert!(analysis.findings.iter().all(|f| f.metric != "by_index"));
     let skipped = analysis.findings.skipped_scripts();
-    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped.len(), 1, "{toml}");
     assert_eq!(skipped[0].rule, "by_index");
     let warned: Vec<_> = analysis.warnings.iter().map(ToString::to_string).collect();
     assert_eq!(warned.len(), 1, "{warned:?}");
+    analysis
 }
 
 /// `err` followed by every error in its source chain, the way anyhow's `{:#}` prints it.
@@ -887,21 +892,5 @@ fn a_scan_error_names_its_cause_once_along_its_source_chain() {
 // accepted rather than warned about as a typo.
 #[test]
 fn a_directive_naming_a_declined_scripted_rule_is_no_typo() {
-    let dir = TempDir::new().unwrap();
-    three_files(dir.path());
-    let config = script_config(
-        dir.path(),
-        "[scripts.by_index]\nscript = \"lint/pass.lua\"\n",
-    );
-    let req = AnalyzeRequest {
-        config: ConfigChoice::Given(config),
-        scripts: Some(&DecliningHost),
-        ..request(&[dir.path()])
-    };
-    let analysis = analyze(&req, &TestGrammars::new()).unwrap();
-    let skipped = analysis.findings.skipped_scripts();
-    assert_eq!(skipped.len(), 1);
-    assert_eq!(skipped[0].rule, "by_index");
-    let warned: Vec<_> = analysis.warnings.iter().map(ToString::to_string).collect();
-    assert_eq!(warned.len(), 1, "{warned:?}");
+    scan_declining_by_index("[scripts.by_index]\nscript = \"lint/pass.lua\"\n");
 }

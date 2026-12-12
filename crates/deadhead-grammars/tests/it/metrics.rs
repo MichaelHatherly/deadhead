@@ -369,6 +369,35 @@ fn a_default_arm_is_no_decision() {
     assert_metric(Indexed::only_metric, cyclomatic, &defaults);
 }
 
+// A Rust match is exhaustive, so its last arm is the default however it is spelled: a match
+// scores as the `if let ... else` it replaces, and a binding catch-all as a `_`.
+#[test]
+fn an_exhaustive_rust_match_takes_its_last_arm_as_the_default() {
+    let cases = [
+        (
+            "rust",
+            "fn f(x: Option<u8>) -> u8 { match x { Some(v) => v, None => 0 } }\n",
+            2,
+        ),
+        (
+            "rust",
+            "fn f(x: Option<u8>) -> u8 { if let Some(v) = x { v } else { 0 } }\n",
+            2,
+        ),
+        (
+            "rust",
+            "fn f(x: u8) -> u8 { match x { 0 => 1, 1 => 2, n => n } }\n",
+            3,
+        ),
+        (
+            "rust",
+            "fn f(x: u8) -> u8 {\n    match x {\n        0 => 1,\n        // the rest\n        n => n,\n    }\n}\n",
+            2,
+        ),
+    ];
+    assert_metric(Indexed::only_metric, cyclomatic, &cases);
+}
+
 #[test]
 fn an_else_if_chain_reads_like_an_elif_chain() {
     // Python's flat `elif` is the reference: if(1) + elif(1) + elif(1) + nested if(1 + 1)

@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 use super::queries as Q;
-use deadhead_core::{FileView, FlatTree, QueryIndex};
+use deadhead_core::{FileView, FlatTree, ParsedFile, QueryIndex};
 
 pub const JULIA_QUERY: &str = include_str!("../../../../deadhead-grammars/queries/julia.scm");
 pub const JULIA_SCOPES: &str =
@@ -45,7 +45,15 @@ impl Grammar<'_> {
         let flat = FlatTree::from_tree(&tree);
         let query = Q::concept(&self.language, self.query);
         let scopes = self.scopes.map(|s| Q::scopes(&self.language, s));
-        let index = QueryIndex::build(&tree, &flat, query, scopes, source);
+        let index = QueryIndex::build(
+            ParsedFile {
+                tree: &tree,
+                flat: &flat,
+                source,
+            },
+            query,
+            scopes,
+        );
         Indexed {
             language: self.name,
             flat,

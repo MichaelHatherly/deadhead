@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use crate::chain_body;
+
 /// A module exporting `run`, which calls each of `calls`, around `defs`.
 pub fn modsrc(calls: &[&str], defs: &str) -> String {
     format!(
@@ -32,10 +34,5 @@ pub fn guards(name: &str, n: usize) -> String {
 /// A function whose body is `n` chained assignments. Two with different names are renamed
 /// clones; each statement adds 7 named nodes.
 pub fn chain(name: &str, n: usize) -> String {
-    let mut s = format!("function {name}({name}0)\n");
-    for i in 1..=n {
-        let _ = writeln!(s, "    {name}{i} = {name}{} + {i}", i - 1);
-    }
-    let _ = write!(s, "    return {name}{n}\nend\n");
-    s
+    format!("function {name}({name}0)\n{}end\n", chain_body(name, n))
 }

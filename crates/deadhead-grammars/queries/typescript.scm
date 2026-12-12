@@ -136,3 +136,6 @@
 (try_statement) @try
 
 [(return_statement) (break_statement) (continue_statement) (throw_statement)] @terminal
+
+; A string's literal text, which a clone reads as part of the one literal node.
+[(string_fragment) (escape_sequence)] @literal_text

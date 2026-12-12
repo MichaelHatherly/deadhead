@@ -13,7 +13,7 @@ use deadhead_grammars::Registry;
 use deadhead_lua::{LuaHost, Trust, TrustStore, Verdict, trust_store_path_in};
 use tempfile::TempDir;
 
-use crate::support::assert_contains;
+use deadhead_testkit::assert_contains;
 
 /// Flags every comment holding a to-do marker.
 const TODO_LUA: &str = r#"

@@ -392,8 +392,6 @@ pub fn cluster_divisible_packages(
         relational::DIVISIBLE_PACKAGE,
         scored,
         &directives_by_path(files, &paths),
-        reading.band,
-        reading.cut,
-        reading.min_files,
+        reading,
     )
 }

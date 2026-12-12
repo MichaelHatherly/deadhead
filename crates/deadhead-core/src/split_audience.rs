@@ -56,36 +56,42 @@ impl CorpusPass for SplitAudience {
     }
 }
 
-/// One audience group's representative definition, its first, labelled with the files that
-/// consume the group: the nearest [`AUDIENCE_CONSUMERS_MAX`] by path, and a count of the
-/// rest. `defs` maps each consumed definition to its consumer files, `paths` indexes files.
-pub fn audience_location(
-    file: &str,
-    group: &[usize],
-    defs: &BTreeMap<usize, BTreeSet<usize>>,
-    table: &SymbolTable,
-    paths: &[String],
-) -> Location {
-    let consumers: BTreeSet<usize> = group
-        .iter()
-        .filter_map(|di| defs.get(di))
-        .flatten()
-        .copied()
-        .collect();
-    let mut shown: Vec<String> = consumers
-        .iter()
-        .map(|&c| label_path(&paths[c], file))
-        .collect();
-    shown.sort();
-    if shown.len() > AUDIENCE_CONSUMERS_MAX {
-        let extra = shown.len() - AUDIENCE_CONSUMERS_MAX;
-        shown.truncate(AUDIENCE_CONSUMERS_MAX);
-        shown.push(format!("+{extra} more"));
-    }
-    let rep = &table.defs[group[0]];
-    Location {
-        label: format!("used by {}", shown.join(", ")),
-        ..Location::new(file, rep.line, rep.name.as_str())
+/// The file at `path` as its consumers see it: `defs` maps each of its consumed definitions,
+/// an index into `table.defs`, to the consumer files, which index `paths`.
+#[derive(Clone, Copy)]
+pub struct FileAudience<'a> {
+    pub path: &'a str,
+    pub defs: &'a BTreeMap<usize, BTreeSet<usize>>,
+    pub table: &'a SymbolTable,
+    pub paths: &'a [String],
+}
+
+impl FileAudience<'_> {
+    /// One audience group's representative definition, its first, labelled with the files
+    /// that consume the group: the nearest [`AUDIENCE_CONSUMERS_MAX`] by path, and a count of
+    /// the rest.
+    pub fn location(&self, group: &[usize]) -> Location {
+        let consumers: BTreeSet<usize> = group
+            .iter()
+            .filter_map(|di| self.defs.get(di))
+            .flatten()
+            .copied()
+            .collect();
+        let mut shown: Vec<String> = consumers
+            .iter()
+            .map(|&c| label_path(&self.paths[c], self.path))
+            .collect();
+        shown.sort();
+        if shown.len() > AUDIENCE_CONSUMERS_MAX {
+            let extra = shown.len() - AUDIENCE_CONSUMERS_MAX;
+            shown.truncate(AUDIENCE_CONSUMERS_MAX);
+            shown.push(format!("+{extra} more"));
+        }
+        let rep = &self.table.defs[group[0]];
+        Location {
+            label: format!("used by {}", shown.join(", ")),
+            ..Location::new(self.path, rep.line, rep.name.as_str())
+        }
     }
 }
 
@@ -163,10 +169,15 @@ pub fn cluster_split_audience(
         if audience.len() < MIN_SPLIT_CONSUMERS {
             continue;
         }
-        let path = paths[fi].as_str();
+        let audience = FileAudience {
+            path: paths[fi].as_str(),
+            defs,
+            table,
+            paths: &paths,
+        };
         let locations: Vec<Location> = audience_components(defs, table, 1)
             .iter()
-            .map(|g| audience_location(path, g, defs, table, &paths))
+            .map(|g| audience.location(g))
             .collect();
         scored.push(Scored {
             directives: &f.suppressions().directives,
@@ -177,9 +188,7 @@ pub fn cluster_split_audience(
     scored_findings(
         relational::SPLIT_AUDIENCE,
         scored,
-        reading.band,
-        reading.cut,
-        reading.min_files,
+        reading,
         MIN_SPLIT_GROUPS,
     )
 }

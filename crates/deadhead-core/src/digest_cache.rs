@@ -36,7 +36,7 @@ use pack::{
 
 /// The record layout of a digest entry. Bump it with any change to what [`encode_digest`]
 /// writes, which the deadhead version alone would miss between releases.
-pub const DIGEST_FORMAT: u32 = 6;
+pub const DIGEST_FORMAT: u32 = 7;
 
 /// The first bytes of every digest record.
 pub const DIGEST_MAGIC: &[u8; 8] = b"DHEAD_DG";

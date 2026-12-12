@@ -47,6 +47,16 @@ fn assert_both_readers_point_at(definition: &str, reference: &str, target: &str)
     assert_edges(&src, &[("one", target, 1), ("two", target, 1)]);
 }
 
+/// Asserts `source`, parsed by `parse`, splits into the `ha` and `hb` concerns: each
+/// helper with its two callers.
+fn assert_splits_into_two_concerns(parse: fn(&str) -> Indexed, source: &str) {
+    assert_eq!(
+        parse(source).components(COHESION_UBIQUITY),
+        names(&[&["ha", "a1", "a2"], &["hb", "b1", "b2"]]),
+        "{source}"
+    );
+}
+
 fn names(groups: &[&[&str]]) -> Vec<Vec<String>> {
     groups
         .iter()
@@ -82,23 +92,17 @@ fn a_units_references_to_itself_draw_no_reference_edge() {
 
 #[test]
 fn binding_groups_split_a_file_into_independent_concerns_julia() {
-    let i = julia(
+    assert_splits_into_two_concerns(
+        julia,
         "ha(x) = x + 1\na1(p) = ha(p)\na2(p) = ha(p) + 1\nhb(y) = y * 2\nb1(q) = hb(q)\nb2(q) = hb(q) + 1\n",
-    );
-    assert_eq!(
-        i.components(COHESION_UBIQUITY),
-        names(&[&["ha", "a1", "a2"], &["hb", "b1", "b2"]])
     );
 }
 
 #[test]
 fn binding_groups_split_a_file_into_independent_concerns_python() {
-    let i = python(
+    assert_splits_into_two_concerns(
+        python,
         "def ha(x):\n    return x + 1\ndef a1(p):\n    return ha(p)\ndef a2(p):\n    return ha(p) + 1\ndef hb(y):\n    return y * 2\ndef b1(q):\n    return hb(q)\ndef b2(q):\n    return hb(q) + 1\n",
-    );
-    assert_eq!(
-        i.components(COHESION_UBIQUITY),
-        names(&[&["ha", "a1", "a2"], &["hb", "b1", "b2"]])
     );
 }
 

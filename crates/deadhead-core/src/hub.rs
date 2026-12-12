@@ -14,7 +14,7 @@ use crate::placement::{Reading, file_paths};
 use crate::report::{Finding, Location};
 use crate::rules::relational;
 use crate::scoring::{Ranked, Scored, scored_findings};
-use crate::split_audience::{audience_components, audience_location};
+use crate::split_audience::{FileAudience, audience_components};
 
 /// How many consumer files a group of definitions must reach between them to read as an
 /// audience worth splitting off. The hub's own floor, since a split proposed to a reader is
@@ -58,13 +58,18 @@ pub fn cluster_hub(cx: &CorpusCx<'_>, reading: &Reading) -> Ranked {
     let scored = crossing_scores(fg)
         .into_iter()
         .map(|(node, value)| {
-            let path = paths[node].as_str();
-            let defs = &linkage.consumers[node];
-            let mut locations = vec![Location::new(path, fg.first_line[node], "")];
-            let reps: Vec<Location> = audience_components(defs, table, MIN_AUDIENCE_CONSUMERS)
-                .iter()
-                .map(|group| audience_location(path, group, defs, table, &paths))
-                .collect();
+            let audience = FileAudience {
+                path: paths[node].as_str(),
+                defs: &linkage.consumers[node],
+                table,
+                paths: &paths,
+            };
+            let mut locations = vec![Location::new(audience.path, fg.first_line[node], "")];
+            let reps: Vec<Location> =
+                audience_components(audience.defs, table, MIN_AUDIENCE_CONSUMERS)
+                    .iter()
+                    .map(|group| audience.location(group))
+                    .collect();
             if reps.len() > 1 {
                 locations.extend(reps);
             }
@@ -75,14 +80,7 @@ pub fn cluster_hub(cx: &CorpusCx<'_>, reading: &Reading) -> Ranked {
             }
         })
         .collect();
-    scored_findings(
-        relational::HUB,
-        scored,
-        reading.band,
-        reading.cut,
-        reading.min_files,
-        0,
-    )
+    scored_findings(relational::HUB, scored, reading, 0)
 }
 
 /// Each file that crosses at all, as `(node, min(fan_in, fan_out))` in node order. A file

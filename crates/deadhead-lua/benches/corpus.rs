@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use deadhead_core::{
-    CompiledLanguage, Config, CorpusCx, FileDigest, GrammarSource, builtin_rules, digest_file,
+    CompiledLanguage, Config, CorpusCx, FileDigest, GrammarSource, ScanRules, builtin_rules,
+    digest_file,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::{LuaHost, Script, call_corpus};
@@ -90,7 +91,8 @@ fn digests(registry: &Registry, paths: &[PathBuf]) -> Vec<FileDigest> {
                 .find(|(n, _)| n.as_str() == name)
                 .expect("compiled above");
             let bytes = std::fs::read(path).expect("corpus file is readable");
-            digest_file(language, &rules, &[], path, &bytes, 0).expect("corpus file digests")
+            digest_file(language, ScanRules::measuring(&rules), path, &bytes)
+                .expect("corpus file digests")
         })
         .collect()
 }

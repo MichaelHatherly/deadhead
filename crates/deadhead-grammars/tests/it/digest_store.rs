@@ -6,7 +6,7 @@ use crate::support;
 use std::path::Path;
 
 use deadhead_core::{
-    CompiledLanguage, FileDigest, GrammarSource, NodeId, StoredSource, builtin_rules,
+    CompiledLanguage, FileDigest, GrammarSource, NodeId, ScanRules, StoredSource, builtin_rules,
     decode_digest, digest_file, encode_digest,
 };
 use deadhead_grammars::Registry;
@@ -50,7 +50,16 @@ fn every_fixture_digest_reads_back_unchanged() {
         let language = CompiledLanguage::new(profile.clone()).unwrap();
         for path in fixtures(profile) {
             let bytes = std::fs::read(&path).unwrap();
-            let digest = digest_file(&language, &rules, &[], &path, &bytes, 7).unwrap();
+            let digest = digest_file(
+                &language,
+                ScanRules {
+                    config: 7,
+                    ..ScanRules::measuring(&rules)
+                },
+                &path,
+                &bytes,
+            )
+            .unwrap();
             let stored = encode_digest(&digest);
             let file = StoredSource {
                 path: moved,
@@ -75,7 +84,13 @@ fn a_directive_warning_names_the_path_read_back_under() {
     let language = CompiledLanguage::new(registry.language("julia").unwrap().clone()).unwrap();
     let rules = builtin_rules(LuaHost::builtin()).unwrap();
     let source = b"# deadhead-ignore: no_such_metric\nf(x) = x\n";
-    let digest = digest_file(&language, &rules, &[], Path::new("a.jl"), source, 0).unwrap();
+    let digest = digest_file(
+        &language,
+        ScanRules::measuring(&rules),
+        Path::new("a.jl"),
+        source,
+    )
+    .unwrap();
     assert_eq!(digest.suppressions().warnings[0].file, "a.jl");
     let stored = encode_digest(&digest);
     let file = StoredSource {
@@ -100,11 +115,9 @@ fn truncated_bytes_fail_to_decode() {
     let source = b"def f(x):\n    if x:\n        return 1\n    return 2\n";
     let digest = digest_file(
         &language,
-        &builtin_rules(LuaHost::builtin()).unwrap(),
-        &[],
+        ScanRules::measuring(&builtin_rules(LuaHost::builtin()).unwrap()),
         Path::new("a.py"),
         source,
-        0,
     )
     .unwrap();
     let stored = encode_digest(&digest);

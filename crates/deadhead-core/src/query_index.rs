@@ -9,12 +9,10 @@ use std::ops::Index;
 use fixedbitset::FixedBitSet;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tracing::info_span;
-use tree_sitter::{
-    Language, Query, QueryCapture, QueryCursor, QueryPredicate, StreamingIterator, Tree,
-};
+use tree_sitter::{Language, Query, QueryCapture, QueryCursor, QueryPredicate, StreamingIterator};
 
 use crate::bindings::{ScopeCaptures, ScopesQuery};
-use crate::flat_tree::{FlatTree, NodeId};
+use crate::flat_tree::{FlatTree, NodeId, ParsedFile};
 use crate::patterns::PatternIndex;
 use crate::predicates::compile_query;
 
@@ -98,6 +96,9 @@ concept_names! {
     // handler names.
     CatchName => "catch_name",
     Comment => "comment",
+    // The literal text inside a string: its content and escapes, never an interpolation. A
+    // clone's hash and size leave it out, so a literal's value drops out of the clone.
+    LiteralText => "literal_text",
     Name => "name",
     TrivialBody => "trivial_body",
     Return => "return",
@@ -370,63 +371,53 @@ pub struct QueryIndex {
 }
 
 impl QueryIndex {
-    /// Runs `query` once over `tree`, whose flattening is `flat` and whose text is
-    /// `source`. `@function` captures become units; every other capture files its node
-    /// under its concept. Top-level code between definitions then becomes units too. With
-    /// a `scopes` query, a second pass binds each reference to its in-file definition.
-    pub fn build(
-        tree: &Tree,
-        flat: &FlatTree,
-        query: &ConceptQuery,
-        scopes: Option<&ScopesQuery>,
-        source: &str,
-    ) -> Self {
-        Self::build_with(tree, flat, query, scopes, source, true)
+    /// Runs `query` once over `file`. `@function` captures become units; every other capture
+    /// files its node under its concept. Top-level code between definitions then becomes
+    /// units too. With a `scopes` query, a second pass binds each reference to its in-file
+    /// definition.
+    pub fn build(file: ParsedFile<'_>, query: &ConceptQuery, scopes: Option<&ScopesQuery>) -> Self {
+        Self::build_with(file, query, scopes, true)
     }
 
     /// [`Self::build`] without the binding pass: the scopes query's captures are kept, so
     /// definitions and scope regions read as usual, but no reference is resolved. For a
     /// file that is read and never scored, whose definitions matter and references do not.
     pub fn build_unbound(
-        tree: &Tree,
-        flat: &FlatTree,
+        file: ParsedFile<'_>,
         query: &ConceptQuery,
         scopes: Option<&ScopesQuery>,
-        source: &str,
     ) -> Self {
-        Self::build_with(tree, flat, query, scopes, source, false)
+        Self::build_with(file, query, scopes, false)
     }
 
     fn build_with(
-        tree: &Tree,
-        flat: &FlatTree,
+        file: ParsedFile<'_>,
         query: &ConceptQuery,
         scopes: Option<&ScopesQuery>,
-        source: &str,
         bindings: bool,
     ) -> Self {
         let mut tags = ConceptTags::default();
         let mut cursor = QueryCursor::new();
-        let mut matches = cursor.matches(&query.query, tree.root_node(), source.as_bytes());
+        let mut matches =
+            cursor.matches(&query.query, file.tree.root_node(), file.source.as_bytes());
         while let Some(m) = matches.next() {
-            tags.add(m.captures(), &query.slots, flat);
+            tags.add(m.captures(), &query.slots, file.flat);
         }
-        let scopes = scopes.map(|q| ScopeCaptures::collect(tree, flat, q, source));
-        Self::from_captures(flat, tags, scopes, bindings, source)
+        let scopes = scopes.map(|q| ScopeCaptures::collect(file, q));
+        Self::from_captures(file, tags, scopes, bindings)
     }
 
-    /// The index of the tree flattened as `flat`, whose text is `source`, from what its
-    /// concept query tagged and, for a language with a scopes query, what that captured.
-    /// `@function` captures become units; every other capture files its node under its
-    /// concept. Top-level code between definitions then becomes units too. With `bindings`,
-    /// each reference is bound to its in-file definition.
+    /// The index of `file` from what its concept query tagged and, for a language with a
+    /// scopes query, what that captured. `@function` captures become units; every other
+    /// capture files its node under its concept. Top-level code between definitions then
+    /// becomes units too. With `bindings`, each reference is bound to its in-file definition.
     pub(crate) fn from_captures(
-        flat: &FlatTree,
+        file: ParsedFile<'_>,
         tags: ConceptTags,
         scopes: Option<ScopeCaptures>,
         bindings: bool,
-        source: &str,
     ) -> Self {
+        let (flat, source) = (file.flat, file.source);
         let n = flat.node_count();
         let ConceptTags {
             tagged,

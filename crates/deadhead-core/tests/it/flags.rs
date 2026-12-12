@@ -52,90 +52,93 @@ impl Indexed {
     }
 }
 
-fn jl(flag: Flag, source: &str) -> usize {
-    julia(source).hits(flag)
-}
-
-fn py(flag: Flag, source: &str) -> usize {
-    python(source).hits(flag)
+/// Asserts `flag` hits each `(source, count)` case `count` times, parsing it with `parse`.
+fn assert_hits(parse: fn(&str) -> Indexed, flag: Flag, cases: &[(&str, usize)]) {
+    for &(src, want) in cases {
+        assert_eq!(parse(src).hits(flag), want, "{src}");
+    }
 }
 
 #[test]
 fn empty_catches_julia() {
-    assert_eq!(jl(empty_catches, "try\n    f()\ncatch\nend\n"), 1);
-    // An exception variable but no body still swallows the error.
-    assert_eq!(jl(empty_catches, "try\n    f()\ncatch e\nend\n"), 1);
-    assert_eq!(
-        jl(empty_catches, "try\n    f()\ncatch e\n    h(e)\nend\n"),
-        0
+    assert_hits(
+        julia,
+        empty_catches,
+        &[
+            ("try\n    f()\ncatch\nend\n", 1),
+            // An exception variable but no body still swallows the error.
+            ("try\n    f()\ncatch e\nend\n", 1),
+            ("try\n    f()\ncatch e\n    h(e)\nend\n", 0),
+        ],
     );
 }
 
 #[test]
 fn identical_operands_julia() {
-    let flag = |src| jl(identical_operands, src);
-    // Equal operands almost always mean a mistake.
-    assert_eq!(flag("f(x) = x == x"), 1);
-    assert_eq!(flag("f(a) = a && a"), 1);
-    assert_eq!(flag("f(x) = x < x"), 1);
-
-    // Different operands are fine; the outer comparison fires once, the inner sums do not.
-    assert_eq!(flag("f(x, y) = x == y"), 0);
-    assert_eq!(flag("f(a, b) = (a + b) == (a + b)"), 1);
-
-    // Doubling and the `x != x` NaN check are ordinary.
-    assert_eq!(flag("f(x) = x + x"), 0);
-    assert_eq!(flag("f(x) = x != x"), 0);
-
-    // `=>` pairs an identity entry in a canonicalisation table.
-    assert_eq!(flag("f() = Dict(\"Accept\" => \"Accept\")"), 0);
-    assert_eq!(flag("f() = (:a => :a)"), 0);
+    assert_hits(
+        julia,
+        identical_operands,
+        &[
+            // Equal operands almost always mean a mistake.
+            ("f(x) = x == x", 1),
+            ("f(a) = a && a", 1),
+            ("f(x) = x < x", 1),
+            // Different operands are fine; the outer comparison fires once, the inner sums do not.
+            ("f(x, y) = x == y", 0),
+            ("f(a, b) = (a + b) == (a + b)", 1),
+            // Doubling and the `x != x` NaN check are ordinary.
+            ("f(x) = x + x", 0),
+            ("f(x) = x != x", 0),
+            // `=>` pairs an identity entry in a canonicalisation table.
+            ("f() = Dict(\"Accept\" => \"Accept\")", 0),
+            ("f() = (:a => :a)", 0),
+        ],
+    );
 }
 
 #[test]
 fn identical_operands_tolerate_reformatting_but_not_renaming() {
-    assert_eq!(jl(identical_operands, "f(a, b) = (a +  b) == (a+b)"), 0);
-    assert_eq!(
-        jl(identical_operands, "f(a, b) = (a +  b) == (a + \n b)"),
-        1
+    assert_hits(
+        julia,
+        identical_operands,
+        &[
+            ("f(a, b) = (a +  b) == (a+b)", 0),
+            ("f(a, b) = (a +  b) == (a + \n b)", 1),
+        ],
     );
 }
 
 #[test]
 fn duplicate_branches_julia() {
-    let flag = |src| jl(duplicate_branches, src);
-    // Every arm runs the same code, so the condition decides nothing.
-    assert_eq!(flag("if c\n    a()\nelse\n    a()\nend\n"), 1);
-    assert_eq!(
-        flag("if c\n    a()\nelseif d\n    a()\nelse\n    a()\nend\n"),
-        1
-    );
-
-    // Distinct arms are the normal case; a single arm has nothing to compare.
-    assert_eq!(flag("if c\n    a()\nelse\n    b()\nend\n"), 0);
-    assert_eq!(flag("if c\n    a()\nend\n"), 0);
-    assert_eq!(
-        flag("if c\n    a()\nelseif d\n    b()\nelse\n    a()\nend\n"),
-        0
+    assert_hits(
+        julia,
+        duplicate_branches,
+        &[
+            // Every arm runs the same code, so the condition decides nothing.
+            ("if c\n    a()\nelse\n    a()\nend\n", 1),
+            ("if c\n    a()\nelseif d\n    a()\nelse\n    a()\nend\n", 1),
+            // Distinct arms are the normal case; a single arm has nothing to compare.
+            ("if c\n    a()\nelse\n    b()\nend\n", 0),
+            ("if c\n    a()\nend\n", 0),
+            ("if c\n    a()\nelseif d\n    b()\nelse\n    a()\nend\n", 0),
+        ],
     );
 }
 
 #[test]
 fn unreachable_statements_julia() {
-    let flag = |src| jl(unreachable_statements, src);
-    // Code after an unconditional return never runs.
-    assert_eq!(flag("function f()\n    return 1\n    g()\nend\n"), 1);
-    // One finding per block, anchored on the first dead statement.
-    assert_eq!(
-        flag("function f()\n    return 1\n    g()\n    h()\nend\n"),
-        1
-    );
-
-    assert_eq!(flag("function f()\n    return 1\nend\n"), 0);
-    // A conditional return leaves the following code reachable.
-    assert_eq!(
-        flag("function f(x)\n    x > 0 && return 1\n    g()\nend\n"),
-        0
+    assert_hits(
+        julia,
+        unreachable_statements,
+        &[
+            // Code after an unconditional return never runs.
+            ("function f()\n    return 1\n    g()\nend\n", 1),
+            // One finding per block, anchored on the first dead statement.
+            ("function f()\n    return 1\n    g()\n    h()\nend\n", 1),
+            ("function f()\n    return 1\nend\n", 0),
+            // A conditional return leaves the following code reachable.
+            ("function f(x)\n    x > 0 && return 1\n    g()\nend\n", 0),
+        ],
     );
 }
 
@@ -148,72 +151,80 @@ fn unreachable_statements_anchor_on_the_first_dead_statement() {
 
 #[test]
 fn redundant_logic_python() {
-    assert_eq!(py(identical_operands, "x = a == a"), 1);
-    assert_eq!(py(identical_operands, "x = a + a"), 0);
-    // A chained comparison is one n-ary node, not a binary pair.
-    assert_eq!(py(identical_operands, "x = a == b == a"), 0);
-    assert_eq!(py(identical_operands, "x = lo <= x <= lo"), 0);
-
-    assert_eq!(
-        py(duplicate_branches, "if c:\n    a()\nelse:\n    a()\n"),
-        1
+    assert_hits(
+        python,
+        identical_operands,
+        &[
+            ("x = a == a", 1),
+            ("x = a + a", 0),
+            // A chained comparison is one n-ary node, not a binary pair.
+            ("x = a == b == a", 0),
+            ("x = lo <= x <= lo", 0),
+        ],
     );
-    assert_eq!(
-        py(duplicate_branches, "if c:\n    a()\nelse:\n    b()\n"),
-        0
+    assert_hits(
+        python,
+        duplicate_branches,
+        &[
+            ("if c:\n    a()\nelse:\n    a()\n", 1),
+            ("if c:\n    a()\nelse:\n    b()\n", 0),
+        ],
     );
-
-    assert_eq!(
-        py(unreachable_statements, "def f():\n    return 1\n    g()\n"),
-        1
+    assert_hits(
+        python,
+        unreachable_statements,
+        &[("def f():\n    return 1\n    g()\n", 1)],
     );
 }
 
 #[test]
 fn stub_markers_julia() {
-    assert_eq!(
-        jl(
-            stub_markers,
-            "function f()\n    # TODO: implement\n    1\nend\n"
-        ),
-        1
-    );
-    assert_eq!(jl(stub_markers, "# FIXME later\nx = 1\n"), 1);
-    assert_eq!(
-        jl(
-            stub_markers,
-            "function f()\n    # ordinary note\n    1\nend\n"
-        ),
-        0
+    assert_hits(
+        julia,
+        stub_markers,
+        &[
+            ("function f()\n    # TODO: implement\n    1\nend\n", 1),
+            ("# FIXME later\nx = 1\n", 1),
+            ("function f()\n    # ordinary note\n    1\nend\n", 0),
+        ],
     );
 }
 
 #[test]
 fn stub_markers_match_whole_words_in_any_case() {
-    for (src, want) in [
-        ("# todo: later\nx = 1\n", 1),
-        ("# hack_around and TODOS\nx = 1\n", 0),
-        ("# (XXX)\nx = 1\n", 1),
-    ] {
-        assert_eq!(jl(stub_markers, src), want, "{src}");
-    }
+    assert_hits(
+        julia,
+        stub_markers,
+        &[
+            ("# todo: later\nx = 1\n", 1),
+            ("# hack_around and TODOS\nx = 1\n", 0),
+            ("# (XXX)\nx = 1\n", 1),
+        ],
+    );
 }
 
 // A word boundary is read by Unicode: a letter in any script continues the word, and
 // punctuation outside ASCII ends it.
 #[test]
 fn stub_markers_read_word_boundaries_past_ascii() {
-    assert_eq!(jl(stub_markers, "# TODO修复\nx = 1\n"), 0);
-    assert_eq!(jl(stub_markers, "# éTODO\nx = 1\n"), 0);
-    assert_eq!(jl(stub_markers, "# TODO：修复\nx = 1\n"), 1);
-    assert_eq!(jl(stub_markers, "# «FIXME»\nx = 1\n"), 1);
+    assert_hits(
+        julia,
+        stub_markers,
+        &[
+            ("# TODO修复\nx = 1\n", 0),
+            ("# éTODO\nx = 1\n", 0),
+            ("# TODO：修复\nx = 1\n", 1),
+            ("# «FIXME»\nx = 1\n", 1),
+        ],
+    );
 }
 
 #[test]
 fn stub_markers_python() {
-    assert_eq!(
-        py(stub_markers, "def s():\n    # TODO: x\n    return 1\n"),
-        1
+    assert_hits(
+        python,
+        stub_markers,
+        &[("def s():\n    # TODO: x\n    return 1\n", 1)],
     );
 }
 
@@ -240,67 +251,66 @@ fn empty_body_python() {
 
 #[test]
 fn empty_catches_python() {
-    assert_eq!(py(empty_catches, "try:\n    f()\nexcept:\n    pass\n"), 1);
-    assert_eq!(
-        py(
-            empty_catches,
-            "try:\n    f()\nexcept Exception as e:\n    h(e)\n"
-        ),
-        0
+    assert_hits(
+        python,
+        empty_catches,
+        &[
+            ("try:\n    f()\nexcept:\n    pass\n", 1),
+            ("try:\n    f()\nexcept Exception as e:\n    h(e)\n", 0),
+        ],
     );
 }
 
 #[test]
 fn unused_parameters_julia() {
-    let unused = |src| jl(unused_parameters, src);
-    // A parameter no expression in the body references is dead weight.
-    assert_eq!(unused("function f(x, y)\n    return x\nend\n"), 1);
-    assert_eq!(unused("function f(x, y)\n    return x + y\nend\n"), 0);
-    assert_eq!(unused("f(x, y) = x\n"), 1);
-    assert_eq!(unused("f(x, y) = x + y\n"), 0);
-
-    // A typed parameter is matched by its name; a dispatch-only one has no name.
-    assert_eq!(unused("function f(x::Int, y::Int)\n    return x\nend\n"), 1);
-    assert_eq!(unused("f(x, ::Int) = x\n"), 0);
-
-    // Keyword, default and slurp parameters count like any other.
-    assert_eq!(
-        unused("function f(x; verbose = false)\n    return x\nend\n"),
-        1
+    assert_hits(
+        julia,
+        unused_parameters,
+        &[
+            // A parameter no expression in the body references is dead weight.
+            ("function f(x, y)\n    return x\nend\n", 1),
+            ("function f(x, y)\n    return x + y\nend\n", 0),
+            ("f(x, y) = x\n", 1),
+            ("f(x, y) = x + y\n", 0),
+            // A typed parameter is matched by its name; a dispatch-only one has no name.
+            ("function f(x::Int, y::Int)\n    return x\nend\n", 1),
+            ("f(x, ::Int) = x\n", 0),
+            // Keyword, default and slurp parameters count like any other.
+            ("function f(x; verbose = false)\n    return x\nend\n", 1),
+            ("function f(x, y = 1)\n    return x\nend\n", 1),
+            ("function f(x, rest...)\n    return x\nend\n", 1),
+            // A leading underscore is the deliberate-unused convention.
+            ("function f(x, _unused)\n    return x\nend\n", 0),
+            // A use inside a nested closure is a use.
+            ("function f(x)\n    return () -> x + 1\nend\n", 0),
+            // An arrow closure is not a unit; a nested short-form def is, with its own parameters.
+            ("function f(a)\n    g = (b) -> 1\n    return g(a)\nend\n", 0),
+            (
+                "function f(a)\n    helper(b) = 1\n    return helper(a)\nend\n",
+                1,
+            ),
+            (
+                "function f(a)\n    helper(b) = b + 1\n    return helper(a)\nend\n",
+                0,
+            ),
+            // Empty and bodyless functions are already the empty_body finding.
+            ("function f(x) end\n", 0),
+            ("function f end\n", 0),
+        ],
     );
-    assert_eq!(unused("function f(x, y = 1)\n    return x\nend\n"), 1);
-    assert_eq!(unused("function f(x, rest...)\n    return x\nend\n"), 1);
-
-    // A leading underscore is the deliberate-unused convention.
-    assert_eq!(unused("function f(x, _unused)\n    return x\nend\n"), 0);
-
-    // A use inside a nested closure is a use.
-    assert_eq!(unused("function f(x)\n    return () -> x + 1\nend\n"), 0);
-
-    // An arrow closure is not a unit; a nested short-form def is, with its own parameters.
-    assert_eq!(
-        unused("function f(a)\n    g = (b) -> 1\n    return g(a)\nend\n"),
-        0
-    );
-    assert_eq!(
-        unused("function f(a)\n    helper(b) = 1\n    return helper(a)\nend\n"),
-        1
-    );
-    assert_eq!(
-        unused("function f(a)\n    helper(b) = b + 1\n    return helper(a)\nend\n"),
-        0
-    );
-
-    // Empty and bodyless functions are already the empty_body finding.
-    assert_eq!(unused("function f(x) end\n"), 0);
-    assert_eq!(unused("function f end\n"), 0);
 }
 
 #[test]
 fn unused_parameters_python() {
-    assert_eq!(py(unused_parameters, "def f(a, b):\n    return a\n"), 1);
-    assert_eq!(py(unused_parameters, "def f(a, b):\n    return a + b\n"), 0);
-    assert_eq!(py(unused_parameters, "def f(a, b=1):\n    return a\n"), 1);
+    assert_hits(
+        python,
+        unused_parameters,
+        &[
+            ("def f(a, b):\n    return a\n", 1),
+            ("def f(a, b):\n    return a + b\n", 0),
+            ("def f(a, b=1):\n    return a\n", 1),
+        ],
+    );
 }
 
 #[test]
@@ -321,175 +331,187 @@ fn unused_parameters_need_a_scopes_query() {
 // A local nothing reads is a leftover.
 #[test]
 fn unused_locals_flag_a_local_nothing_reads_julia() {
-    let unused = |src| jl(unused_locals, src);
-    assert_eq!(
-        unused("function f()\n    x = 1\n    y = 2\n    return x\nend\n"),
-        1
+    assert_hits(
+        julia,
+        unused_locals,
+        &[
+            ("function f()\n    x = 1\n    y = 2\n    return x\nend\n", 1),
+            ("function f()\n    x = 1\n    return x\nend\n", 0),
+        ],
     );
-    assert_eq!(unused("function f()\n    x = 1\n    return x\nend\n"), 0);
 }
 
 // Reassignment is one variable, flagged once when never read.
 #[test]
 fn unused_locals_read_a_reassignment_as_one_variable_julia() {
-    let unused = |src| jl(unused_locals, src);
-    assert_eq!(
-        unused("function f()\n    x = 1\n    x = 2\n    return 3\nend\n"),
-        1
-    );
-    assert_eq!(
-        unused("function f()\n    x = 1\n    x = 2\n    return x\nend\n"),
-        0
+    assert_hits(
+        julia,
+        unused_locals,
+        &[
+            ("function f()\n    x = 1\n    x = 2\n    return 3\nend\n", 1),
+            ("function f()\n    x = 1\n    x = 2\n    return x\nend\n", 0),
+        ],
     );
 }
 
 // An unused loop binding is flagged; the underscore convention escapes.
 #[test]
 fn unused_locals_flag_a_loop_binding_but_not_an_underscore_julia() {
-    let unused = |src| jl(unused_locals, src);
-    assert_eq!(
-        unused("function f(n)\n    for i in 1:n\n        g()\n    end\n    return n\nend\n"),
-        1
-    );
-    assert_eq!(
-        unused("function f(n)\n    for _ in 1:n\n        g()\n    end\n    return n\nend\n"),
-        0
-    );
-    assert_eq!(
-        unused("function f()\n    _tmp = g()\n    return 1\nend\n"),
-        0
+    assert_hits(
+        julia,
+        unused_locals,
+        &[
+            (
+                "function f(n)\n    for i in 1:n\n        g()\n    end\n    return n\nend\n",
+                1,
+            ),
+            (
+                "function f(n)\n    for _ in 1:n\n        g()\n    end\n    return n\nend\n",
+                0,
+            ),
+            ("function f()\n    _tmp = g()\n    return 1\nend\n", 0),
+        ],
     );
 }
 
 // A top-level binding belongs to `unreferenced`, not here.
 #[test]
 fn unused_locals_leave_a_top_level_binding_out_julia() {
-    assert_eq!(jl(unused_locals, "x = 1\n"), 0);
+    assert_hits(julia, unused_locals, &[("x = 1\n", 0)]);
 }
 
 // Assignment-shaped non-bindings never flag: a keyword argument, a NamedTuple field.
 #[test]
 fn unused_locals_skip_assignment_shaped_non_bindings_julia() {
-    let unused = |src| jl(unused_locals, src);
-    assert_eq!(
-        unused("function f(xs)\n    sort!(xs; by = abs)\n    return xs\nend\n"),
-        0
-    );
-    assert_eq!(
-        unused("function f()\n    return (added = true, cur = 1)\nend\n"),
-        0
+    assert_hits(
+        julia,
+        unused_locals,
+        &[
+            (
+                "function f(xs)\n    sort!(xs; by = abs)\n    return xs\nend\n",
+                0,
+            ),
+            ("function f()\n    return (added = true, cur = 1)\nend\n", 0),
+        ],
     );
 }
 
 // Rebinding an enclosing local from a nested scope is the same variable.
 #[test]
 fn unused_locals_read_a_nested_rebinding_as_the_same_variable_julia() {
-    assert_eq!(
-        jl(
-            unused_locals,
-            "function f(xs)\n    best = 0\n    for x in xs\n        best = x\n    end\n    return best\nend\n"
-        ),
-        0
+    assert_hits(
+        julia,
+        unused_locals,
+        &[(
+            "function f(xs)\n    best = 0\n    for x in xs\n        best = x\n    end\n    return best\nend\n",
+            0,
+        )],
     );
 }
 
 #[test]
 fn unused_locals_python() {
-    assert_eq!(py(unused_locals, "def f():\n    x = 1\n    return 2\n"), 1);
-    assert_eq!(py(unused_locals, "def f():\n    x = 1\n    return x\n"), 0);
+    assert_hits(
+        python,
+        unused_locals,
+        &[
+            ("def f():\n    x = 1\n    return 2\n", 1),
+            ("def f():\n    x = 1\n    return x\n", 0),
+        ],
+    );
 }
 
 #[test]
 fn broad_catches_python_and_julia() {
-    let broad = |src| py(broad_catches, src);
-    // Only handlers that swallow interrupts and exits, not the merely-wide tier.
-    assert_eq!(broad("try:\n    f()\nexcept:\n    pass\n"), 1);
-    assert_eq!(broad("try:\n    f()\nexcept BaseException:\n    pass\n"), 1);
-    assert_eq!(broad("try:\n    f()\nexcept Exception:\n    pass\n"), 0);
-    assert_eq!(broad("try:\n    f()\nexcept ValueError:\n    pass\n"), 0);
-    assert_eq!(
-        broad("try:\n    f()\nexcept BaseException as e:\n    log(e)\n"),
-        1
+    assert_hits(
+        python,
+        broad_catches,
+        &[
+            // Only handlers that swallow interrupts and exits, not the merely-wide tier.
+            ("try:\n    f()\nexcept:\n    pass\n", 1),
+            ("try:\n    f()\nexcept BaseException:\n    pass\n", 1),
+            ("try:\n    f()\nexcept Exception:\n    pass\n", 0),
+            ("try:\n    f()\nexcept ValueError:\n    pass\n", 0),
+            ("try:\n    f()\nexcept BaseException as e:\n    log(e)\n", 1),
+        ],
     );
     // An untyped catch is the language's only form, not a choice.
-    assert_eq!(
-        jl(
-            broad_catches,
-            "function f()\n    try\n        g()\n    catch e\n    end\nend\n"
-        ),
-        0
+    assert_hits(
+        julia,
+        broad_catches,
+        &[(
+            "function f()\n    try\n        g()\n    catch e\n    end\nend\n",
+            0,
+        )],
     );
 }
 
 #[test]
 fn shadowed_variables_julia() {
-    let shadowed = |src| jl(shadowed_variables, src);
-    // A loop binding or a `let` over an existing local hides the outer one.
-    assert_eq!(
-        shadowed(
-            "function f(n)\n    x = 1\n    for x in 1:n\n        g(x)\n    end\n    return x\nend\n"
-        ),
-        1
-    );
-    assert_eq!(
-        shadowed(
-            "function f()\n    y = 1\n    let y = 2\n        g(y)\n    end\n    return y\nend\n"
-        ),
-        1
-    );
-    // A plain assignment inside a loop rebinds the enclosing local.
-    assert_eq!(
-        shadowed(
-            "function f(xs)\n    best = 0\n    for x in xs\n        best = x\n    end\n    return best\nend\n"
-        ),
-        0
-    );
-    // Distinct names shadow nothing; underscores opt out.
-    assert_eq!(
-        shadowed(
-            "function f(n)\n    x = 1\n    for i in 1:n\n        g(i)\n    end\n    return x\nend\n"
-        ),
-        0
-    );
-    assert_eq!(
-        shadowed(
-            "function f()\n    _x = 1\n    let _x = 2\n        g(_x)\n    end\n    return 1\nend\n"
-        ),
-        0
+    assert_hits(
+        julia,
+        shadowed_variables,
+        &[
+            // A loop binding or a `let` over an existing local hides the outer one.
+            (
+                "function f(n)\n    x = 1\n    for x in 1:n\n        g(x)\n    end\n    return x\nend\n",
+                1,
+            ),
+            (
+                "function f()\n    y = 1\n    let y = 2\n        g(y)\n    end\n    return y\nend\n",
+                1,
+            ),
+            // A plain assignment inside a loop rebinds the enclosing local.
+            (
+                "function f(xs)\n    best = 0\n    for x in xs\n        best = x\n    end\n    return best\nend\n",
+                0,
+            ),
+            // Distinct names shadow nothing; underscores opt out.
+            (
+                "function f(n)\n    x = 1\n    for i in 1:n\n        g(i)\n    end\n    return x\nend\n",
+                0,
+            ),
+            (
+                "function f()\n    _x = 1\n    let _x = 2\n        g(_x)\n    end\n    return 1\nend\n",
+                0,
+            ),
+        ],
     );
 }
 
 #[test]
 fn shadowed_variables_python() {
-    // A nested function's local hiding an enclosing local.
-    assert_eq!(
-        py(
-            shadowed_variables,
-            "def f():\n    x = 1\n    def g():\n        x = 2\n        return x\n    return g() + x\n"
-        ),
-        1
-    );
-    assert_eq!(
-        py(
-            shadowed_variables,
-            "def f():\n    x = 1\n    def g():\n        y = 2\n        return y\n    return g() + x\n"
-        ),
-        0
+    assert_hits(
+        python,
+        shadowed_variables,
+        &[
+            // A nested function's local hiding an enclosing local.
+            (
+                "def f():\n    x = 1\n    def g():\n        x = 2\n        return x\n    return g() + x\n",
+                1,
+            ),
+            (
+                "def f():\n    x = 1\n    def g():\n        y = 2\n        return y\n    return g() + x\n",
+                0,
+            ),
+        ],
     );
 }
 
 #[test]
 fn trivial_wrappers_julia() {
-    let flag = |src| jl(trivial_wrappers, src);
-    assert_eq!(flag("function f(x)\n    g(x)\nend\n"), 1);
-    assert_eq!(flag("function f(x)\n    return g(x)\nend\n"), 1);
-    assert_eq!(
-        flag("function f(x)\n    y = g(x)\n    return y + 1\nend\n"),
-        0
+    assert_hits(
+        julia,
+        trivial_wrappers,
+        &[
+            ("function f(x)\n    g(x)\nend\n", 1),
+            ("function f(x)\n    return g(x)\nend\n", 1),
+            ("function f(x)\n    y = g(x)\n    return y + 1\nend\n", 0),
+            // A short-form def whose expression is one delegating call is a wrapper.
+            ("f(x) = g(x)\n", 1),
+            ("f(x) = x + 1\n", 0),
+        ],
     );
-    // A short-form def whose expression is one delegating call is a wrapper.
-    assert_eq!(flag("f(x) = g(x)\n"), 1);
-    assert_eq!(flag("f(x) = x + 1\n"), 0);
 }
 
 #[test]

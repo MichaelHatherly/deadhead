@@ -10,8 +10,8 @@ use std::sync::LazyLock;
 
 use crate::support;
 use deadhead_core::{
-    AnalyzeRequest, ConceptName, Config, ConfigChoice, Findings, GrammarSource, Overrides, RuleSet,
-    analyze, digest_file, line_of,
+    AnalyzeRequest, ConceptName, Config, ConfigChoice, Findings, GrammarSource, Overrides,
+    ScanRules, analyze, digest_file, line_of,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
@@ -118,7 +118,7 @@ fn markers(path: &Path) -> BTreeSet<Site> {
     let profile = registry.for_path(path).unwrap().clone();
     let lang = support::queries::compiled(profile);
     let bytes = fs::read(path).unwrap();
-    let d = digest_file(lang, &RuleSet::new(), &[], path, &bytes, 0).unwrap();
+    let d = digest_file(lang, ScanRules::default(), path, &bytes).unwrap();
     let file = path.to_string_lossy().replace('\\', "/");
     let mut out = BTreeSet::new();
     for &n in d.index()[ConceptName::Comment].nodes() {

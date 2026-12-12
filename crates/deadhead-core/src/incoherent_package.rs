@@ -82,9 +82,7 @@ pub fn cluster_incoherent_packages(part: &Partition<'_>, reading: &Reading) -> R
         relational::INCOHERENT_PACKAGE,
         scored,
         &directives_by_path(part.files, &paths),
-        reading.band,
-        reading.cut,
-        reading.min_files,
+        reading,
     )
 }
 

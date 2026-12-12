@@ -12,7 +12,7 @@ use tracing::info_span;
 
 use crate::clones::{SubtreeHashes, kind_hashes};
 use crate::file_query::FileQuery;
-use crate::flat_tree::{FlatTree, StoredTree};
+use crate::flat_tree::{FlatTree, ParsedFile, StoredTree};
 use crate::linkage::LinkageCaptures;
 use crate::patterns::{PatternQuery, index_patterns};
 use crate::predicates::PredicateError;
@@ -281,29 +281,41 @@ impl FileDigest {
     }
 }
 
-/// Parses `bytes` as `language`, flattens the tree, indexes it, measures every rule in
-/// `rules` over it and reads its directives, which may name a rule or one of the scripted
-/// corpus passes `passes` the scan's config declares. `path` is stored as given and names the file
-/// in directive warnings; `config` is the fingerprint of the config the scan resolved. The
-/// native tree is dropped before this returns.
+/// What a scan measures each file with: its `rules`, the scripted corpus pass names
+/// `passes` its config declares, which a directive may name, and `config`, the fingerprint
+/// of the config it resolved. The default measures nothing.
+#[derive(Clone, Copy, Default)]
+pub struct ScanRules<'a> {
+    pub rules: &'a [Arc<dyn Rule>],
+    pub passes: &'a [String],
+    pub config: u64,
+}
+
+impl<'a> ScanRules<'a> {
+    /// A scan measuring `rules`, with no scripted pass and a config fingerprint of 0.
+    pub fn measuring(rules: &'a [Arc<dyn Rule>]) -> Self {
+        Self {
+            rules,
+            ..Self::default()
+        }
+    }
+}
+
+/// Parses `bytes` as `language`, flattens the tree, indexes it, measures every rule of
+/// `scan` over it and reads its directives, which may name a rule or one of the scan's
+/// scripted corpus passes. `path` is stored as given and names the file in directive
+/// warnings. The native tree is dropped before this returns.
 ///
 /// Source need not be UTF-8: a byte sequence that is not valid UTF-8 reads as U+FFFD before
 /// parsing, so byte offsets and line numbers stay consistent with the stored text and a
 /// file in a legacy encoding is still analysed. The content hash covers the bytes as read.
 pub fn digest_file(
     language: &CompiledLanguage,
-    rules: &[Arc<dyn Rule>],
-    passes: &[String],
+    scan: ScanRules<'_>,
     path: &Path,
     bytes: &[u8],
-    config: u64,
 ) -> Result<FileDigest, DigestError> {
-    let reading = Reading::Scan {
-        rules,
-        passes,
-        config,
-    };
-    digest(language, path, bytes, reading)
+    digest(language, path, bytes, Reading::Scan(scan))
 }
 
 /// A library file digested for comparison only: parsed, indexed and hashed as
@@ -318,29 +330,24 @@ pub fn digest_reference(
     digest(language, path, bytes, Reading::Reference)
 }
 
-/// Whether a digest is of a scanned file, under the scan's rules, corpus pass names and
-/// config fingerprint, or of a library's, which measures nothing.
+/// Whether a digest is of a scanned file or of a library's, which measures nothing.
 #[derive(Clone, Copy)]
 enum Reading<'a> {
-    Scan {
-        rules: &'a [Arc<dyn Rule>],
-        passes: &'a [String],
-        config: u64,
-    },
+    Scan(ScanRules<'a>),
     Reference,
 }
 
 impl<'a> Reading<'a> {
     fn rules(self) -> &'a [Arc<dyn Rule>] {
         match self {
-            Self::Scan { rules, .. } => rules,
+            Self::Scan(scan) => scan.rules,
             Self::Reference => &[],
         }
     }
 
     fn config(self) -> u64 {
         match self {
-            Self::Scan { config, .. } => config,
+            Self::Scan(scan) => scan.config,
             Self::Reference => 0,
         }
     }
@@ -348,8 +355,8 @@ impl<'a> Reading<'a> {
     /// The directives in `view`, the file at `path`; a library file reads none.
     fn suppressions(self, view: &FileView<'_>, path: &Path) -> Suppressions {
         match self {
-            Self::Scan { rules, passes, .. } => {
-                suppressions(view, &path.to_string_lossy(), rules, passes)
+            Self::Scan(scan) => {
+                suppressions(view, &path.to_string_lossy(), scan.rules, scan.passes)
             }
             Self::Reference => Suppressions::default(),
         }
@@ -367,18 +374,16 @@ fn digest(
     let native =
         info_span!("parse").in_scope(|| parse(&language.profile().language, &source, path))?;
     let tree = info_span!("flatten").in_scope(|| FlatTree::from_tree(&native));
-    let read =
-        info_span!("queries").in_scope(|| language.compiled.queries.run(&native, &tree, &source));
-    let scan = matches!(reading, Reading::Scan { .. });
-    let mut index = QueryIndex::from_captures(&tree, read.concepts, read.scopes, scan, &source);
+    let parsed = ParsedFile {
+        tree: &native,
+        flat: &tree,
+        source: &source,
+    };
+    let read = info_span!("queries").in_scope(|| language.compiled.queries.run(parsed));
+    let scan = matches!(reading, Reading::Scan(_));
+    let mut index = QueryIndex::from_captures(parsed, read.concepts, read.scopes, scan);
     if scan && !language.patterns.is_empty() {
-        let _span = info_span!("patterns").entered();
-        let patterns = index_patterns(&native, &tree, Some(&index), &language.patterns, &source)
-            .map_err(|predicate| DigestError::Predicate {
-                path: path.to_owned(),
-                predicate,
-            })?;
-        index.set_patterns(patterns);
+        add_patterns(language, parsed, &mut index, path)?;
     }
     info_span!("drop_tree").in_scope(|| drop(native));
     let subtrees = info_span!("subtrees")
@@ -402,6 +407,26 @@ fn digest(
         measures,
         suppressions,
     })))
+}
+
+/// Files what `language`'s pattern queries capture in `parsed` into `index`; `path` names
+/// the file in a failing predicate's error.
+fn add_patterns(
+    language: &CompiledLanguage,
+    parsed: ParsedFile<'_>,
+    index: &mut QueryIndex,
+    path: &Path,
+) -> Result<(), DigestError> {
+    let _span = info_span!("patterns").entered();
+    let patterns =
+        index_patterns(parsed, Some(index), &language.patterns).map_err(|predicate| {
+            DigestError::Predicate {
+                path: path.to_owned(),
+                predicate,
+            }
+        })?;
+    index.set_patterns(patterns);
+    Ok(())
 }
 
 /// The native tree of `source` in `grammar`; `path` names the file in the error.

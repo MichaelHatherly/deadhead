@@ -4,26 +4,33 @@
 use crate::support;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use deadhead_core::{
     AnalyzeRequest, Band, Config, ConfigChoice, Finding, FindingKind, Findings, Location,
     SkipReason, SkippedFile, analyze, closing_notes, github_annotations, score_suffix, text_report,
 };
 use deadhead_lua::LuaHost;
+use deadhead_testkit::assert_contains;
 use support::grammars::TestGrammars;
 use support::scripts;
 use tempfile::TempDir;
 
-fn scan(path: &Path) -> Findings {
+/// Scans `source` written to a file named `name` in a fresh directory, and returns the
+/// file's path with the findings.
+fn scan(name: &str, source: &str) -> (PathBuf, Findings) {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join(name);
+    fs::write(&path, source).unwrap();
     let request = AnalyzeRequest {
         config: ConfigChoice::Given(Config::default()),
         ..AnalyzeRequest {
             scripts: Some(LuaHost::builtin()),
-            ..AnalyzeRequest::new(vec![path.to_owned()])
+            ..AnalyzeRequest::new(vec![path.clone()])
         }
     };
-    analyze(&request, &TestGrammars::new()).unwrap().findings
+    let findings = analyze(&request, &TestGrammars::new()).unwrap().findings;
+    (path, findings)
 }
 
 fn finding(metric: &str, value: Option<i64>, absolute: Band, percentile: Option<f64>) -> Finding {
@@ -76,20 +83,17 @@ fn sample() -> Findings {
 
 #[test]
 fn report_formatting() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("c.jl");
-    fs::write(&path, "function f(a, b, c, d, e, f)\n    1\nend\n").unwrap();
-    let out = text_report(&scan(&path), true);
-    assert!(out.contains("parameter_count"), "{out}");
-    assert!(out.contains("c.jl:1"), "{out}");
+    let (_, findings) = scan("c.jl", "function f(a, b, c, d, e, f)\n    1\nend\n");
+    assert_contains(
+        &text_report(&findings, true),
+        &["parameter_count", "c.jl:1"],
+    );
 }
 
 #[test]
 fn github_annotations_render_a_warn_band_scalar_as_a_warning() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("c.jl");
-    fs::write(&path, "function f(a, b, c, d, e, f)\n    1\nend\n").unwrap();
-    let out = github_annotations(&scan(&path));
+    let (path, findings) = scan("c.jl", "function f(a, b, c, d, e, f)\n    1\nend\n");
+    let out = github_annotations(&findings);
     let lines: Vec<_> = out
         .lines()
         .filter(|l| l.contains("parameter_count"))
@@ -111,24 +115,16 @@ fn github_annotations_render_a_warn_band_scalar_as_a_warning() {
 
 #[test]
 fn github_annotations_render_a_flag_as_an_error() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("e.jl");
-    fs::write(&path, "function g()\nend\n").unwrap();
-    let out = github_annotations(&scan(&path));
-    assert!(out.contains("::error "), "{out}");
-    assert!(out.contains("empty_body"), "{out}");
+    let (_, findings) = scan("e.jl", "function g()\nend\n");
+    assert_contains(&github_annotations(&findings), &["::error ", "empty_body"]);
 }
 
 #[test]
 fn github_annotations_skip_suppressed_findings() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("s.jl");
-    fs::write(
-        &path,
+    let (_, findings) = scan(
+        "s.jl",
         "# deadhead-ignore: parameter_count\nfunction f(a, b, c, d, e, f)\nend\n",
-    )
-    .unwrap();
-    let findings = scan(&path);
+    );
     let out = github_annotations(&findings);
     assert!(out.contains("empty_body"), "{out}");
     assert!(!out.contains("parameter_count"), "{out}");

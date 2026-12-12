@@ -47,7 +47,6 @@ fn main() -> ExitCode {
 
 impl Command {
     /// Runs the subcommand and returns whether it passed.
-    // deadhead-ignore: cyclomatic -- one arm per subcommand, each a single call
     fn run(self) -> anyhow::Result<bool> {
         match self {
             Command::Cache { command } => cache::run(&command),

@@ -17,11 +17,6 @@ use deadhead_grammars::Registry;
 use digests::digest;
 use tempfile::TempDir;
 
-/// `streams` interned into one table.
-fn interned(table: &mut TokenTable, streams: &[&[&str]]) -> Vec<Vec<u32>> {
-    streams.iter().map(|s| table.intern_all(s)).collect()
-}
-
 fn model(streams: &[Vec<u32>]) -> NGramModel {
     NGramModel::new(streams.iter().map(Vec::as_slice))
 }
@@ -82,7 +77,7 @@ fn token_stream_stops_at_a_nested_callable() {
 #[test]
 fn the_model_smooths_add_one_over_its_vocabulary() {
     let mut table = TokenTable::new();
-    let streams = interned(&mut table, &[&["a", "b"]]);
+    let streams = vec![table.intern_all(&["a", "b"])];
     let m = model(&streams);
     assert_eq!(m.vocabulary(), 2);
     // p(a | ^ ^) = (1 + 1) / (1 + 2), p(b | ^ a) = (1 + 1) / (1 + 2).
@@ -97,9 +92,9 @@ fn entropy_ranks_the_surprising_function_higher() {
     let mut table = TokenTable::new();
     let common = ["identifier", "=", "identifier", "+", "integer_literal"];
     let novel = ["while", "identifier", "<", "identifier", "break"];
-    let streams = interned(&mut table, &[&common[..]; 50]);
+    let streams = vec![table.intern_all(&common); 50];
     let m = model(&streams);
-    let novel = interned(&mut table, &[&novel]).remove(0);
+    let novel = table.intern_all(&novel);
     let ce = |toks: &[u32]| interpolated_cross_entropy(toks, &m, &m, 1.0);
     assert!(ce(&streams[0]) < ce(&novel));
 }
@@ -110,9 +105,9 @@ fn the_cache_lowers_entropy_for_a_file_local_idiom() {
     let idiom_a = ["identifier", "=", "identifier", "+", "integer_literal"];
     let idiom_b = ["while", "identifier", "<", "identifier", "break"];
     // The corpus is almost all idiom A, so idiom B is globally surprising.
-    let global = model(&interned(&mut table, &[&idiom_a[..]; 50]));
+    let global = model(&vec![table.intern_all(&idiom_a); 50]);
     // A file that consistently uses idiom B: the cache learns it as local idiom.
-    let local = interned(&mut table, &[&idiom_b[..]; 10]);
+    let local = vec![table.intern_all(&idiom_b); 10];
     let cache = model(&local);
     let global_only = interpolated_cross_entropy(&local[0], &global, &global, 1.0);
     let with_cache = interpolated_cross_entropy(&local[0], &global, &cache, CACHE_LAMBDA);
