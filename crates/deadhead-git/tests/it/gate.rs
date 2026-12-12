@@ -34,6 +34,12 @@ fn gate(src: &Path, since: Option<&str>) -> Result<Findings, AnalyzeError> {
     errors(&request(src, &repo), &Registry::new(), since).map(|a| a.findings)
 }
 
+/// How many `metric` findings the gate reports on `src`, against `since` when given.
+fn gated_count(src: &Path, since: Option<&str>, metric: &str) -> usize {
+    let found = gate(src, since).unwrap();
+    found.iter().filter(|f| f.metric == metric).count()
+}
+
 /// A function with `n` empty `catch` blocks, so `n` empty-catch flags.
 fn catchfn(name: &str, n: usize) -> String {
     let catches = format!("    try\n        g({name}0)\n    catch\n    end\n").repeat(n);
@@ -265,17 +271,13 @@ fn the_ratchet_matches_a_file_level_finding_whose_count_fell() {
     fs::write(&m, "f1() = g1()\ng1() = 1\nh() = 2\nk() = 3\np() = 4\n").unwrap();
     fs::write(&other, "z() = 0\n").unwrap();
     commit_all(&root, "four components");
-    let cohesion = |since: Option<&str>| {
-        let found = gate(&src, since).unwrap();
-        found.iter().filter(|f| f.metric == "low_cohesion").count()
-    };
 
     // Moving `f1` and `p` out leaves three components and makes `g1` a representative. The
     // count fell, so the gate has nothing new to report.
     fs::write(&m, "g1() = 1\nh() = 2\nk() = 3\n").unwrap();
     fs::write(&other, "z() = f1() + p()\nf1() = g1()\np() = 4\n").unwrap();
-    assert_eq!(cohesion(None), 1);
-    assert_eq!(cohesion(Some("HEAD")), 0);
+    assert_eq!(gated_count(&src, None, "low_cohesion"), 1);
+    assert_eq!(gated_count(&src, Some("HEAD"), "low_cohesion"), 0);
 
     // A fifth component raises the count over the base, which is worsening.
     fs::write(
@@ -284,7 +286,7 @@ fn the_ratchet_matches_a_file_level_finding_whose_count_fell() {
     )
     .unwrap();
     fs::write(&other, "z() = 0\n").unwrap();
-    assert_eq!(cohesion(Some("HEAD")), 1);
+    assert_eq!(gated_count(&src, Some("HEAD"), "low_cohesion"), 1);
 }
 
 // A back edge's location set is its ratchet key and grows with each reference across the
@@ -399,20 +401,16 @@ fn the_ratchet_keeps_a_hubs_identity_when_its_audiences_change() {
     }
     fs::write(src.join("mod.jl"), includes).unwrap();
     commit_all(&root, "a hub with two audiences");
-    let hubs = |since: Option<&str>| {
-        let found = gate(&src, since).unwrap();
-        found.iter().filter(|f| f.metric == "hub").count()
-    };
 
     // In the floor, and matched against the base, so an unchanged corpus is quiet.
-    assert_eq!(hubs(None), 1);
-    assert_eq!(hubs(Some("HEAD")), 0);
+    assert_eq!(gated_count(&src, None, "hub"), 1);
+    assert_eq!(gated_count(&src, Some("HEAD"), "hub"), 0);
 
     // x1 now reaches `hc` too, so the two audiences share a consumer and merge: the finding
     // loses its representatives, its score holds, and it is not new.
     fs::write(src.join("x1.jl"), "x1a(x) = ha(x) + hb(x) + hc(x)\n").unwrap();
-    assert_eq!(hubs(None), 1);
-    assert_eq!(hubs(Some("HEAD")), 0);
+    assert_eq!(gated_count(&src, None, "hub"), 1);
+    assert_eq!(gated_count(&src, Some("HEAD"), "hub"), 0);
 }
 
 // Editing one copy breaks the clone and introduces nothing; a third copy grows the pair
@@ -460,19 +458,12 @@ fn the_ratchet_matches_an_unchanged_near_miss_and_flags_a_grown_one() {
     let pair = chain("alpha", 11) + &chain("beta", 12);
     fs::write(&m, modsrc(&["alpha(0)", "beta(0)"], &pair)).unwrap();
     commit_all(&root, "near pair");
-    let near = |since: Option<&str>| {
-        let found = gate(&src, since).unwrap();
-        found
-            .iter()
-            .filter(|f| f.metric == "near_duplicate")
-            .count()
-    };
-    assert_eq!(near(None), 1);
-    assert_eq!(near(Some("HEAD")), 0);
+    assert_eq!(gated_count(&src, None, "near_duplicate"), 1);
+    assert_eq!(gated_count(&src, Some("HEAD"), "near_duplicate"), 0);
 
     let grown = pair + &chain("gamma", 13);
     fs::write(&m, modsrc(&["alpha(0)", "beta(0)", "gamma(0)"], &grown)).unwrap();
-    assert_eq!(near(Some("HEAD")), 1);
+    assert_eq!(gated_count(&src, Some("HEAD"), "near_duplicate"), 1);
 }
 
 // A library site is never a location, so the diff scope resolves every path a library
@@ -550,22 +541,15 @@ fn the_ratchet_matches_an_unchanged_reimplementation_and_flags_a_new_one() {
     let calls = ["ledger_once(0)", "ledger_many(0)", "other_once(0)"];
     fs::write(&m, modsrc(&calls, &(pair.clone() + &filler))).unwrap();
     commit_all(&root, "reimplementation pair");
-    let count = |since: Option<&str>| {
-        let found = gate(&src, since).unwrap();
-        found
-            .iter()
-            .filter(|f| f.metric == "reimplementation")
-            .count()
-    };
-    assert_eq!(count(None), 1);
-    assert_eq!(count(Some("HEAD")), 0);
+    assert_eq!(gated_count(&src, None, "reimplementation"), 1);
+    assert_eq!(gated_count(&src, Some("HEAD"), "reimplementation"), 0);
 
     let grown =
         pair + &filler + &twin("frame_once", "frame", false) + &twin("frame_many", "frame", true);
     let calls = [&calls[..], &["frame_once(0)", "frame_many(0)"]].concat();
     fs::write(&m, modsrc(&calls, &grown)).unwrap();
-    assert_eq!(count(None), 2);
-    assert_eq!(count(Some("HEAD")), 1);
+    assert_eq!(gated_count(&src, None, "reimplementation"), 2);
+    assert_eq!(gated_count(&src, Some("HEAD"), "reimplementation"), 1);
 }
 
 // An unnatural function is keyed by its site, never its value: the model is trained on the
@@ -578,14 +562,10 @@ fn the_ratchet_keys_unnatural_by_site_and_flags_a_new_function() {
     let corpus: String = (0..30).map(|i| guards(&format!("g{i}"), 4)).collect();
     fs::write(&m, &corpus).unwrap();
     commit_all(&root, "guards");
-    let count = |since: Option<&str>| {
-        let found = gate(&src, since).unwrap();
-        found.iter().filter(|f| f.metric == "unnatural").count()
-    };
-    assert_eq!(count(None), 30);
-    assert_eq!(count(Some("HEAD")), 0);
+    assert_eq!(gated_count(&src, None, "unnatural"), 30);
+    assert_eq!(gated_count(&src, Some("HEAD"), "unnatural"), 0);
 
     fs::write(&m, corpus + &guards("fresh", 6)).unwrap();
-    assert_eq!(count(None), 31);
-    assert_eq!(count(Some("HEAD")), 1);
+    assert_eq!(gated_count(&src, None, "unnatural"), 31);
+    assert_eq!(gated_count(&src, Some("HEAD"), "unnatural"), 1);
 }

@@ -257,6 +257,13 @@ fn near_duplicate_units(analysis: &Analysis) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// Whether `unit` is in one of the engine's near-clone clusters.
+fn in_a_cluster(engine: &Engine<'_, Registry>, unit: &str) -> bool {
+    near_duplicate_units(engine.analysis())
+        .iter()
+        .any(|units| units.iter().any(|u| u == unit))
+}
+
 // Edits that make near-clone pairs, one growing a unit through size bands until its pairs
 // break, and one rewriting a unit away from its pair: after each the engine equals a cold
 // scan. A copy of a unit already scanned joins its cluster without a query, and a new near
@@ -268,11 +275,6 @@ fn near_clone_edits_equal_a_cold_scan_and_query_only_changed_units() {
     engine.update(&[]).unwrap();
     let cold_queries = engine.stats().near_queries;
 
-    let in_a_cluster = |engine: &Engine<'_, Registry>, unit: &str| {
-        near_duplicate_units(engine.analysis())
-            .iter()
-            .any(|units| units.iter().any(|u| u == unit))
-    };
     let other = world.path("julia/complexity.jl");
     append(&other, RENDER_COPY);
     let before = engine.stats().near_queries;

@@ -5,7 +5,7 @@ use crate::support;
 use crate::support::repo;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use repo::{commit_all, gitrepo};
@@ -21,14 +21,17 @@ fn payload(name: &str, root: &Path, file: &Path) -> String {
         .replace("\"$FILE\"", &quoted(file))
 }
 
+/// The Claude Code hook for `event` run on the JSON `payload`.
+fn run_hook(cli: &Cli, event: &str, payload: &str) -> Output {
+    cli.run_stdin(&["hook", "claude-code", event], payload)
+}
+
 fn post_tool_use(cli: &Cli, fixture: &str, root: &Path, file: &Path) -> Output {
-    let args = ["hook", "claude-code", "post-tool-use"];
-    cli.run_stdin(&args, &payload(fixture, root, file))
+    run_hook(cli, "post-tool-use", &payload(fixture, root, file))
 }
 
 fn stop(cli: &Cli, fixture: &str, root: &Path) -> Output {
-    let args = ["hook", "claude-code", "stop"];
-    cli.run_stdin(&args, &payload(fixture, root, root))
+    run_hook(cli, "stop", &payload(fixture, root, root))
 }
 
 /// The hook's stdout as JSON, after checking it exited 0.
@@ -158,15 +161,14 @@ fn post_tool_use_scans_a_directory_outside_any_repository() {
 #[test]
 fn post_tool_use_ignores_a_payload_naming_no_file() {
     let cli = Cli::new();
-    let args = ["hook", "claude-code", "post-tool-use"];
     let payload = r#"{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{}}"#;
-    silent(&cli.run_stdin(&args, payload));
+    silent(&run_hook(&cli, "post-tool-use", payload));
 }
 
 #[test]
 fn post_tool_use_rejects_input_that_is_not_json() {
     let cli = Cli::new();
-    let out = cli.run_stdin(&["hook", "claude-code", "post-tool-use"], "not json");
+    let out = run_hook(&cli, "post-tool-use", "not json");
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("hook input"), "{stderr}");
@@ -188,10 +190,9 @@ const DOUBLE: &str = "export function double(x: number, label: string): number {
 
 /// The post-edit context for `file` in session `session`.
 fn edited(cli: &Cli, root: &Path, file: &Path, session: &str) -> String {
-    let args = ["hook", "claude-code", "post-tool-use"];
     let payload = payload("post-tool-use-edit.json", root, file)
         .replace("5f0c2a9e-1b7d-4c3e-9a51-0e6f8d2b4c71", session);
-    context(&cli.run_stdin(&args, &payload))
+    context(&run_hook(cli, "post-tool-use", &payload))
 }
 
 // An edit that removes findings says which, so a fix is confirmed by name rather than by a
@@ -354,38 +355,68 @@ fn post_tool_use_sweeps_stale_sessions() {
     assert!(sessions.join("new").is_dir());
 }
 
-// A finding with a site in the edited file and one elsewhere, a duplicate's other copy, is
-// reported for the other file too, and so is its clearing, from whichever side the fix
-// lands on.
-#[test]
-fn post_tool_use_reports_and_clears_findings_shared_with_other_files() {
-    let cli = Cli::new();
-    let (_guard, root, src) = gitrepo();
-    let (a, b) = (src.join("a.jl"), src.join("b.jl"));
-    fs::write(&a, deepfn("twin")).unwrap();
-    let said = edited(&cli, &root, &a, "s1");
-    assert!(!said.contains("[duplicate]"), "{said}");
+/// A repository whose `src/a.jl` and `src/b.jl` the hook sees edited in one session.
+struct Twins {
+    _guard: tempfile::TempDir,
+    root: PathBuf,
+    a: PathBuf,
+    b: PathBuf,
+}
 
-    fs::write(&b, deepfn("twin")).unwrap();
-    let said = edited(&cli, &root, &b, "s1");
+impl Twins {
+    /// `src/a.jl` holding a function, then `src/b.jl` a copy of it, each edit reported in
+    /// turn, with the context the copy's edit reported.
+    fn copied(cli: &Cli) -> (Self, String) {
+        let (guard, root, src) = gitrepo();
+        let twins = Twins {
+            _guard: guard,
+            root,
+            a: src.join("a.jl"),
+            b: src.join("b.jl"),
+        };
+        let said = twins.write(cli, &twins.a, &deepfn("twin"));
+        assert!(!said.contains("[duplicate]"), "{said}");
+        let said = twins.write(cli, &twins.b, &deepfn("twin"));
+        (twins, said)
+    }
+
+    /// Writes `text` to `file` and returns the context the hook reports on the edit.
+    fn write(&self, cli: &Cli, file: &Path, text: &str) -> String {
+        fs::write(file, text).unwrap();
+        edited(cli, &self.root, file, "s1")
+    }
+}
+
+/// Whether `text` holds an error line for a duplicate at line 1 of `path`.
+fn has_duplicate_at(text: &str, path: &str) -> bool {
+    text.lines()
+        .any(|l| l.starts_with(&format!("{path}:1:1: error: ")) && l.ends_with("[duplicate]"))
+}
+
+// A finding with a site in the edited file and one elsewhere, a duplicate's other copy, is
+// reported for the other file too.
+#[test]
+fn post_tool_use_reports_findings_shared_with_other_files() {
+    let cli = Cli::new();
+    let (_twins, said) = Twins::copied(&cli);
     let (own, shared) = said
         .split_once("deadhead: findings in other files that share a site with src/b.jl:")
         .unwrap_or_else(|| panic!("{said}"));
-    let dup = |text: &str, path: &str| {
-        text.lines()
-            .any(|l| l.starts_with(&format!("{path}:1:1: error: ")) && l.ends_with("[duplicate]"))
-    };
-    assert!(dup(own, "src/b.jl"), "{said}");
-    assert!(dup(shared, "src/a.jl"), "{said}");
+    assert!(has_duplicate_at(own, "src/b.jl"), "{said}");
+    assert!(has_duplicate_at(shared, "src/a.jl"), "{said}");
     assert!(
         !shared.contains("[nesting_depth]"),
         "only what b shares: {said}"
     );
+}
 
-    // Both sides clear: the edited file's, and the other file's, which the agent was told
-    // about when the copy appeared.
-    fs::write(&b, "flat(x) = x + 1\n").unwrap();
-    let said = edited(&cli, &root, &b, "s1");
+// Both sides clear: the edited file's, and the other file's, which the agent was told
+// about when the copy appeared.
+#[test]
+fn post_tool_use_clears_a_shared_finding_on_both_files() {
+    let cli = Cli::new();
+    let (twins, _) = Twins::copied(&cli);
+    let said = twins.write(&cli, &twins.b, "flat(x) = x + 1\n");
     let cleared: Vec<&str> = said
         .lines()
         .filter(|l| l.starts_with("deadhead: cleared") && l.contains("duplicated"))
@@ -400,12 +431,16 @@ fn post_tool_use_reports_and_clears_findings_shared_with_other_files() {
         ],
         "{said}"
     );
+}
 
-    // The copy comes back, and the fix lands in the other file this time.
-    fs::write(&b, deepfn("twin")).unwrap();
-    edited(&cli, &root, &b, "s1");
-    fs::write(&a, "other(x) = x - 1\n").unwrap();
-    let said = edited(&cli, &root, &a, "s1");
+// The copy comes back after a fix, and the next fix lands in the other file.
+#[test]
+fn post_tool_use_clears_a_shared_finding_fixed_in_the_other_file() {
+    let cli = Cli::new();
+    let (twins, _) = Twins::copied(&cli);
+    twins.write(&cli, &twins.b, "flat(x) = x + 1\n");
+    twins.write(&cli, &twins.b, &deepfn("twin"));
+    let said = twins.write(&cli, &twins.a, "other(x) = x - 1\n");
     let cleared: Vec<&str> = said
         .lines()
         .filter(|l| l.starts_with("deadhead: cleared") && l.contains("duplicated"))
@@ -421,7 +456,7 @@ fn post_tool_use_reports_and_clears_findings_shared_with_other_files() {
             && cleared[1].ends_with("also at src/a.jl twin"),
         "{said}"
     );
-    let said = edited(&cli, &root, &b, "s1");
+    let said = edited(&cli, &twins.root, &twins.b, "s1");
     assert!(!said.contains("duplicated"), "reported once: {said}");
 }
 

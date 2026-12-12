@@ -41,17 +41,37 @@ fn arrows(out: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The change view at `granularity` of a repository whose `src` held the `base` files,
+/// committed, and then took the working-tree `edit`.
+fn change_after(
+    base: &[(&str, &str)],
+    edit: impl FnOnce(&Path),
+    granularity: Granularity,
+) -> String {
+    let (_dir, root, src) = gitrepo();
+    for (name, text) in base {
+        fs::write(src.join(name), text).unwrap();
+    }
+    commit_all(&root, "base");
+    edit(&src);
+    change(&src, granularity)
+}
+
 #[test]
 fn change_view_reports_a_reference_that_crossed_a_new_file_boundary() {
-    let (_dir, root, src) = gitrepo();
-    fs::write(src.join("mod.jl"), "include(\"a.jl\")\ninclude(\"b.jl\")\n").unwrap();
-    fs::write(src.join("a.jl"), "export entry\nentry() = 1\n").unwrap();
-    fs::write(src.join("b.jl"), "export shared\nshared() = 1\n").unwrap();
-    commit_all(&root, "base");
-    // `entry` now reaches into `b.jl`, which is one new file-graph edge.
-    fs::write(src.join("a.jl"), "export entry\nentry() = shared()\n").unwrap();
-
-    let out = change(&src, Granularity::File);
+    let base = [
+        ("mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
+        ("a.jl", "export entry\nentry() = 1\n"),
+        ("b.jl", "export shared\nshared() = 1\n"),
+    ];
+    let out = change_after(
+        &base,
+        |src| {
+            // `entry` now reaches into `b.jl`, which is one new file-graph edge.
+            fs::write(src.join("a.jl"), "export entry\nentry() = shared()\n").unwrap();
+        },
+        Granularity::File,
+    );
     assert!(out.starts_with("flowchart LR"), "{out}");
     assert!(out.contains("==>"), "{out}");
     assert!(out.contains("new: shared"), "{out}");
@@ -74,20 +94,24 @@ fn change_view_draws_nothing_when_the_corpus_is_untouched() {
 
 #[test]
 fn unit_change_view_reports_a_call_added_inside_one_file() {
-    let (_dir, root, src) = gitrepo();
-    fs::write(src.join("mod.jl"), "include(\"a.jl\")\ninclude(\"b.jl\")\n").unwrap();
-    fs::write(src.join("a.jl"), "export run\nrun() = 1\nhelper() = 2\n").unwrap();
-    fs::write(src.join("b.jl"), "export other\nother() = 3\n").unwrap();
-    commit_all(&root, "base");
-    // `run` now calls `helper`, a binding edge wholly inside `a.jl` that the file graph
-    // cannot see.
-    fs::write(
-        src.join("a.jl"),
-        "export run\nrun() = helper()\nhelper() = 2\n",
-    )
-    .unwrap();
-
-    let out = change(&src, Granularity::Unit);
+    let base = [
+        ("mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
+        ("a.jl", "export run\nrun() = 1\nhelper() = 2\n"),
+        ("b.jl", "export other\nother() = 3\n"),
+    ];
+    let out = change_after(
+        &base,
+        |src| {
+            // `run` now calls `helper`, a binding edge wholly inside `a.jl` that the file
+            // graph cannot see.
+            fs::write(
+                src.join("a.jl"),
+                "export run\nrun() = helper()\nhelper() = 2\n",
+            )
+            .unwrap();
+        },
+        Granularity::Unit,
+    );
     assert!(out.contains("a.jl"), "{out}");
     assert!(out.contains("==>"), "{out}");
     assert!(out.contains("helper"), "{out}");
@@ -146,22 +170,22 @@ fn unit_change_view_reads_a_rename_as_one_node() {
 
 #[test]
 fn change_view_draws_nothing_for_a_renamed_file_whose_references_held() {
-    let (_dir, root, src) = gitrepo();
-    fs::write(
-        src.join("m.jl"),
-        "include(\"b.jl\")\nrun() = helper() + other()\n",
-    )
-    .unwrap();
-    fs::write(src.join("b.jl"), "helper() = 1\nother() = 2\n").unwrap();
-    commit_all(&root, "base");
-    fs::rename(src.join("b.jl"), src.join("c.jl")).unwrap();
-    fs::write(
-        src.join("m.jl"),
-        "include(\"c.jl\")\nrun() = helper() + other()\n",
-    )
-    .unwrap();
-
-    let out = change(&src, Granularity::File);
+    let base = [
+        ("m.jl", "include(\"b.jl\")\nrun() = helper() + other()\n"),
+        ("b.jl", "helper() = 1\nother() = 2\n"),
+    ];
+    let out = change_after(
+        &base,
+        |src| {
+            fs::rename(src.join("b.jl"), src.join("c.jl")).unwrap();
+            fs::write(
+                src.join("m.jl"),
+                "include(\"c.jl\")\nrun() = helper() + other()\n",
+            )
+            .unwrap();
+        },
+        Granularity::File,
+    );
     assert!(arrows(&out).is_empty(), "{out}");
 }
 
@@ -188,13 +212,17 @@ fn change_view_labels_a_renamed_file_with_its_old_name() {
 
 #[test]
 fn unit_change_view_draws_nothing_for_a_renamed_file_whose_references_held() {
-    let (_dir, root, src) = gitrepo();
-    fs::write(src.join("m.jl"), "include(\"b.jl\")\n").unwrap();
-    fs::write(src.join("b.jl"), "helper() = other()\nother() = 2\n").unwrap();
-    commit_all(&root, "base");
-    fs::rename(src.join("b.jl"), src.join("c.jl")).unwrap();
-    fs::write(src.join("m.jl"), "include(\"c.jl\")\n").unwrap();
-
-    let out = change(&src, Granularity::Unit);
+    let base = [
+        ("m.jl", "include(\"b.jl\")\n"),
+        ("b.jl", "helper() = other()\nother() = 2\n"),
+    ];
+    let out = change_after(
+        &base,
+        |src| {
+            fs::rename(src.join("b.jl"), src.join("c.jl")).unwrap();
+            fs::write(src.join("m.jl"), "include(\"c.jl\")\n").unwrap();
+        },
+        Granularity::Unit,
+    );
     assert!(arrows(&out).is_empty(), "{out}");
 }

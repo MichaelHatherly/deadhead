@@ -34,28 +34,36 @@ fn main() -> ExitCode {
     };
     let timings = matches!(&cli.command, Command::Check(args) if args.report.timings);
     let tracing = timings::install(timings);
-    let outcome = match cli.command {
-        Command::Cache { command } => cache::run(&command),
-        Command::Check(args) => check::run(&args),
-        Command::Config {
-            command: ConfigCommand::Show(args),
-        } => config::show_config(&args),
-        Command::Graph(args) => graph::run(&args),
-        Command::Hook { agent } => hook::run(&agent),
-        Command::Lsp(args) => lsp(&args),
-        Command::Mcp(args) => mcp(&args),
-        Command::Patterns {
-            command: PatternsCommand::Test(args),
-        } => patterns::test_patterns(&args),
-        Command::Trust(args) => trust::trust(&args),
-        Command::Untrust(args) => trust::untrust(&args),
-    };
+    let outcome = cli.command.run();
     tracing.finish();
     match outcome {
         Ok(passed) => ExitCode::from(u8::from(!passed)),
         Err(e) => {
             let _ = writeln!(std::io::stderr(), "error: {e:#}");
             ExitCode::from(1)
+        }
+    }
+}
+
+impl Command {
+    /// Runs the subcommand and returns whether it passed.
+    // deadhead-ignore: cyclomatic -- one arm per subcommand, each a single call
+    fn run(self) -> anyhow::Result<bool> {
+        match self {
+            Command::Cache { command } => cache::run(&command),
+            Command::Check(args) => check::run(&args),
+            Command::Config {
+                command: ConfigCommand::Show(args),
+            } => config::show_config(&args),
+            Command::Graph(args) => graph::run(&args),
+            Command::Hook { agent } => hook::run(&agent),
+            Command::Lsp(args) => lsp(&args),
+            Command::Mcp(args) => mcp(&args),
+            Command::Patterns {
+                command: PatternsCommand::Test(args),
+            } => patterns::test_patterns(&args),
+            Command::Trust(args) => trust::trust(&args),
+            Command::Untrust(args) => trust::untrust(&args),
         }
     }
 }
