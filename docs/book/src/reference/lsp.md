@@ -18,7 +18,7 @@ The server answers `initialize` with these capabilities:
   "capabilities": {
     "textDocumentSync": { "openClose": true, "change": 1, "save": { "includeText": false } }
   },
-  "serverInfo": { "name": "deadhead", "version": "0.1.0" }
+  "serverInfo": { "name": "deadhead", "version": "0.2.0" }
 }
 ```
 

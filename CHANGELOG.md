@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
 ### Added
 
 - GitHub release archives for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`.

@@ -470,7 +470,7 @@ dependencies = [
 
 [[package]]
 name = "deadhead"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "deadhead-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bincode",
  "blake3",
@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "deadhead-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "deadhead-core",
@@ -538,7 +538,7 @@ dependencies = [
 
 [[package]]
 name = "deadhead-git"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "deadhead-core",
  "deadhead-grammars",
@@ -550,7 +550,7 @@ dependencies = [
 
 [[package]]
 name = "deadhead-grammars"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "deadhead-core",
@@ -576,7 +576,7 @@ dependencies = [
 
 [[package]]
 name = "deadhead-lsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
  "deadhead-core",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "deadhead-lua"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "criterion",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "deadhead-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "deadhead-core",
  "deadhead-engine",
@@ -2746,7 +2746,7 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "deadhead-core",
