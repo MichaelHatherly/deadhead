@@ -40,9 +40,12 @@ fn cuts(f: &Finding) -> Vec<(&str, &str)> {
     at(f, |l| (l.file.as_str(), l.unit.as_str()))
 }
 
-/// The one cycle over the Julia `(path, source)` pairs of `spec`, under the band `(2, 4)`.
-fn only_cycle(spec: &[(&str, &str)]) -> Finding {
-    only(cycles(&owned_pairs(spec), (2, 4)))
+/// Asserts the one cycle over the Julia `(path, source)` pairs of `spec`, under the band
+/// `(2, 4)`, cuts the `(file, cut)` edges of `expected`.
+#[track_caller]
+fn assert_cuts(spec: &[(&str, &str)], expected: &[(&str, &str)]) {
+    let found = only(cycles(&owned_pairs(spec), (2, 4)));
+    assert_eq!(cuts(&found), expected, "{spec:?}");
 }
 
 /// `{from}.jl` including `{to}.jl` and naming `g{to}` once.
@@ -204,14 +207,16 @@ fn a_directive_at_any_cycle_location_suppresses_it() {
 // Removing the heavy edge would be a far larger edit for the same acyclic result.
 #[test]
 fn the_feedback_set_cuts_the_light_edge_not_the_heavy_one() {
-    let found = only_cycle(&[
-        (
-            "a.jl",
-            "include(\"b.jl\")\nfa(x) = gb(x) + gb(x + 1) + gb(x + 2) + gb(x + 3)\nga(y) = y\n",
-        ),
-        ("b.jl", "include(\"a.jl\")\nfb(x) = ga(x)\ngb(y) = y\n"),
-    ]);
-    assert_eq!(cuts(&found), [("b.jl", "cut -> a.jl")]);
+    assert_cuts(
+        &[
+            (
+                "a.jl",
+                "include(\"b.jl\")\nfa(x) = gb(x) + gb(x + 1) + gb(x + 2) + gb(x + 3)\nga(y) = y\n",
+            ),
+            ("b.jl", "include(\"a.jl\")\nfb(x) = ga(x)\ngb(y) = y\n"),
+        ],
+        &[("b.jl", "cut -> a.jl")],
+    );
 }
 
 // The band is positional in the config, so this pins that it lands on this metric.
@@ -297,9 +302,11 @@ fn the_component_walk_is_bounded_by_the_graph_not_by_the_stack() {
 // its subdirectories in the walk, so here the walk and the path order disagree.
 #[test]
 fn an_even_cycle_breaks_its_tie_in_path_order() {
-    let found = only_cycle(&[
-        ("z.jl", "include(\"a/x.jl\")\nfz(x) = gx(x)\ngz(y) = y\n"),
-        ("a/x.jl", "include(\"../z.jl\")\nfx(x) = gz(x)\ngx(y) = y\n"),
-    ]);
-    assert_eq!(cuts(&found), [("z.jl", "cut -> a/x.jl")]);
+    assert_cuts(
+        &[
+            ("z.jl", "include(\"a/x.jl\")\nfz(x) = gx(x)\ngz(y) = y\n"),
+            ("a/x.jl", "include(\"../z.jl\")\nfx(x) = gz(x)\ngx(y) = y\n"),
+        ],
+        &[("z.jl", "cut -> a/x.jl")],
+    );
 }

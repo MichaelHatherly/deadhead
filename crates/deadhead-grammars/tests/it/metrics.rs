@@ -67,6 +67,18 @@ fn assert_metric(
     }
 }
 
+/// [`assert_metric`] over cases all in `lang`, each a `(source, expected)` pair.
+#[track_caller]
+fn assert_metric_in(
+    unit: fn(&Indexed, Metric) -> usize,
+    metric: Metric,
+    lang: &str,
+    cases: &[(&str, usize)],
+) {
+    let cases: Vec<(&str, &str, usize)> = cases.iter().map(|&(src, n)| (lang, src, n)).collect();
+    assert_metric(unit, metric, &cases);
+}
+
 /// Asserts `metrics` over the only unit of each of `sources`, read as `lang`.
 #[track_caller]
 fn assert_only_metrics<const N: usize>(
@@ -108,35 +120,35 @@ fn bash_c_style_for_is_a_loop() {
 
 #[test]
 fn rust_while_let_is_a_loop() {
-    let i = Indexed::new(
-        &Registry::new(),
+    assert_only_metrics(
         "rust",
-        "fn f(){ while let Some(x)=it.next() { g(x); } }",
+        [cyclomatic],
+        &["fn f(){ while let Some(x)=it.next() { g(x); } }"],
+        [2],
     );
-    assert_eq!(i.only_metric(cyclomatic), 2);
 }
 
 #[test]
 fn ruby_modifier_forms_branch_like_their_blocks() {
     // A guard clause `return 0 unless a` reads like C's `if (!a) return 0;`.
-    let i = Indexed::new(
-        &Registry::new(),
+    assert_only_metrics(
         "ruby",
-        "def f(a)\n  return 0 unless a\n  return 1 if a > 1\n  a += 1 while a < 3\n  a -= 1 until a < 2\n  Integer(a) rescue 0\nend\n",
+        [cyclomatic, cognitive_complexity, nesting_depth],
+        &[
+            "def f(a)\n  return 0 unless a\n  return 1 if a > 1\n  a += 1 while a < 3\n  a -= 1 until a < 2\n  Integer(a) rescue 0\nend\n",
+        ],
+        [6, 5, 1],
     );
-    let got = i.only_metrics([cyclomatic, cognitive_complexity, nesting_depth]);
-    assert_eq!(got, [6, 5, 1]);
 }
 
 #[test]
 fn cpp_alternative_operators_short_circuit() {
-    let i = Indexed::new(
-        &Registry::new(),
+    assert_only_metrics(
         "cpp",
-        "int f(int a, int b) { return a and b or a; }",
+        [cyclomatic, cognitive_complexity, boolean_complexity],
+        &["int f(int a, int b) { return a and b or a; }"],
+        [3, 2, 2],
     );
-    let got = i.only_metrics([cyclomatic, cognitive_complexity, boolean_complexity]);
-    assert_eq!(got, [3, 2, 2]);
 }
 
 #[test]
@@ -338,12 +350,14 @@ fn cognitive_complexity_scores_a_match_once_not_per_arm() {
 // A switch is itself a decision that pays the nesting it sits under: if(1) + switch(2).
 #[test]
 fn a_switch_pays_the_nesting_it_sits_under() {
-    let nested = Indexed::new(
-        &Registry::new(),
+    assert_only_metrics(
         "typescript",
-        "function f(x: number, y: boolean){ if (y) { switch(x){ case 1: a(); break; case 2: b(); break; } } }\n",
+        [cognitive_complexity],
+        &[
+            "function f(x: number, y: boolean){ if (y) { switch(x){ case 1: a(); break; case 2: b(); break; } } }\n",
+        ],
+        [3],
     );
-    assert_eq!(nested.only_metric(cognitive_complexity), 3);
 }
 
 // The default arm is no decision in any spelling; a guarded wildcard still is.
@@ -373,29 +387,29 @@ fn a_default_arm_is_no_decision() {
 // scores as the `if let ... else` it replaces, and a binding catch-all as a `_`.
 #[test]
 fn an_exhaustive_rust_match_takes_its_last_arm_as_the_default() {
-    let cases = [
-        (
-            "rust",
-            "fn f(x: Option<u8>) -> u8 { match x { Some(v) => v, None => 0 } }\n",
-            2,
-        ),
-        (
-            "rust",
-            "fn f(x: Option<u8>) -> u8 { if let Some(v) = x { v } else { 0 } }\n",
-            2,
-        ),
-        (
-            "rust",
-            "fn f(x: u8) -> u8 { match x { 0 => 1, 1 => 2, n => n } }\n",
-            3,
-        ),
-        (
-            "rust",
-            "fn f(x: u8) -> u8 {\n    match x {\n        0 => 1,\n        // the rest\n        n => n,\n    }\n}\n",
-            2,
-        ),
-    ];
-    assert_metric(Indexed::only_metric, cyclomatic, &cases);
+    assert_metric_in(
+        Indexed::only_metric,
+        cyclomatic,
+        "rust",
+        &[
+            (
+                "fn f(x: Option<u8>) -> u8 { match x { Some(v) => v, None => 0 } }\n",
+                2,
+            ),
+            (
+                "fn f(x: Option<u8>) -> u8 { if let Some(v) = x { v } else { 0 } }\n",
+                2,
+            ),
+            (
+                "fn f(x: u8) -> u8 { match x { 0 => 1, 1 => 2, n => n } }\n",
+                3,
+            ),
+            (
+                "fn f(x: u8) -> u8 {\n    match x {\n        0 => 1,\n        // the rest\n        n => n,\n    }\n}\n",
+                2,
+            ),
+        ],
+    );
 }
 
 #[test]
@@ -684,66 +698,59 @@ fn parameter_count_skips_a_marker_that_names_no_parameter() {
 
 #[test]
 fn parameter_count_skips_a_python_methods_receiver() {
-    let cases = [
-        // A method's first parameter is its receiver, whatever its name.
-        (
-            "python",
-            "class A:\n    def m(self, a, b):\n        return a\n",
-            2,
-        ),
-        (
-            "python",
-            "class A:\n    def m(this: 'A', a):\n        return a\n",
-            1,
-        ),
-        (
-            "python",
-            "class A:\n    def m(  # note\n        self, a\n    ):\n        return a\n",
-            1,
-        ),
-        (
-            "python",
-            "class A:\n    @classmethod\n    def m(cls, a):\n        return a\n",
-            1,
-        ),
-        (
-            "python",
-            "class A:\n    @property\n    def m(self):\n        return 1\n",
-            0,
-        ),
-    ];
-    assert_metric(Indexed::widest_metric, parameter_count, &cases);
+    assert_metric_in(
+        Indexed::widest_metric,
+        parameter_count,
+        "python",
+        &[
+            // A method's first parameter is its receiver, whatever its name.
+            ("class A:\n    def m(self, a, b):\n        return a\n", 2),
+            ("class A:\n    def m(this: 'A', a):\n        return a\n", 1),
+            (
+                "class A:\n    def m(  # note\n        self, a\n    ):\n        return a\n",
+                1,
+            ),
+            (
+                "class A:\n    @classmethod\n    def m(cls, a):\n        return a\n",
+                1,
+            ),
+            (
+                "class A:\n    @property\n    def m(self):\n        return 1\n",
+                0,
+            ),
+        ],
+    );
 }
 
 #[test]
 fn parameter_count_reads_no_receiver_where_python_has_none() {
-    let cases = [
-        // A static method has no receiver, and a function outside a class none either.
-        (
-            "python",
-            "class A:\n    @staticmethod\n    def m(a, b):\n        return a\n",
-            2,
-        ),
-        // A comment after the decorator sits inside it and leaves it a static method.
-        (
-            "python",
-            "class A:\n    @staticmethod  # pragma: no cover\n    def m(a, b):\n        return a\n",
-            2,
-        ),
-        (
-            "python",
-            "class A:\n    @builtins.staticmethod  # note\n    def m(a, b):\n        return a\n",
-            2,
-        ),
-        ("python", "def f(self, a):\n    return a\n", 2),
-        // A nested function inside a method is no method.
-        (
-            "python",
-            "class A:\n    def m(self):\n        def g(x, y):\n            return x\n        return g\n",
-            2,
-        ),
-    ];
-    assert_metric(Indexed::widest_metric, parameter_count, &cases);
+    assert_metric_in(
+        Indexed::widest_metric,
+        parameter_count,
+        "python",
+        &[
+            // A static method has no receiver, and a function outside a class none either.
+            (
+                "class A:\n    @staticmethod\n    def m(a, b):\n        return a\n",
+                2,
+            ),
+            // A comment after the decorator sits inside it and leaves it a static method.
+            (
+                "class A:\n    @staticmethod  # pragma: no cover\n    def m(a, b):\n        return a\n",
+                2,
+            ),
+            (
+                "class A:\n    @builtins.staticmethod  # note\n    def m(a, b):\n        return a\n",
+                2,
+            ),
+            ("def f(self, a):\n    return a\n", 2),
+            // A nested function inside a method is no method.
+            (
+                "class A:\n    def m(self):\n        def g(x, y):\n            return x\n        return g\n",
+                2,
+            ),
+        ],
+    );
 }
 
 #[test]
@@ -769,18 +776,21 @@ fn parameter_count_skips_a_methods_receiver() {
 fn parameter_count_stops_at_rubys_keyword_region() {
     // As at Python's `*args`: a splat, keyword, hash-splat, block or forwarding parameter
     // is passed by name or outside the positional list.
-    let cases = [
-        (
-            "ruby",
-            "def f(a, b = 1, *rest, c:, d: 2, **opts, &blk)\n  a\nend\n",
-            2,
-        ),
-        ("ruby", "def f(a, c:)\n  a\nend\n", 1),
-        ("ruby", "def f(a, &blk)\n  a\nend\n", 1),
-        ("ruby", "def f(a, ...)\n  a\nend\n", 1),
-        ("ruby", "def f(a, b)\n  a\nend\n", 2),
-    ];
-    assert_metric(Indexed::first_metric, parameter_count, &cases);
+    assert_metric_in(
+        Indexed::first_metric,
+        parameter_count,
+        "ruby",
+        &[
+            (
+                "def f(a, b = 1, *rest, c:, d: 2, **opts, &blk)\n  a\nend\n",
+                2,
+            ),
+            ("def f(a, c:)\n  a\nend\n", 1),
+            ("def f(a, &blk)\n  a\nend\n", 1),
+            ("def f(a, ...)\n  a\nend\n", 1),
+            ("def f(a, b)\n  a\nend\n", 2),
+        ],
+    );
 }
 
 #[test]

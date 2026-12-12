@@ -26,6 +26,17 @@ impl Built {
     }
 }
 
+/// The weights of the edges from `main.jl` to `b.jl` and to `c.jl`, in a Julia corpus where
+/// `c.jl` defines only `helper`.
+fn weights_to_b_and_c(main: &str, b: &str) -> [usize; 2] {
+    let g = Built::new(&[
+        ("julia", "main.jl", main),
+        ("julia", "b.jl", b),
+        ("julia", "c.jl", "helper(y) = y\n"),
+    ]);
+    ["b.jl", "c.jl"].map(|to| g.edge("main.jl", to).unwrap().weight)
+}
+
 #[test]
 fn file_graph_counts_every_reference_across_an_edge() {
     let g = Built::new(&[
@@ -46,34 +57,26 @@ fn file_graph_counts_every_reference_across_an_edge() {
 
 #[test]
 fn file_graph_splits_a_reference_across_the_files_it_could_mean() {
-    let g = Built::new(&[
-        (
-            "julia",
-            "main.jl",
-            "include(\"b.jl\")\ninclude(\"c.jl\")\nuse(x) = helper(x) + helper(x) + only_b(x) + only_b(x)\n",
-        ),
-        ("julia", "b.jl", "helper(y) = y\nonly_b(y) = y\n"),
-        ("julia", "c.jl", "helper(y) = y\n"),
-    ]);
     // Each `helper` reference puts a half on each edge.
-    assert_eq!(g.edge("main.jl", "b.jl").unwrap().weight, 3);
-    assert_eq!(g.edge("main.jl", "c.jl").unwrap().weight, 1);
+    assert_eq!(
+        weights_to_b_and_c(
+            "include(\"b.jl\")\ninclude(\"c.jl\")\nuse(x) = helper(x) + helper(x) + only_b(x) + only_b(x)\n",
+            "helper(y) = y\nonly_b(y) = y\n",
+        ),
+        [3, 1]
+    );
 }
 
 #[test]
 fn a_split_reference_survives_rounding_on_both_edges() {
-    let g = Built::new(&[
-        (
-            "julia",
-            "main.jl",
-            "include(\"b.jl\")\ninclude(\"c.jl\")\nuse(x) = helper(x)\n",
-        ),
-        ("julia", "b.jl", "helper(y) = y\n"),
-        ("julia", "c.jl", "helper(y) = y\n"),
-    ]);
     // Half a reference on each edge floors at one rather than rounding to none.
-    assert_eq!(g.edge("main.jl", "b.jl").unwrap().weight, 1);
-    assert_eq!(g.edge("main.jl", "c.jl").unwrap().weight, 1);
+    assert_eq!(
+        weights_to_b_and_c(
+            "include(\"b.jl\")\ninclude(\"c.jl\")\nuse(x) = helper(x)\n",
+            "helper(y) = y\n",
+        ),
+        [1, 1]
+    );
 }
 
 #[test]

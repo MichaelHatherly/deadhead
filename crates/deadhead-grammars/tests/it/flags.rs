@@ -57,6 +57,12 @@ fn check(flag: Flag, cases: &[(&str, &str, usize)]) {
     }
 }
 
+/// [`check`] over cases all in `lang`, each a `(source, expected)` pair.
+fn check_in(flag: Flag, lang: &str, cases: &[(&str, usize)]) {
+    let cases: Vec<(&str, &str, usize)> = cases.iter().map(|&(src, n)| (lang, src, n)).collect();
+    check(flag, &cases);
+}
+
 #[test]
 fn identical_operands_across_languages() {
     check(
@@ -143,17 +149,17 @@ fn a_goto_label_makes_the_code_after_it_reachable() {
 // Rust writes a jump as an expression inside an expression statement.
 #[test]
 fn a_rust_jump_statement_ends_its_block() {
-    check(
+    check_in(
         unreachable_statements,
+        "rust",
         &[
-            ("rust", "fn f() -> i32 { return 1; g(); }", 1),
-            ("rust", "fn f() { loop { break; g(); } }", 1),
-            ("rust", "fn f() { for x in y { continue; g(x); } }", 1),
-            ("rust", "fn f() -> i32 { if c { return 1; } g(); 0 }", 0),
-            ("rust", "fn f() -> i32 { g(); return 1; }", 0),
+            ("fn f() -> i32 { return 1; g(); }", 1),
+            ("fn f() { loop { break; g(); } }", 1),
+            ("fn f() { for x in y { continue; g(x); } }", 1),
+            ("fn f() -> i32 { if c { return 1; } g(); 0 }", 0),
+            ("fn f() -> i32 { g(); return 1; }", 0),
             // An attributed jump may be compiled out, as clap's `#[cfg(not(feature))]` is.
             (
-                "rust",
                 "fn f() -> i32 {\n    #[cfg(not(feature = \"a\"))]\n    return 1;\n    #[cfg(feature = \"a\")]\n    g()\n}\n",
                 0,
             ),
@@ -165,22 +171,20 @@ fn a_rust_jump_statement_ends_its_block() {
 // label some `goto` in the function names makes the code after a jump reachable.
 #[test]
 fn a_go_loop_label_is_no_jump_target() {
-    check(
+    check_in(
         unreachable_statements,
+        "go",
         &[
             (
-                "go",
                 "package p\nfunc f() {\n\treturn\nl:\n\tfor {\n\t\tbreak l\n\t}\n}\n",
                 1,
             ),
             (
-                "go",
                 "package p\nfunc f() {\n\tgoto l\n\treturn\nl:\n\tfor {\n\t\tbreak l\n\t}\n}\n",
                 0,
             ),
             // A `goto` in another function names a different label.
             (
-                "go",
                 "package p\nfunc f() {\n\treturn\nl:\n\tg()\n}\nfunc h() {\n\tgoto l\nl:\n\tg()\n}\n",
                 1,
             ),
@@ -223,13 +227,13 @@ fn preprocessor_lines_are_not_unreachable_code() {
             ),
         ],
     );
-    check(
+    check_in(
         trivial_wrappers,
+        "c",
         &[
-            ("c", "int f(int a) { return g(a); }\n", 1),
-            ("c", "int f(int a) {\n#pragma inline\nreturn g(a); }\n", 1),
+            ("int f(int a) { return g(a); }\n", 1),
+            ("int f(int a) {\n#pragma inline\nreturn g(a); }\n", 1),
             (
-                "c",
                 "int f(int a) {\n#ifdef A\nreturn g(a);\n#else\nreturn h(a);\n#endif\n}\n",
                 0,
             ),
@@ -357,19 +361,16 @@ fn trivial_wrapper_skips_a_call_whose_block_holds_several_statements() {
 
 #[test]
 fn trivial_wrapper_counts_the_statements_of_a_rust_closure_block() {
-    check(
+    check_in(
         trivial_wrappers,
+        "rust",
         &[
-            ("rust", "fn f() {\n    run(|| { a(); b(); });\n}\n", 0),
-            ("rust", "fn f() {\n    run(|| { a(); });\n}\n", 1),
+            ("fn f() {\n    run(|| { a(); b(); });\n}\n", 0),
+            ("fn f() {\n    run(|| { a(); });\n}\n", 1),
             // A block's label or attribute is no statement.
-            (
-                "rust",
-                "fn f() {\n    run(|| { #[allow(unused)] a(); });\n}\n",
-                1,
-            ),
-            ("rust", "fn f() {\n    run('a: { a() });\n}\n", 1),
-            ("rust", "fn f() {\n    #[allow(unused)]\n    g();\n}\n", 1),
+            ("fn f() {\n    run(|| { #[allow(unused)] a(); });\n}\n", 1),
+            ("fn f() {\n    run('a: { a() });\n}\n", 1),
+            ("fn f() {\n    #[allow(unused)]\n    g();\n}\n", 1),
         ],
     );
 }
@@ -480,11 +481,12 @@ fn idiomatic_empty_handlers_are_empty_catches() {
 // Bash writes a comparison as a binary expression in a test command.
 #[test]
 fn bash_compares_in_a_test_command() {
-    check(
+    check_in(
         identical_operands,
+        "bash",
         &[
-            ("bash", "f() {\n  [[ $1 == $1 ]]\n}\n", 1),
-            ("bash", "f() {\n  [[ $1 == $2 ]]\n}\n", 0),
+            ("f() {\n  [[ $1 == $1 ]]\n}\n", 1),
+            ("f() {\n  [[ $1 == $2 ]]\n}\n", 0),
         ],
     );
 }
@@ -492,12 +494,13 @@ fn bash_compares_in_a_test_command() {
 // Bash's no-op is the `:` command with no argument.
 #[test]
 fn a_bash_colon_does_nothing() {
-    check(
+    check_in(
         empty_bodies,
+        "bash",
         &[
-            ("bash", "f() {\n  :\n}\n", 1),
-            ("bash", "f() {\n  : \"${X:=1}\"\n}\n", 0),
-            ("bash", "f() {\n  # Hook.\n  :\n}\n", 0),
+            ("f() {\n  :\n}\n", 1),
+            ("f() {\n  : \"${X:=1}\"\n}\n", 0),
+            ("f() {\n  # Hook.\n  :\n}\n", 0),
         ],
     );
 }
@@ -505,13 +508,14 @@ fn a_bash_colon_does_nothing() {
 // Bash jumps with a `return`, `exit`, `break` or `continue` command.
 #[test]
 fn a_bash_jump_command_ends_its_block() {
-    check(
+    check_in(
         unreachable_statements,
+        "bash",
         &[
-            ("bash", "f() {\n  return 1\n  g\n}\n", 1),
-            ("bash", "f() {\n  exit 1\n  g\n}\n", 1),
-            ("bash", "f() {\n  [ -n \"$1\" ] && return 1\n  g\n}\n", 0),
-            ("bash", "f() {\n  g\n  return\n}\n", 0),
+            ("f() {\n  return 1\n  g\n}\n", 1),
+            ("f() {\n  exit 1\n  g\n}\n", 1),
+            ("f() {\n  [ -n \"$1\" ] && return 1\n  g\n}\n", 0),
+            ("f() {\n  g\n  return\n}\n", 0),
         ],
     );
 }
@@ -683,12 +687,13 @@ fn empty_body_leaves_signature_level_initialization_alone() {
 
 #[test]
 fn empty_body_leaves_a_bounds_assertion_alone() {
-    check(
+    check_in(
         empty_bodies,
+        "rust",
         &[
             // Bounds on a function taking no arguments are a compile-time assertion.
-            ("rust", "fn assert_send_sync<T: Send + Sync>() {}\n", 0),
-            ("rust", "fn assert_send<T>() where T: Send {}\n", 0),
+            ("fn assert_send_sync<T: Send + Sync>() {}\n", 0),
+            ("fn assert_send<T>() where T: Send {}\n", 0),
         ],
     );
 }
@@ -746,47 +751,34 @@ fn returns_in_finally_javascript_and_go() {
 // function outside a class have none.
 #[test]
 fn unused_parameters_skip_a_methods_receiver() {
-    check(
+    check_in(
         unused_parameters,
+        "python",
         &[
+            ("class A:\n    def f(self, a):\n        return a\n", 0),
+            ("class A:\n    def f(this: 'A'):\n        return 1\n", 0),
             (
-                "python",
-                "class A:\n    def f(self, a):\n        return a\n",
-                0,
-            ),
-            (
-                "python",
-                "class A:\n    def f(this: 'A'):\n        return 1\n",
-                0,
-            ),
-            (
-                "python",
                 "class A:\n    def f(  # note\n        cls, a\n    ):\n        return a\n",
                 0,
             ),
             (
-                "python",
                 "class A:\n    @classmethod\n    def f(cls, a):\n        return a\n",
                 0,
             ),
             (
-                "python",
                 "class A:\n    @staticmethod\n    def f(a, b):\n        return a\n",
                 1,
             ),
             (
-                "python",
                 "class A:\n    @staticmethod\n    def f(a):\n        return 1\n",
                 1,
             ),
             (
-                "python",
                 "class A:\n    @staticmethod  # pragma: no cover\n    def f(a):\n        return 1\n",
                 1,
             ),
-            ("python", "def f(self, a):\n    return a\n", 1),
+            ("def f(self, a):\n    return a\n", 1),
             (
-                "python",
                 "class A:\n    def f(self):\n        def g(x):\n            return 1\n        return g\n",
                 1,
             ),
@@ -872,17 +864,16 @@ fn unused_parameters_declared_unused_by_a_gnu_attribute() {
 
 #[test]
 fn unused_parameters_declared_unused_by_a_rust_attribute() {
-    check(
+    check_in(
         unused_parameters,
+        "rust",
         &[
             // Rust's opt-out is an attribute on the parameter, beside it in the list.
             (
-                "rust",
                 "fn f(a: i32, #[allow(unused_variables)] b: i32, #[expect(unused)] c: i32) -> i32 { a }",
                 0,
             ),
             (
-                "rust",
                 "fn f(#[allow(unused_variables)] b: i32, /* note */ c: i32, #[cfg(x)] d: i32) -> i32 { 0 }",
                 2,
             ),
@@ -894,21 +885,21 @@ fn unused_parameters_declared_unused_by_a_rust_attribute() {
 // as a body holding only `...`, so its parameters are a signature like a bodyless one's.
 #[test]
 fn unused_parameters_skip_a_python_stub() {
-    check(
+    check_in(
         unused_parameters,
+        "python",
         &[
-            ("python", "def f(a): ...\n", 0),
-            ("python", "def f(a):\n    ...\n", 0),
-            ("python", "def f(a):\n    \"\"\"Doc.\"\"\"\n    ...\n", 0),
-            ("python", "def f(a):  # pragma: no cover\n    ...\n", 0),
-            ("python", "def f(a):\n    ...  # pragma: no cover\n", 0),
+            ("def f(a): ...\n", 0),
+            ("def f(a):\n    ...\n", 0),
+            ("def f(a):\n    \"\"\"Doc.\"\"\"\n    ...\n", 0),
+            ("def f(a):  # pragma: no cover\n    ...\n", 0),
+            ("def f(a):\n    ...  # pragma: no cover\n", 0),
             (
-                "python",
                 "class P:\n    @overload\n    def g(self, a: int) -> int: ...\n",
                 0,
             ),
-            ("python", "def f(a):\n    x = 1\n    ...\n", 1),
-            ("python", "def f(a):\n    raise NotImplementedError\n", 1),
+            ("def f(a):\n    x = 1\n    ...\n", 1),
+            ("def f(a):\n    raise NotImplementedError\n", 1),
         ],
     );
 }
@@ -917,24 +908,24 @@ fn unused_parameters_skip_a_python_stub() {
 // receiver of `super.merge(...)` included. `super()` and `super(a)` pass only what they name.
 #[test]
 fn unused_parameters_read_rubys_bare_super_as_a_use() {
-    check(
+    check_in(
         unused_parameters,
+        "ruby",
         &[
-            ("ruby", "def f(a, b)\n  super\nend\n", 0),
-            ("ruby", "def f(a, &blk)\n  x = super\n  x + 1\nend\n", 0),
+            ("def f(a, b)\n  super\nend\n", 0),
+            ("def f(a, &blk)\n  x = super\n  x + 1\nend\n", 0),
             (
-                "ruby",
                 "def f(a)\n  Fiber.new do\n    super\n  end.resume\nend\n",
                 0,
             ),
-            ("ruby", "def f(a)\n  super do |x|\n    x\n  end\nend\n", 0),
-            ("ruby", "def f(a, b)\n  c = super()\n  c\nend\n", 2),
-            ("ruby", "def f(a, b)\n  super(a)\nend\n", 1),
-            ("ruby", "def f(a, b)\n  super a\nend\n", 1),
-            ("ruby", "def to_h(opts)\n  super.merge(extra: 1)\nend\n", 0),
-            ("ruby", "def f(opts)\n  super.tap { |h| h }\nend\n", 0),
-            ("ruby", "def f(opts)\n  super.merge(x: 1).freeze\nend\n", 0),
-            ("ruby", "def f(a, b)\n  super(a).merge(x: 1)\nend\n", 1),
+            ("def f(a)\n  super do |x|\n    x\n  end\nend\n", 0),
+            ("def f(a, b)\n  c = super()\n  c\nend\n", 2),
+            ("def f(a, b)\n  super(a)\nend\n", 1),
+            ("def f(a, b)\n  super a\nend\n", 1),
+            ("def to_h(opts)\n  super.merge(extra: 1)\nend\n", 0),
+            ("def f(opts)\n  super.tap { |h| h }\nend\n", 0),
+            ("def f(opts)\n  super.merge(x: 1).freeze\nend\n", 0),
+            ("def f(a, b)\n  super(a).merge(x: 1)\nend\n", 1),
         ],
     );
 }
@@ -1045,22 +1036,21 @@ fn a_return_type_names_no_parameter() {
 
 #[test]
 fn a_parameter_property_and_a_bare_arrow_parameter_are_parameters() {
-    check(
+    check_in(
         unused_parameters,
+        "typescript",
         &[
             // A parameter property declares and assigns a field by existing.
             (
-                "typescript",
                 "class A extends B { constructor(private x: number) { super(); } }",
                 0,
             ),
             (
-                "typescript",
                 "class A extends B { constructor(x: number) { super(); } }",
                 1,
             ),
             // An arrow's bare parameter has no list around it and still belongs to it.
-            ("typescript", "const f = x => 1;", 1),
+            ("const f = x => 1;", 1),
         ],
     );
 }
@@ -1136,28 +1126,21 @@ fn unused_locals_across_languages() {
 
 #[test]
 fn unused_locals_resolve_bash_expansions_and_dynamic_scope() {
-    check(
+    check_in(
         unused_locals,
+        "bash",
         &[
             // A bash variable use is an expansion, resolved like any reference.
-            ("bash", "f() {\n  local x=1\n  echo \"$x\"\n}\n", 0),
-            ("bash", "f() {\n  local x=1\n  echo hi\n}\n", 1),
-            ("bash", "f() {\n  declare x=1 y\n  echo hi\n}\n", 1),
+            ("f() {\n  local x=1\n  echo \"$x\"\n}\n", 0),
+            ("f() {\n  local x=1\n  echo hi\n}\n", 1),
+            ("f() {\n  declare x=1 y\n  echo hi\n}\n", 1),
             // Bash scopes variables dynamically: a bare assignment in a function writes the
             // global, `export` exports one, and a command's prefix binds for that command.
-            (
-                "bash",
-                "f() {\n  PS1=x\n  export E=1\n  IFS=: read -r a\n}\n",
-                0,
-            ),
+            ("f() {\n  PS1=x\n  export E=1\n  IFS=: read -r a\n}\n", 0),
             // The shell reads these itself: word splitting, the locale, `getopts`.
-            (
-                "bash",
-                "f() {\n  local IFS=: LC_ALL=C OPTIND=1\n  echo $*\n}\n",
-                0,
-            ),
+            ("f() {\n  local IFS=: LC_ALL=C OPTIND=1\n  echo $*\n}\n", 0),
             // A local declared without a value is there for a callee to write.
-            ("bash", "f() {\n  local state line\n  _arguments\n}\n", 0),
+            ("f() {\n  local state line\n  _arguments\n}\n", 0),
         ],
     );
 }
@@ -1225,16 +1208,15 @@ fn broad_catches_across_languages() {
 
 #[test]
 fn shadowed_variables_javascript() {
-    check(
+    check_in(
         shadowed_variables,
+        "javascript",
         &[
             (
-                "javascript",
                 "function f() { let x = 1; function g() { let x = 2; return x; } return g() + x; }",
                 1,
             ),
             (
-                "javascript",
                 "function f() { let x = 1; function g() { let y = 2; return y; } return g() + x; }",
                 0,
             ),
@@ -1279,22 +1261,20 @@ fn a_block_binding_shadows_and_a_block_var_does_not() {
 
 #[test]
 fn an_outer_variable_declared_later_is_still_shadowed() {
-    check(
+    check_in(
         shadowed_variables,
+        "javascript",
         &[
             // An outer variable declared later is unreadable in the block; a function is not.
             (
-                "javascript",
                 "function f() { if (a) { const x = 2; x; } const x = 1; x; }",
                 0,
             ),
             (
-                "javascript",
                 "function f() { if (a) { const x = 2; x; } function x() {} }",
                 1,
             ),
             (
-                "javascript",
                 "function f() { function g() { const x = 2; x; } const x = 1; }",
                 1,
             ),
@@ -1337,21 +1317,19 @@ fn a_method_or_field_is_no_outer_binding() {
 // its function's.
 #[test]
 fn shadowed_variables_python() {
-    check(
+    check_in(
         shadowed_variables,
+        "python",
         &[
             (
-                "python",
                 "class S:\n    def x(self):\n        pass\n    def f(self):\n        x = 1\n        return x\n",
                 0,
             ),
             (
-                "python",
                 "class S:\n    x = 0\n    def f(self):\n        x = 1\n        return x\n",
                 0,
             ),
             (
-                "python",
                 "def f():\n    x = 1\n    def g():\n        x = 2\n        return x\n    return g, x\n",
                 1,
             ),
@@ -1363,22 +1341,20 @@ fn shadowed_variables_python() {
 // nothing is hidden. The declaration covers only its own function, not one nested in it.
 #[test]
 fn shadowed_variables_python_nonlocal_and_global() {
-    check(
+    check_in(
         shadowed_variables,
+        "python",
         &[
             (
-                "python",
                 "def f():\n    x = 1\n    def g():\n        nonlocal x\n        x = 2\n    return g, x\n",
                 0,
             ),
             (
-                "python",
                 "def f():\n    x = 1\n    def g():\n        nonlocal x\n        if c:\n            x = 2\n    return g, x\n",
                 0,
             ),
-            ("python", "X = 0\ndef f():\n    global X\n    X = 1\n", 0),
+            ("X = 0\ndef f():\n    global X\n    X = 1\n", 0),
             (
-                "python",
                 "def f():\n    x = 1\n    def g():\n        nonlocal x\n        def h():\n            x = 3\n            return x\n        x = 2\n        return h\n    return g, x\n",
                 1,
             ),
@@ -1442,15 +1418,15 @@ fn shadowed_variables_hide_parameters() {
 // A Java local never hides a method, which lives apart from the variables; it hides a field.
 #[test]
 fn shadowed_variables_java() {
-    check(
+    check_in(
         shadowed_variables,
+        "java",
         &[
             (
-                "java",
                 "class S { int x() { return 0; } void f() { int x = x(); x++; } }",
                 0,
             ),
-            ("java", "class S { int x; void f() { int x = 1; x++; } }", 1),
+            ("class S { int x; void f() { int x = 1; x++; } }", 1),
         ],
     );
 }
@@ -1460,16 +1436,15 @@ fn shadowed_variables_java() {
 // `err` is still an unused local.
 #[test]
 fn shadowed_variables_go() {
-    check(
+    check_in(
         shadowed_variables,
+        "go",
         &[
             (
-                "go",
                 "func f() {\n  x := g()\n  if x := h(); x {\n  }\n  _ = x\n}\n",
                 1,
             ),
             (
-                "go",
                 "func f() error {\n  v, err := g()\n  if err := h(v); err != nil {\n    return err\n  }\n  for {\n    err := k()\n    _ = err\n  }\n  return err\n}\n",
                 0,
             ),
@@ -1495,32 +1470,23 @@ fn shadowed_variables_go() {
 // associated const is no outer binding, since a bare name never reaches it; a nested `fn` is.
 #[test]
 fn shadowed_variables_rust() {
-    check(
+    check_in(
         shadowed_variables,
+        "rust",
         &[
-            ("rust", "fn f() { let x = 1; { let x = 2; x; } x; }", 1),
-            ("rust", "fn f() { let x = { let x = 2; x }; x; }", 0),
-            ("rust", "fn f() { { let x = 2; x; } let x = 1; x; }", 0),
+            ("fn f() { let x = 1; { let x = 2; x; } x; }", 1),
+            ("fn f() { let x = { let x = 2; x }; x; }", 0),
+            ("fn f() { { let x = 2; x; } let x = 1; x; }", 0),
+            ("impl S { fn x(&self) {} fn f(&self) { let x = 1; x; } }", 0),
             (
-                "rust",
-                "impl S { fn x(&self) {} fn f(&self) { let x = 1; x; } }",
-                0,
-            ),
-            (
-                "rust",
                 "trait T { fn x(&self) {} fn f(&self) { let x = 1; x; } }",
                 0,
             ),
             (
-                "rust",
                 "impl S { const X: u8 = 0; fn f(&self) { let X = 1; X; } }",
                 0,
             ),
-            (
-                "rust",
-                "impl S { fn f(&self) { fn x() {} { let x = 1; x; } } }",
-                1,
-            ),
+            ("impl S { fn f(&self) { fn x() {} { let x = 1; x; } } }", 1),
         ],
     );
 }
@@ -1530,50 +1496,22 @@ fn shadowed_variables_rust() {
 // string. `{{` is a literal brace, and another macro's string is no template.
 #[test]
 fn rust_format_strings_read_their_placeholders_as_uses() {
-    check(
+    check_in(
         unused_locals,
+        "rust",
         &[
+            ("fn f() {\n  let a = 1;\n  println!(\"{}\", a);\n}\n", 0),
+            ("fn f() {\n  let a = 1;\n  eprintln!(\"w: {a}\");\n}\n", 0),
+            ("fn f() {\n  let a = 1;\n  print!(\"{a:?}\");\n}\n", 0),
+            ("fn f() {\n  let w = 3;\n  print!(\"{:>w$}\", 1);\n}\n", 0),
             (
-                "rust",
-                "fn f() {\n  let a = 1;\n  println!(\"{}\", a);\n}\n",
-                0,
-            ),
-            (
-                "rust",
-                "fn f() {\n  let a = 1;\n  eprintln!(\"w: {a}\");\n}\n",
-                0,
-            ),
-            (
-                "rust",
-                "fn f() {\n  let a = 1;\n  print!(\"{a:?}\");\n}\n",
-                0,
-            ),
-            (
-                "rust",
-                "fn f() {\n  let w = 3;\n  print!(\"{:>w$}\", 1);\n}\n",
-                0,
-            ),
-            (
-                "rust",
                 "fn f() {\n  let p = 3;\n  print!(\"{x:.p$}\", x = 1.0);\n}\n",
                 0,
             ),
-            (
-                "rust",
-                "fn f() {\n  let a = 1;\n  std::println!(r\"{a}\");\n}\n",
-                0,
-            ),
-            (
-                "rust",
-                "fn f() {\n  let a = 1;\n  print!(\"{{a}}\");\n}\n",
-                1,
-            ),
-            (
-                "rust",
-                "fn f() {\n  let a = 1;\n  print!(\"{0}\", 2);\n}\n",
-                1,
-            ),
-            ("rust", "fn f() {\n  let a = 1;\n  other!(\"{a}\");\n}\n", 1),
+            ("fn f() {\n  let a = 1;\n  std::println!(r\"{a}\");\n}\n", 0),
+            ("fn f() {\n  let a = 1;\n  print!(\"{{a}}\");\n}\n", 1),
+            ("fn f() {\n  let a = 1;\n  print!(\"{0}\", 2);\n}\n", 1),
+            ("fn f() {\n  let a = 1;\n  other!(\"{a}\");\n}\n", 1),
         ],
     );
 }
@@ -1610,48 +1548,27 @@ fn a_rust_token_tree_reads_default_as_a_keyword() {
 
 #[test]
 fn rust_format_strings_read_parameters_as_uses() {
-    check(
+    check_in(
         unused_parameters,
+        "rust",
         &[
+            ("fn f(a: u8, b: u8) -> String { format!(\"{a}{b}\") }", 0),
             (
-                "rust",
-                "fn f(a: u8, b: u8) -> String { format!(\"{a}{b}\") }",
-                0,
-            ),
-            (
-                "rust",
                 "fn f(o: &mut String, a: u8) { write!(o, \"{a}\").unwrap(); }",
                 0,
             ),
+            ("fn f(a: u8, b: u8) { assert_eq!(a, 1, \"{b}\"); }", 0),
+            ("fn f(a: u8, b: u8) { assert!(a > 1, \"{b} {}\", a); }", 0),
+            ("fn f(a: u8) { tracing::warn!(\"{a}\"); }", 0),
             (
-                "rust",
-                "fn f(a: u8, b: u8) { assert_eq!(a, 1, \"{b}\"); }",
-                0,
-            ),
-            (
-                "rust",
-                "fn f(a: u8, b: u8) { assert!(a > 1, \"{b} {}\", a); }",
-                0,
-            ),
-            ("rust", "fn f(a: u8) { tracing::warn!(\"{a}\"); }", 0),
-            (
-                "rust",
                 "fn f(a: u8) -> Report { color_eyre::eyre::eyre!(\"{a}\") }",
                 0,
             ),
-            (
-                "rust",
-                "fn f(a: u8, b: u8) -> String { format!(\"{a}\") }",
-                1,
-            ),
+            ("fn f(a: u8, b: u8) -> String { format!(\"{a}\") }", 1),
             // A macro nested in another's arguments is tokens, not an invocation node.
-            ("rust", "fn f(a: u8) { assert!(g(&format!(\"{a}\"))); }", 0),
-            ("rust", "fn f(a: u8) { vec![std::format!(\"{a}\")]; }", 0),
-            (
-                "rust",
-                "fn f(a: u8, b: u8) { vec![other!(\"{b}\"), a]; }",
-                1,
-            ),
+            ("fn f(a: u8) { assert!(g(&format!(\"{a}\"))); }", 0),
+            ("fn f(a: u8) { vec![std::format!(\"{a}\")]; }", 0),
+            ("fn f(a: u8, b: u8) { vec![other!(\"{b}\"), a]; }", 1),
         ],
     );
 }
@@ -1735,15 +1652,15 @@ fn a_python_or_julia_handler_tags_the_variable_it_binds() {
 // not what the author wrote, so none of them is judged.
 #[test]
 fn a_parameter_list_holding_a_parse_error_is_not_judged() {
-    check(
+    check_in(
         unused_parameters,
+        "c",
         &[
             (
-                "c",
                 "void f(xxh_u64 *XXH_RESTRICT acc, int n) { (void)acc; return; }",
                 0,
             ),
-            ("c", "void g(int *a, int n) { return; }", 2),
+            ("void g(int *a, int n) { return; }", 2),
         ],
     );
 }
@@ -1843,31 +1760,22 @@ fn a_handler_returning_only_nothing_is_an_empty_catch() {
 // compared from their first statement.
 #[test]
 fn ruby_duplicate_branches_read_then_and_else_arms() {
-    check(
+    check_in(
         duplicate_branches,
+        "ruby",
         &[
+            ("def f(c)\n  if c\n    g\n  else\n    g\n  end\nend\n", 1),
+            ("def f(c)\n  if c\n    g\n  else\n    h\n  end\nend\n", 0),
+            ("def f(c)\n  if c then g else g end\nend\n", 1),
             (
-                "ruby",
-                "def f(c)\n  if c\n    g\n  else\n    g\n  end\nend\n",
-                1,
-            ),
-            (
-                "ruby",
-                "def f(c)\n  if c\n    g\n  else\n    h\n  end\nend\n",
-                0,
-            ),
-            ("ruby", "def f(c)\n  if c then g else g end\nend\n", 1),
-            (
-                "ruby",
                 "def f(c)\n  unless c\n    g(1)\n  else\n    g(1)\n  end\nend\n",
                 1,
             ),
             (
-                "ruby",
                 "def f(x)\n  case x\n  when 1\n    g\n  else\n    g\n  end\nend\n",
                 1,
             ),
-            ("ruby", "def f(c)\n  if c\n    g\n  end\nend\n", 0),
+            ("def f(c)\n  if c\n    g\n  end\nend\n", 0),
         ],
     );
 }

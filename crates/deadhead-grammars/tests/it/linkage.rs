@@ -12,12 +12,24 @@ use deadhead_core::{
     CorpusPaths, DefKind, FileDigest, Visibility, corpus_symbols, corpus_visibility,
     resolve_linkage, unbound_references,
 };
-use digests::digest;
+use digests::{digest, digest_in};
 
 /// The names `files[at]` sees across the file boundary.
 fn visible_names(files: &[FileDigest], at: usize) -> BTreeSet<String> {
     let visible = corpus_visibility(files, &corpus_symbols(files));
     visible[at].keys().cloned().collect()
+}
+
+/// Asserts that `files[at]` sees each of `seen` across the file boundary and none of `unseen`.
+#[track_caller]
+fn assert_sees(files: &[FileDigest], at: usize, seen: &[&str], unseen: &[&str]) {
+    let names = visible_names(files, at);
+    for name in seen {
+        assert!(names.contains(*name), "{name} in {names:?}");
+    }
+    for name in unseen {
+        assert!(!names.contains(*name), "{name} not in {names:?}");
+    }
 }
 
 #[test]
@@ -143,104 +155,118 @@ fn unbound_references_carry_the_namespace_a_reference_qualifies() {
 
 #[test]
 fn a_module_nested_definition_is_visible_under_its_qualified_name() {
-    let files = digest(&[
-        ("julia", "mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
-        (
+    assert_sees(
+        &digest_in(
             "julia",
-            "a.jl",
-            "spliced() = 1\nmodule A\nnested() = 2\nend\n",
+            &[
+                ("mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
+                ("a.jl", "spliced() = 1\nmodule A\nnested() = 2\nend\n"),
+                ("b.jl", "f() = 1\n"),
+            ],
         ),
-        ("julia", "b.jl", "f() = 1\n"),
-    ]);
-    let names = visible_names(&files, 2);
-    assert!(names.contains("spliced"));
-    assert!(names.contains("A.nested"));
-    assert!(!names.contains("nested"));
+        2,
+        &["spliced", "A.nested"],
+        &["nested"],
+    );
 }
 
 #[test]
 fn a_spliced_definition_is_visible_under_the_module_it_splices_into() {
-    let files = digest(&[
-        (
+    assert_sees(
+        &digest_in(
             "julia",
-            "mod.jl",
-            "module M\ninclude(\"a.jl\")\ninclude(\"b.jl\")\nend\n",
+            &[
+                (
+                    "mod.jl",
+                    "module M\ninclude(\"a.jl\")\ninclude(\"b.jl\")\nend\n",
+                ),
+                ("a.jl", "helper() = 1\n"),
+                ("b.jl", "f() = 1\n"),
+            ],
         ),
-        ("julia", "a.jl", "helper() = 1\n"),
-        ("julia", "b.jl", "f() = 1\n"),
-    ]);
-    let names = visible_names(&files, 2);
-    assert!(names.contains("helper"));
-    assert!(names.contains("M.helper"));
+        2,
+        &["helper", "M.helper"],
+        &[],
+    );
 }
 
 #[test]
 fn a_julia_include_through_joinpath_of_literals_splices_the_file() {
-    let files = digest(&[
-        (
+    assert_sees(
+        &digest_in(
             "julia",
-            "mod.jl",
-            "include(joinpath(@__DIR__, \"sub\", \"a.jl\"))\n\
+            &[
+                (
+                    "mod.jl",
+                    "include(joinpath(@__DIR__, \"sub\", \"a.jl\"))\n\
              include(joinpath(\"sub\", \"b.jl\"))\n\
              include(joinpath(@__DIR__, dir, \"c.jl\"))\n\
              include(\"d.jl\")\n",
+                ),
+                ("sub/a.jl", "helper() = 1\n"),
+                ("sub/b.jl", "other() = 1\n"),
+                ("c.jl", "unseen() = 1\n"),
+                ("d.jl", "f() = 1\n"),
+            ],
         ),
-        ("julia", "sub/a.jl", "helper() = 1\n"),
-        ("julia", "sub/b.jl", "other() = 1\n"),
-        ("julia", "c.jl", "unseen() = 1\n"),
-        ("julia", "d.jl", "f() = 1\n"),
-    ]);
-    let names = visible_names(&files, 4);
-    assert!(names.contains("helper"));
-    assert!(names.contains("other"));
-    assert!(!names.contains("unseen"));
+        4,
+        &["helper", "other"],
+        &["unseen"],
+    );
 }
 
 #[test]
 fn julia_scripts_sharing_an_include_do_not_see_each_other() {
-    let files = digest(&[
-        ("julia", "a.jl", "include(\"setup.jl\")\nconst dev = 1\n"),
-        ("julia", "b.jl", "include(\"setup.jl\")\nf() = dev\n"),
-        ("julia", "setup.jl", "setup() = 1\n"),
-    ]);
-    let names = visible_names(&files, 1);
-    assert!(names.contains("setup"));
-    assert!(!names.contains("dev"));
-    assert!(visible_names(&files, 2).contains("dev"));
+    let files = digest_in(
+        "julia",
+        &[
+            ("a.jl", "include(\"setup.jl\")\nconst dev = 1\n"),
+            ("b.jl", "include(\"setup.jl\")\nf() = dev\n"),
+            ("setup.jl", "setup() = 1\n"),
+        ],
+    );
+    assert_sees(&files, 1, &["setup"], &["dev"]);
+    assert_sees(&files, 2, &["dev"], &[]);
 }
 
 #[test]
 fn a_module_body_definition_is_visible_bare_to_the_files_it_splices_in() {
-    let files = digest(&[
-        (
+    assert_sees(
+        &digest_in(
             "julia",
-            "mod.jl",
-            "module M\nhelper() = 1\nmodule A\nnested() = 2\nend\ninclude(\"b.jl\")\nend\n",
+            &[
+                (
+                    "mod.jl",
+                    "module M\nhelper() = 1\nmodule A\nnested() = 2\nend\ninclude(\"b.jl\")\nend\n",
+                ),
+                ("b.jl", "f() = 1\n"),
+            ],
         ),
-        ("julia", "b.jl", "f() = 1\n"),
-    ]);
-    let names = visible_names(&files, 1);
-    assert!(names.contains("helper"));
-    assert!(names.contains("M.helper"));
-    assert!(!names.contains("nested"));
-    assert!(names.contains("A.nested"));
+        1,
+        &["helper", "M.helper", "A.nested"],
+        &["nested"],
+    );
 }
 
 #[test]
 fn a_splice_inside_a_submodule_qualifies_under_that_submodule() {
-    let files = digest(&[
-        (
+    assert_sees(
+        &digest_in(
             "julia",
-            "mod.jl",
-            "module M\ninclude(\"x.jl\")\ninclude(\"b.jl\")\nend\n",
+            &[
+                (
+                    "mod.jl",
+                    "module M\ninclude(\"x.jl\")\ninclude(\"b.jl\")\nend\n",
+                ),
+                ("x.jl", "module X\ninclude(\"y.jl\")\nend\n"),
+                ("y.jl", "deep() = 1\n"),
+                ("b.jl", "f() = 1\n"),
+            ],
         ),
-        ("julia", "x.jl", "module X\ninclude(\"y.jl\")\nend\n"),
-        ("julia", "y.jl", "deep() = 1\n"),
-        ("julia", "b.jl", "f() = 1\n"),
-    ]);
-    let names = visible_names(&files, 3);
-    assert!(names.contains("X.deep"));
-    assert!(!names.contains("M.deep"));
+        3,
+        &["X.deep"],
+        &["M.deep"],
+    );
 }
 
 #[test]
@@ -259,23 +285,25 @@ fn a_splice_language_that_reaches_no_namespace_keeps_bare_names() {
 // `static` function or a struct stays in the unit defining it.
 #[test]
 fn a_c_static_stays_in_its_translation_unit() {
-    let files = digest(&[
-        ("c", "uv.h", "int api(void);\n"),
-        (
+    assert_sees(
+        &digest_in(
             "c",
-            "src/timer.c",
-            "#include \"../uv.h\"\nint start(int cb) { return cb; }\n",
+            &[
+                ("uv.h", "int api(void);\n"),
+                (
+                    "src/timer.c",
+                    "#include \"../uv.h\"\nint start(int cb) { return cb; }\n",
+                ),
+                (
+                    "test/loop.c",
+                    "#include \"../uv.h\"\nstatic void cb(void) {}\nstruct ctx { int n; };\nint api(void) { return 1; }\n",
+                ),
+            ],
         ),
-        (
-            "c",
-            "test/loop.c",
-            "#include \"../uv.h\"\nstatic void cb(void) {}\nstruct ctx { int n; };\nint api(void) { return 1; }\n",
-        ),
-    ]);
-    let names = visible_names(&files, 1);
-    assert!(names.contains("api"), "{names:?}");
-    assert!(!names.contains("cb"), "{names:?}");
-    assert!(!names.contains("ctx"), "{names:?}");
+        1,
+        &["api"],
+        &["cb", "ctx"],
+    );
 }
 
 // Inclusion reaches every definition of the files a unit includes, transitively, a `static
@@ -348,17 +376,22 @@ fn a_c_header_sees_what_its_includers_reach() {
 // `src/unix/internal.h` reaches `src/uv-common.h` under `-Isrc`.
 #[test]
 fn a_c_include_off_the_relative_path_resolves_by_suffix() {
-    let files = digest(&[
-        (
+    assert_sees(
+        &digest_in(
             "c",
-            "src/common.h",
-            "static inline int shared(void) { return 0; }\n",
+            &[
+                (
+                    "src/common.h",
+                    "static inline int shared(void) { return 0; }\n",
+                ),
+                ("src/unix/internal.h", "#include \"common.h\"\n"),
+                ("src/unix/core.c", "#include \"internal.h\"\n"),
+            ],
         ),
-        ("c", "src/unix/internal.h", "#include \"common.h\"\n"),
-        ("c", "src/unix/core.c", "#include \"internal.h\"\n"),
-    ]);
-    let names = visible_names(&files, 2);
-    assert!(names.contains("shared"), "{names:?}");
+        2,
+        &["shared"],
+        &[],
+    );
 }
 
 // `struct loop *l` names a struct and `struct loop;` declares one; only a body defines it,
@@ -389,23 +422,22 @@ fn a_c_struct_without_a_body_defines_nothing() {
 
 #[test]
 fn a_ruby_module_body_stays_invisible_across_a_require() {
-    let files = digest(&[
-        (
+    assert_sees(
+        &digest_in(
             "ruby",
-            "main.rb",
-            "require_relative 'a'\nrequire_relative 'b'\n",
+            &[
+                ("main.rb", "require_relative 'a'\nrequire_relative 'b'\n"),
+                (
+                    "a.rb",
+                    "def spliced\n  1\nend\nmodule A\n  def nested\n    2\n  end\nend\n",
+                ),
+                ("b.rb", "def f\n  1\nend\n"),
+            ],
         ),
-        (
-            "ruby",
-            "a.rb",
-            "def spliced\n  1\nend\nmodule A\n  def nested\n    2\n  end\nend\n",
-        ),
-        ("ruby", "b.rb", "def f\n  1\nend\n"),
-    ]);
-    let names = visible_names(&files, 2);
-    assert!(names.contains("spliced"));
-    assert!(!names.contains("nested"));
-    assert!(!names.contains("A.nested"));
+        2,
+        &["spliced"],
+        &["nested", "A.nested"],
+    );
 }
 
 #[test]
@@ -498,69 +530,82 @@ fn an_exported_generator_declaration_is_visible_to_an_importer_ecmascript() {
 
 #[test]
 fn a_python_relative_import_resolves_against_the_importing_package() {
-    let files = digest(&[
-        ("python", "pkg/util.py", "def helper():\n    return 1\n"),
-        (
+    assert_sees(
+        &digest_in(
             "python",
-            "pkg/__init__.py",
-            "def init_helper():\n    return 2\n",
+            &[
+                ("pkg/util.py", "def helper():\n    return 1\n"),
+                ("pkg/__init__.py", "def init_helper():\n    return 2\n"),
+                (
+                    "pkg/sub/mod.py",
+                    "from ..util import helper\nfrom .. import init_helper\n\ndef f():\n    return helper() + init_helper()\n",
+                ),
+            ],
         ),
-        (
-            "python",
-            "pkg/sub/mod.py",
-            "from ..util import helper\nfrom .. import init_helper\n\ndef f():\n    return helper() + init_helper()\n",
-        ),
-    ]);
-    let names = visible_names(&files, 2);
-    assert!(names.contains("helper"));
-    assert!(names.contains("init_helper"));
+        2,
+        &["helper", "init_helper"],
+        &[],
+    );
 }
 
 #[test]
 fn a_rust_use_resolves_its_module_path_by_suffix() {
-    let files = digest(&[
-        (
+    assert_sees(
+        &digest_in(
             "rust",
-            "src/a/b.rs",
-            "pub fn item() {}\npub fn other() {}\n",
+            &[
+                ("src/a/b.rs", "pub fn item() {}\npub fn other() {}\n"),
+                ("src/c/mod.rs", "pub fn star() {}\n"),
+                (
+                    "src/main.rs",
+                    "use crate::a::b::item;\nuse crate::c::*;\nfn main() { item(); star(); }\n",
+                ),
+            ],
         ),
-        ("rust", "src/c/mod.rs", "pub fn star() {}\n"),
-        (
-            "rust",
-            "src/main.rs",
-            "use crate::a::b::item;\nuse crate::c::*;\nfn main() { item(); star(); }\n",
-        ),
-    ]);
-    let names = visible_names(&files, 2);
-    assert!(names.contains("item"));
-    assert!(names.contains("star"));
-    assert!(!names.contains("other"));
+        2,
+        &["item", "star"],
+        &["other"],
+    );
 }
 
 #[test]
 fn a_java_file_sees_its_package_types_and_its_imports() {
-    let files = digest(&[
-        (
-            "java",
-            "com/a/Same.java",
-            "package com.a;\npublic class Same { void m() {} }\n",
-        ),
-        (
-            "java",
-            "com/b/Other.java",
-            "package com.b;\npublic class Other {}\n",
-        ),
-        (
-            "java",
-            "com/a/User.java",
-            "package com.a;\nimport com.b.Other;\npublic class User { Same s; Other o; }\n",
-        ),
-    ]);
-    let names = visible_names(&files, 2);
-    assert!(names.contains("Same"));
-    assert!(names.contains("Other"));
     // A method is reached through a receiver, never a bare same-package name.
-    assert!(!names.contains("m"));
+    assert_sees(
+        &digest_in(
+            "java",
+            &[
+                (
+                    "com/a/Same.java",
+                    "package com.a;\npublic class Same { void m() {} }\n",
+                ),
+                (
+                    "com/b/Other.java",
+                    "package com.b;\npublic class Other {}\n",
+                ),
+                (
+                    "com/a/User.java",
+                    "package com.a;\nimport com.b.Other;\npublic class User { Same s; Other o; }\n",
+                ),
+            ],
+        ),
+        2,
+        &["Same", "Other"],
+        &["m"],
+    );
+}
+
+/// Asserts the `(file, name, visibility)` of each definition in `files`, sorted.
+#[track_caller]
+fn assert_visibilities(files: &[FileDigest], expected: &[(usize, &str, Visibility)]) {
+    let table = corpus_symbols(files);
+    let mut rows: Vec<_> = table
+        .defs
+        .iter()
+        .map(|d| (d.file, d.name.as_str(), d.visibility))
+        .collect();
+    rows.sort();
+    assert_eq!(rows, expected);
 }
 
 #[test]
@@ -589,16 +634,9 @@ fn visibility_reads_each_languages_declared_modifier() {
         ),
         ("python", "a.py", "def f():\n    return 1\n"),
     ]);
-    let table = corpus_symbols(&files);
-    let mut rows: Vec<_> = table
-        .defs
-        .iter()
-        .map(|d| (d.file, d.name.as_str(), d.visibility))
-        .collect();
-    rows.sort();
-    assert_eq!(
-        rows,
-        [
+    assert_visibilities(
+        &files,
+        &[
             (0, "closed", Private),
             (0, "open", Public),
             (1, "closed", Private),
@@ -614,7 +652,7 @@ fn visibility_reads_each_languages_declared_modifier() {
             (4, "closed", Private),
             (4, "open", Public),
             (5, "f", Unknown),
-        ]
+        ],
     );
 }
 
@@ -853,36 +891,41 @@ fn aliased(
 
 const HELPER: &str = "export function helper(): number {\n  return 1;\n}\n";
 
+/// Whether the file at `importer`, importing `helper` from `specifier`, sees the `helper`
+/// that the file at `exporter` exports, under the tsconfig files `configs`.
+fn alias_reaches_helper(
+    configs: &[(&str, &str)],
+    exporter: &str,
+    importer: &str,
+    specifier: &str,
+) -> bool {
+    let source = format!(
+        "import {{ helper }} from '{specifier}';\nexport function f(): number {{\n  return helper();\n}}\n"
+    );
+    let (_dir, files) = aliased(configs, &[(exporter, HELPER), (importer, &source)]);
+    visible_names(&files, 1).contains("helper")
+}
+
 #[test]
 fn a_typescript_import_resolves_through_a_paths_alias() {
     let config = "{\n  // aliases\n  \"compilerOptions\": {\n    \"paths\": { \"@/*\": [\"./src/*\"] },\n  },\n}\n";
-    let (_dir, files) = aliased(
+    assert!(alias_reaches_helper(
         &[("tsconfig.json", config)],
-        &[
-            ("src/lib/a.ts", HELPER),
-            (
-                "src/app/b.ts",
-                "import { helper } from '@/lib/a';\nexport function f(): number {\n  return helper();\n}\n",
-            ),
-        ],
-    );
-    assert!(visible_names(&files, 1).contains("helper"));
+        "src/lib/a.ts",
+        "src/app/b.ts",
+        "@/lib/a",
+    ));
 }
 
 #[test]
 fn a_typescript_import_resolves_from_the_base_url() {
     let config = "{ \"compilerOptions\": { \"baseUrl\": \"src\" } }\n";
-    let (_dir, files) = aliased(
+    assert!(alias_reaches_helper(
         &[("tsconfig.json", config)],
-        &[
-            ("src/lib/a.ts", HELPER),
-            (
-                "src/app/b.ts",
-                "import { helper } from 'lib/a';\nexport function f(): number {\n  return helper();\n}\n",
-            ),
-        ],
-    );
-    assert!(visible_names(&files, 1).contains("helper"));
+        "src/lib/a.ts",
+        "src/app/b.ts",
+        "lib/a",
+    ));
 }
 
 // `paths` in an extended config resolve against the directory of the config that sets them.
@@ -890,7 +933,7 @@ fn a_typescript_import_resolves_from_the_base_url() {
 fn a_typescript_alias_from_an_extended_config_resolves() {
     let base =
         "{ \"compilerOptions\": { \"paths\": { \"~lib/*\": [\"./packages/app/src/lib/*\"] } } }\n";
-    let (_dir, files) = aliased(
+    assert!(alias_reaches_helper(
         &[
             ("tsconfig.base.json", base),
             (
@@ -898,28 +941,18 @@ fn a_typescript_alias_from_an_extended_config_resolves() {
                 "{ \"extends\": \"../../tsconfig.base.json\" }\n",
             ),
         ],
-        &[
-            ("packages/app/src/lib/a.ts", HELPER),
-            (
-                "packages/app/src/b.ts",
-                "import { helper } from '~lib/a';\nexport function f(): number {\n  return helper();\n}\n",
-            ),
-        ],
-    );
-    assert!(visible_names(&files, 1).contains("helper"));
+        "packages/app/src/lib/a.ts",
+        "packages/app/src/b.ts",
+        "~lib/a",
+    ));
 }
 
 #[test]
 fn a_bare_typescript_specifier_without_a_config_names_a_package() {
-    let (_dir, files) = aliased(
+    assert!(!alias_reaches_helper(
         &[],
-        &[
-            ("src/lib/a.ts", HELPER),
-            (
-                "src/b.ts",
-                "import { helper } from 'lib/a';\nexport function f(): number {\n  return helper();\n}\n",
-            ),
-        ],
-    );
-    assert!(!visible_names(&files, 1).contains("helper"));
+        "src/lib/a.ts",
+        "src/b.ts",
+        "lib/a"
+    ));
 }

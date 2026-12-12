@@ -74,10 +74,23 @@ fn duplicates_between(files: &[(&str, &str)]) -> Vec<Finding> {
     duplicates(&scan(dir.path()))
 }
 
-/// Asserts no duplicate joins the Julia files `a.jl` and `b.jl`, holding `a` and `b`.
+/// Asserts no duplicate joins the files `a.{ext}` and `b.{ext}`, holding `a` and `b`.
+#[track_caller]
+fn assert_no_duplicate(ext: &str, a: &str, b: &str) {
+    let (a_path, b_path) = (format!("a.{ext}"), format!("b.{ext}"));
+    assert_none(&duplicates_between(&[(&a_path, a), (&b_path, b)]));
+}
+
+/// [`assert_no_duplicate`] over `fill(a)` and `fill(b)`.
+#[track_caller]
+fn assert_fillings_apart(ext: &str, fill: impl Fn(&str) -> String, a: &str, b: &str) {
+    assert_no_duplicate(ext, &fill(a), &fill(b));
+}
+
+/// [`assert_no_duplicate`] over Julia files.
 #[track_caller]
 fn assert_no_julia_duplicate(a: &str, b: &str) {
-    assert_none(&duplicates_between(&[("a.jl", a), ("b.jl", b)]));
+    assert_no_duplicate("jl", a, b);
 }
 
 fn units(f: &Finding) -> Vec<&str> {
@@ -375,10 +388,11 @@ fn rust_accessor(ty: &str, field: &str, method: &str) -> String {
 // not make two unrelated getters a clone.
 #[test]
 fn a_one_line_rust_accessor_does_not_clear_the_floor_on_its_signature() {
-    assert_none(&duplicates_between(&[
-        ("a.rs", &rust_accessor("A", "ids", "id_at")),
-        ("b.rs", &rust_accessor("B", "names", "name_at")),
-    ]));
+    assert_no_duplicate(
+        "rs",
+        &rust_accessor("A", "ids", "id_at"),
+        &rust_accessor("B", "names", "name_at"),
+    );
     let files = digests::digest(&[("rust", "a.rs", &rust_accessor("A", "ids", "id_at"))]);
     assert!(clone_units(&files, DEFAULT_MIN_SIZE, "near_duplicate").is_empty());
 }
@@ -424,16 +438,11 @@ fn a_duplicated_block_inside_different_functions_still_anchors() {
 // 18 named nodes each, control-free, on a second grammar.
 #[test]
 fn trivial_python_methods_of_the_same_shape_are_not_duplicates() {
-    assert_none(&duplicates_between(&[
-        (
-            "a.py",
-            "class A:\n    def __repr__(self):\n        return \"A(%r, %r)\" % (self.x, self.y)\n",
-        ),
-        (
-            "b.py",
-            "class B:\n    def __repr__(self):\n        return \"B(%r, %r)\" % (self.u, self.v)\n",
-        ),
-    ]));
+    assert_no_duplicate(
+        "py",
+        "class A:\n    def __repr__(self):\n        return \"A(%r, %r)\" % (self.x, self.y)\n",
+        "class B:\n    def __repr__(self):\n        return \"B(%r, %r)\" % (self.u, self.v)\n",
+    );
 }
 
 // The `if` keeps the pair above the control-free floor, so this exercises the config knob.
@@ -1085,12 +1094,12 @@ fn a_string_literal_hashes_alike_whatever_its_escapes() {
 #[test]
 fn a_long_string_literal_does_not_grow_a_clone_past_the_floor() {
     let call = |msg: &str| format!("fn check_all() {{\n    check({msg});\n}}\n");
-    let a = call("\"a\\nb\\nc\\nd\\ne\\nf\\ng\\nh\\ni\\nj\\nk\"");
-    let b = call("\"l\\nm\\nn\\no\\np\\nq\\nr\\ns\\nt\\nu\\nv\"");
-    assert_none(&duplicates_between(&[
-        ("a.rs", a.as_str()),
-        ("b.rs", b.as_str()),
-    ]));
+    assert_fillings_apart(
+        "rs",
+        call,
+        "\"a\\nb\\nc\\nd\\ne\\nf\\ng\\nh\\ni\\nj\\nk\"",
+        "\"l\\nm\\nn\\no\\np\\nq\\nr\\ns\\nt\\nu\\nv\"",
+    );
 }
 
 // An interpolation is code inside the literal, so copies interpolating different
@@ -1102,10 +1111,5 @@ fn an_interpolation_keeps_its_code_in_a_clone() {
             "def describe(x):\n    if x > 10:\n        emit(f\"over {{{inner}}}\", x)\n        return x - 10\n    emit(\"fine\", x)\n    return x\n"
         )
     };
-    let a = describe("x");
-    let b = describe("limit(x, 10) * scale(x)");
-    assert_none(&duplicates_between(&[
-        ("a.py", a.as_str()),
-        ("b.py", b.as_str()),
-    ]));
+    assert_fillings_apart("py", describe, "x", "limit(x, 10) * scale(x)");
 }

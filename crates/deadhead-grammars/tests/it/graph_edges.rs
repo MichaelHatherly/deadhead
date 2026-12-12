@@ -27,6 +27,13 @@ fn assert_cohesion(lang: &str, cases: &[(&str, bool)]) {
     }
 }
 
+/// [`assert_cohesion`] over `(language, source, cohesive)` cases.
+fn assert_cohesion_cases(cases: &[(&str, &str, bool)]) {
+    for &(lang, src, cohesive) in cases {
+        assert_cohesion(lang, &[(src, cohesive)]);
+    }
+}
+
 #[test]
 fn a_callable_bound_to_a_name_is_the_target_of_a_reference_to_that_name() {
     let registry = Registry::new();
@@ -241,7 +248,7 @@ fn binding_groups_link_cpp_methods_through_this() {
 
 #[test]
 fn binding_groups_link_a_callable_bound_to_a_name_to_its_callers() {
-    let cases = [
+    assert_cohesion_cases(&[
         (
             "typescript",
             "const quoted = (t: string) => t.trim();\nexport const literal = (t: string) => quoted(t);\n",
@@ -267,10 +274,7 @@ fn binding_groups_link_a_callable_bound_to_a_name_to_its_callers() {
             "const quoted = (t: string) => t;\nexport const literal = (t: string) => t;\n",
             false,
         ),
-    ];
-    for (lang, src, cohesive) in cases {
-        assert_cohesion(lang, &[(src, cohesive)]);
-    }
+    ]);
 }
 
 fn table(typed: &str) -> String {
@@ -293,55 +297,47 @@ fn shared(inner: &str) -> String {
 
 #[test]
 fn binding_groups_link_a_values_callables_to_the_units_that_read_its_name() {
-    // `SHAPE` is no unit, so the arrows its initialiser holds and the helpers it names
-    // belong to it, and through its name to the function that reads the table.
-    assert_cohesion("typescript", &[(&table(": any"), true)]);
-    assert_cohesion("javascript", &[(&table(""), true)]);
-    // A table nothing reads stays apart from the function beside it.
-    assert_cohesion(
-        "typescript",
-        &[(
+    assert_cohesion_cases(&[
+        // `SHAPE` is no unit, so the arrows its initialiser holds and the helpers it names
+        // belong to it, and through its name to the function that reads the table.
+        ("typescript", &table(": any"), true),
+        ("javascript", &table(""), true),
+        // A table nothing reads stays apart from the function beside it.
+        (
+            "typescript",
             "const isNames = (v: any) => Array.isArray(v);\nconst SHAPE = { order: isNames };\nexport function check(saved: any) { return saved; }\n",
             false,
-        )],
-    );
-    // A table listing other tables holds what they hold.
-    assert_cohesion("typescript", &[(&nested(": any"), true)]);
-    assert_cohesion("javascript", &[(&nested(""), true)]);
-    assert_cohesion(
-        "typescript",
-        &[(
+        ),
+        // A table listing other tables holds what they hold.
+        ("typescript", &nested(": any"), true),
+        ("javascript", &nested(""), true),
+        (
+            "typescript",
             "const SIZES = { check: (v: any) => typeof v === 'number' };\nconst ORDER = { check: (v: any) => Array.isArray(v) };\nconst ALL = [SIZES, ORDER];\nexport function check(saved: any) { return saved; }\n",
             false,
-        )],
-    );
-    // Two tables naming one table of arrows bring their readers together through it, a
-    // cycle between tables ends the walk, and a shared table with no callables links
-    // nothing.
-    assert_cohesion("typescript", &[(&shared("{ check: (v: any) => v }"), true)]);
-    assert_cohesion("typescript", &[(&shared("{ limit: 1 }"), false)]);
-    assert_cohesion(
-        "typescript",
-        &[(
+        ),
+        // Two tables naming one table of arrows bring their readers together through it, a
+        // cycle between tables ends the walk, and a shared table with no callables links
+        // nothing.
+        ("typescript", &shared("{ check: (v: any) => v }"), true),
+        ("typescript", &shared("{ limit: 1 }"), false),
+        (
+            "typescript",
             "const A = { a: (v: any) => v, next: () => B };\nconst B = { b: (v: any) => v, prev: A };\nexport function f(x: any) { return A.a(x); }\n",
             true,
-        )],
-    );
-    // Nothing reads `api`, so its unrelated members stay apart, as a class's would.
-    assert_cohesion(
-        "typescript",
-        &[(
+        ),
+        // Nothing reads `api`, so its unrelated members stay apart, as a class's would.
+        (
+            "typescript",
             "export const api = { load(id: string) { return id; }, save(x: number) { return x; } };\n",
             false,
-        )],
-    );
-    assert_cohesion(
-        "javascript",
-        &[(
+        ),
+        (
+            "javascript",
             "export const Store = class { a() { return 1; } b() { return 2; } };\n",
             false,
-        )],
-    );
+        ),
+    ]);
 }
 
 #[test]

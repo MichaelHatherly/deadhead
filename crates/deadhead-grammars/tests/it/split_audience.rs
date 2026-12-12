@@ -71,13 +71,47 @@ const F4: &str = "fa() = 1\nfb() = 2\nfc() = 3\nfd() = 4\n";
 const X_AB: &str = "x1() = fa() + fb()\n";
 const Y_CD: &str = "y1() = fc() + fd()\n";
 
-fn two_audiences(f: &str) -> [(&'static str, &'static str, String); 4] {
+/// A Julia corpus splicing the provider `f.jl` beside its consumers `x.jl` and `y.jl`.
+fn audiences(f: &str, x: &str, y: &str) -> [(&'static str, &'static str, String); 4] {
     [
         ("julia", "mod.jl", MOD3.to_owned()),
         ("julia", "f.jl", f.to_owned()),
-        ("julia", "x.jl", X_AB.to_owned()),
-        ("julia", "y.jl", Y_CD.to_owned()),
+        ("julia", "x.jl", x.to_owned()),
+        ("julia", "y.jl", y.to_owned()),
     ]
+}
+
+fn two_audiences(f: &str) -> [(&'static str, &'static str, String); 4] {
+    audiences(f, X_AB, Y_CD)
+}
+
+/// The provider `{provider}{i}.jl`, defining `{defs}a{i}`, `{defs}b{i}` and `{defs}c{i}`,
+/// and its consumers `{x}{i}.jl` and `{y}{i}.jl`, which meet on `{defs}b{i}`: one audience.
+fn one_audience(i: usize, [provider, defs, x, y]: [&str; 4]) -> [(String, String); 3] {
+    [
+        (
+            format!("{provider}{i}.jl"),
+            format!("{defs}a{i}() = 1\n{defs}b{i}() = 2\n{defs}c{i}() = 3\n"),
+        ),
+        (
+            format!("{x}{i}.jl"),
+            format!("{x}{i}() = {defs}a{i}() + {defs}b{i}()\n"),
+        ),
+        (
+            format!("{y}{i}.jl"),
+            format!("{y}{i}() = {defs}b{i}() + {defs}c{i}()\n"),
+        ),
+    ]
+}
+
+/// Asserts the pass finds no split in `spec` under `band`.
+#[track_caller]
+fn assert_no_split(spec: &[(&str, &str, &str)], band: (usize, usize)) {
+    assert_eq!(
+        split_audience(spec, band, 0.95),
+        [] as [Finding; 0],
+        "{spec:?}"
+    );
 }
 
 fn borrow<'a>(spec: &'a [(&'a str, &'a str, String)]) -> Vec<(&'a str, &'a str, &'a str)> {
@@ -116,25 +150,16 @@ fn split_audience_merges_groups_a_shared_definition_joins() {
     ];
     assert_eq!(groups(&spec, "f.jl").len(), 1);
     // One audience is nothing to split, so the pass stays silent whatever the band says.
-    assert_eq!(
-        split_audience(&spec, (1, 2), 0.95),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_no_split(&spec, (1, 2));
 }
 
 // Every provider serves one audience, so every scored file sits at the top of the corpus
 // distribution; the percentile must not turn that into findings that name no split.
 #[test]
 fn split_audience_stays_silent_on_a_corpus_of_single_audience_files() {
-    let mut files = Vec::new();
-    for i in 1..=6 {
-        files.push((
-            format!("p{i}.jl"),
-            format!("pa{i}() = 1\npb{i}() = 2\npc{i}() = 3\n"),
-        ));
-        files.push((format!("x{i}.jl"), format!("x{i}() = pa{i}() + pb{i}()\n")));
-        files.push((format!("y{i}.jl"), format!("y{i}() = pb{i}() + pc{i}()\n")));
-    }
+    let files: Vec<_> = (1..=6)
+        .flat_map(|i| one_audience(i, ["p", "p", "x", "y"]))
+        .collect();
     let spec = spliced(&files);
     // A cut of 0 puts every scored file at or above the percentile, the worst case.
     assert_eq!(
@@ -157,20 +182,7 @@ fn split_audience_counts_a_file_that_names_no_audience_into_the_population() {
         ("sy.jl".into(), "sy1() = sc() + sd()\n".into()),
     ];
     // One audience apiece: two consumers meeting on `ob`.
-    for i in 1..=3 {
-        files.push((
-            format!("one{i}.jl"),
-            format!("oa{i}() = 1\nob{i}() = 2\noc{i}() = 3\n"),
-        ));
-        files.push((
-            format!("ox{i}.jl"),
-            format!("ox{i}() = oa{i}() + ob{i}()\n"),
-        ));
-        files.push((
-            format!("oy{i}.jl"),
-            format!("oy{i}() = ob{i}() + oc{i}()\n"),
-        ));
-    }
+    files.extend((1..=3).flat_map(|i| one_audience(i, ["one", "o", "ox", "oy"])));
     // Two consumers but no group of two definitions between them.
     for i in 1..=2 {
         files.push((
@@ -234,39 +246,32 @@ fn split_audience_leaves_a_file_with_one_audience_alone() {
         ("julia", "f.jl", F4),
         ("julia", "x.jl", "x1() = fa() + fb()\nx2() = fc() + fd()\n"),
     ];
-    assert_eq!(
-        split_audience(&spec, (1, 2), 0.95),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_no_split(&spec, (1, 2));
 }
 
 // Two definitions serving two audiences is too small a file to read as split.
 #[test]
 fn split_audience_skips_a_file_below_the_unit_floor() {
-    let spec = [
-        ("julia", "mod.jl", MOD3),
-        ("julia", "f.jl", "fa() = 1\nfb() = 2\n"),
-        ("julia", "x.jl", "x1() = fa()\n"),
-        ("julia", "y.jl", "y1() = fb()\n"),
-    ];
-    assert_eq!(
-        split_audience(&spec, (1, 2), 0.95),
-        [] as [deadhead_core::Finding; 0]
+    assert_no_split(
+        &borrow(&audiences(
+            "fa() = 1\nfb() = 2\n",
+            "x1() = fa()\n",
+            "y1() = fb()\n",
+        )),
+        (1, 2),
     );
 }
 
 // Each consumer reads one definition: two singleton groups, a helper with a single caller.
 #[test]
 fn split_audience_needs_two_definitions_per_group() {
-    let spec = [
-        ("julia", "mod.jl", MOD3),
-        ("julia", "f.jl", "fa() = 1\nfb() = 2\nfc() = 3\n"),
-        ("julia", "x.jl", "x1() = fa()\n"),
-        ("julia", "y.jl", "y1() = fb()\n"),
-    ];
-    assert_eq!(
-        split_audience(&spec, (1, 2), 0.95),
-        [] as [deadhead_core::Finding; 0]
+    assert_no_split(
+        &borrow(&audiences(
+            "fa() = 1\nfb() = 2\nfc() = 3\n",
+            "x1() = fa()\n",
+            "y1() = fb()\n",
+        )),
+        (1, 2),
     );
 }
 
