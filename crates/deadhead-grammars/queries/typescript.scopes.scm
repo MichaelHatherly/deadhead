@@ -83,7 +83,10 @@
 ; A property name, `this.name` or any receiver's, reads the members first; a bare name
 ; reads only the values, so it never reaches a method or field.
 (identifier) @reference
-(property_identifier) @reference.member
+; An object literal's key and a JSX attribute's name each name the property they set, so
+; they read nothing.
+((property_identifier) @reference.member
+  (#not-has-parent? @reference.member pair jsx_attribute))
 (type_identifier) @reference.type
 
 ; A shorthand property (`{ name }`) reads the variable it names, so it is a use.

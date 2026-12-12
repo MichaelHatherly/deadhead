@@ -1781,3 +1781,13 @@ scope, exported or not, as a definition, and binds it to the callable it names, 
 fixtures that nothing reads. zod's placement rules see its arrow-function exports:
 `split_audience` 3 to 6, `hub` 0 to 2, `misplaced` 0 to 1 and `scattered` 2 to 1, and axios'
 `split_audience` 0 to 1.
+
+## A JavaScript or TypeScript object key or JSX attribute name reads nothing
+
+Dendro.jl reads every property name as a member reference that falls back to the values, so
+the key in `{ name: value }` resolved to a function or member called `name` in scope. It kept
+that function alive, drew a coupling edge to it, and linked the functions holding such keys
+for `low_cohesion`. A JSX attribute's name, `<Panel name={value} />`, did the same. The port
+reads a key or attribute name as the property it sets, a use of nothing; a shorthand
+`{ name }` still reads the variable. `low_cohesion` moves on axios 6 to 7, and
+`distant_definition` on zod 55 to 53.
