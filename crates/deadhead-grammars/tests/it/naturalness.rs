@@ -18,6 +18,7 @@ use digests::digest;
 use tempfile::TempDir;
 
 /// `streams` interned into one table.
+// deadhead-ignore: duplicate -- interns nested token streams, as its twin does through a different table
 fn interned<'a>(table: &mut TokenTable<'a>, streams: &[&[&'a str]]) -> Vec<Vec<u32>> {
     streams
         .iter()

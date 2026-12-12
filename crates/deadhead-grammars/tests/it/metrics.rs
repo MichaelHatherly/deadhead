@@ -1,14 +1,13 @@
 use crate::support;
-use crate::support::bundled;
 use crate::support::indexer;
 
-use bundled::bundled;
 use deadhead_core::{
     FileView, FlatTree, GrammarSource, QueryIndex, Unit, boolean_complexity, cognitive_complexity,
     cyclomatic, fan_out, function_length, local_count, nesting_depth, npath, parameter_count,
     return_count,
 };
 use deadhead_grammars::Registry;
+use deadhead_testkit::scan::bundled;
 use indexer::Indexer;
 use support::fixtures;
 

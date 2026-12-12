@@ -13,12 +13,13 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 use tree_sitter::QueryCapture;
 
-use crate::bindings::{DefKind, Namespace, name_text};
+use crate::bindings::{DefKind, Namespace, ScopeEntry, name_text};
 use crate::digest::FileDigest;
 use crate::flat_tree::{FlatTree, NodeId};
 use crate::graph_edges::UnitLookup;
 use crate::suppress::line_of;
 use crate::tsconfig::JsAliases;
+use crate::units::FileView;
 
 /// A namespace region: its byte span and name, a Julia `module`, a Rust `mod`, a C++
 /// `namespace`. A class region also carries the name of the class it extends, empty when it
@@ -65,21 +66,25 @@ pub(crate) enum Role {
     Ignored,
 }
 
+/// Each imports query capture name a role reads, by name.
+const ROLE_NAMES: [(&str, Role); 9] = [
+    ("module", Role::Module),
+    ("module.name", Role::ModuleName),
+    ("module.base", Role::ModuleBase),
+    ("export", Role::Export),
+    ("external_root", Role::ExternalRoot),
+    ("import", Role::Import),
+    ("import.from", Role::ImportFrom),
+    ("import.name", Role::ImportName),
+    ("include.path", Role::IncludePath),
+];
+
 impl Role {
     pub(crate) fn from_capture(name: &str) -> Option<Self> {
-        Some(match name {
-            "module" => Self::Module,
-            "module.name" => Self::ModuleName,
-            "module.base" => Self::ModuleBase,
-            "export" => Self::Export,
-            "external_root" => Self::ExternalRoot,
-            "import" => Self::Import,
-            "import.from" => Self::ImportFrom,
-            "import.name" => Self::ImportName,
-            "include.path" => Self::IncludePath,
-            _ if name.starts_with('_') || name.starts_with("import.") => Self::Ignored,
-            _ => return None,
-        })
+        if let Some(&(_, role)) = ROLE_NAMES.iter().find(|(n, _)| *n == name) {
+            return Some(role);
+        }
+        (name.starts_with('_') || name.starts_with("import.")).then_some(Self::Ignored)
     }
 }
 
@@ -108,6 +113,22 @@ struct RawCaptures {
     names: Vec<NodeId>,
 }
 
+impl RawCaptures {
+    /// The list a capture of `role` waits in until pairing, or `None` for a role read as
+    /// it is captured.
+    fn awaiting(&mut self, role: Role) -> Option<&mut Vec<NodeId>> {
+        Some(match role {
+            Role::Module => &mut self.modules,
+            Role::ModuleName => &mut self.module_names,
+            Role::ModuleBase => &mut self.module_bases,
+            Role::Import => &mut self.imports,
+            Role::ImportFrom => &mut self.froms,
+            Role::ImportName => &mut self.names,
+            Role::Export | Role::ExternalRoot | Role::IncludePath | Role::Ignored => return None,
+        })
+    }
+}
+
 /// What an imports query's matches captured, gathered match by match, before any name is
 /// paired with its region or statement.
 #[derive(Default)]
@@ -128,23 +149,22 @@ impl LinkageCollector {
         let Self { raw, out } = self;
         for cap in captures {
             let node = flat.id_of(cap.node);
-            match roles[cap.index as usize] {
-                Role::Module => raw.modules.push(node),
-                Role::ModuleName => raw.module_names.push(node),
-                Role::ModuleBase => raw.module_bases.push(node),
+            let role = roles[cap.index as usize];
+            if let Some(list) = raw.awaiting(role) {
+                list.push(node);
+                continue;
+            }
+            match role {
                 Role::Export => {
                     out.exports.insert(name_text(flat, node, source).to_owned());
                 }
                 Role::ExternalRoot => out.external_roots.push(node),
-                Role::Import => raw.imports.push(node),
-                Role::ImportFrom => raw.froms.push(node),
-                Role::ImportName => raw.names.push(node),
                 Role::IncludePath => out.includes.push(SpliceTarget {
                     path: flat.text(node, source).to_owned(),
                     span: flat.byte_range(node),
                     line: line_of(flat, node),
                 }),
-                Role::Ignored => {}
+                _ => {}
             }
         }
     }
@@ -348,17 +368,7 @@ pub fn is_type_kind(kind: DefKind) -> bool {
 pub fn file_symbols(at: usize, file: &FileDigest) -> Vec<CorpusDef> {
     let caps = file.index().scope_captures();
     let scopes = caps.scopes();
-    let Some(root) = scopes
-        .iter()
-        .enumerate()
-        .max_by(|(i, a), (j, b)| {
-            a.byte_range()
-                .len()
-                .cmp(&b.byte_range().len())
-                .then(j.cmp(i))
-        })
-        .map(|(_, s)| s.byte_range())
-    else {
+    let Some(root) = root_scope(scopes) else {
         return Vec::new();
     };
     let flat = file.tree();
@@ -399,6 +409,20 @@ pub fn file_symbols(at: usize, file: &FileDigest) -> Vec<CorpusDef> {
         });
     }
     out
+}
+
+/// The span of the widest scope, the earliest among equals: the file's root scope.
+fn root_scope(scopes: &[ScopeEntry]) -> Option<Range<usize>> {
+    scopes
+        .iter()
+        .enumerate()
+        .max_by(|(i, a), (j, b)| {
+            a.byte_range()
+                .len()
+                .cmp(&b.byte_range().len())
+                .then(j.cmp(i))
+        })
+        .map(|(_, s)| s.byte_range())
 }
 
 /// No per-definition marker: every symbol is unknown, read as public.
@@ -575,12 +599,12 @@ fn namespace_node(flat: &FlatTree, access_node: NodeId, access: &ModuleAccess) -
 /// This also keeps a field read (`row.total`) from resolving as a bare `total`: the two are
 /// the same syntax, and a value's field matches no namespace.
 pub fn reference_name(
-    flat: &FlatTree,
-    source: &str,
+    view: &FileView<'_>,
     access: Option<&ModuleAccess>,
     node: NodeId,
     name: &str,
 ) -> String {
+    let (flat, source) = (view.flat, view.source);
     let qualified = access.and_then(|access| {
         let parent = flat.parent(node)?;
         if flat.kind_name(parent) != access.access {
@@ -657,6 +681,7 @@ impl std::fmt::Debug for Linkage {
     }
 }
 
+// deadhead-ignore: parameter_count -- the constructor `LINKAGES` fills: the five rules every language sets, the rest defaulted
 const fn link(
     model: LinkageModel,
     resolve_target: fn(&str, &str, &CorpusPaths) -> Vec<usize>,
@@ -1367,16 +1392,15 @@ impl VisibilityIndex<'_> {
         let mut names = Visible::new();
         let from = self.corpus.path(at);
         for statement in self.files[at].linkage().imports() {
-            for path in (link.resolve_target)(&statement.module_name, from, self.corpus) {
-                for &di in &self.by_file[path] {
-                    let d = &self.defs[di];
-                    let exports = self.files[path].linkage().exports();
-                    if d.file == at || !(link.is_exported)(d, exports) {
-                        continue;
-                    }
-                    if statement.names.is_empty() || statement.names.contains(&d.name) {
-                        see(&mut names, d.name.clone(), di);
-                    }
+            let targets = (link.resolve_target)(&statement.module_name, from, self.corpus);
+            for &di in targets.iter().flat_map(|&path| &self.by_file[path]) {
+                let d = &self.defs[di];
+                let exports = self.files[d.file].linkage().exports();
+                if d.file != at
+                    && (link.is_exported)(d, exports)
+                    && (statement.names.is_empty() || statement.names.contains(&d.name))
+                {
+                    see(&mut names, d.name.clone(), di);
                 }
             }
         }

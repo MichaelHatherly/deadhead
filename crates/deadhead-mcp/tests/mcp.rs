@@ -2,7 +2,6 @@
 //! errors, the warm engine behind repeated calls, and the trust policy for repo scripts.
 
 use std::fmt::Write as _;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use deadhead_core::{Findings, SkipReason, SkippedFile};
@@ -88,9 +87,7 @@ impl World {
     }
 
     fn write(&self, rel: &str, text: &str) {
-        let path = self.root().join(rel);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
+        deadhead_testkit::write(&self.root().join(rel), text);
     }
 
     fn env(&self) -> Environment {

@@ -735,7 +735,7 @@ fn graph_change_draws_the_edges_an_edit_moved() {
 // --- Scripted rules -----------------------------------------------------------------------
 
 /// A scalar counting each unit's decision points, and a flag firing at every comment that
-/// holds `TODO`.
+/// holds a to-do marker.
 const DECISIONS_LUA: &str = r#"
 local M = { layout = 3 }
 function M.measure(t)

@@ -18,6 +18,7 @@ use deadhead_core::{
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaPredicate;
+use deadhead_testkit::bench;
 
 const ABOVE: &str = r"
 local M = { layout = 3 }
@@ -56,13 +57,6 @@ const RULES: [(&str, &str, &str); 2] = [
         r#"((closure_expression) @hit (#no_descendant? @hit "call_expression"))"#,
     ),
 ];
-
-fn corpus_root() -> PathBuf {
-    std::env::var_os("DEADHEAD_BENCH_CORPUS").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../deadhead-core/src"),
-        PathBuf::from,
-    )
-}
 
 fn rust_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = Vec::new();
@@ -114,7 +108,7 @@ fn hits(digests: &[FileDigest]) -> usize {
 }
 
 fn predicates(c: &mut Criterion) {
-    let root = corpus_root();
+    let root = bench::rust_corpus();
     let files = rust_files(&root);
     let rust = Registry::new()
         .language("rust")

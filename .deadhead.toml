@@ -1,0 +1,2 @@
+# Test inputs that are bad on purpose: each file holds the shapes a rule must flag.
+ignore = ["crates/deadhead-grammars/tests/fixtures/corpus/", "docs/book/fixture/"]

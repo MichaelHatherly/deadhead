@@ -11,6 +11,7 @@ use deadhead_core::{
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::{LuaHost, Trust, TrustStore};
+use deadhead_testkit::write_files;
 use tempfile::TempDir;
 
 /// `#no_descendant? @node kind...`: no node strictly below the captured one is one of the
@@ -61,12 +62,9 @@ fn builtin_patterns() -> PathBuf {
 /// and `queries` as `<lang>.patterns.scm` under `patterns/`.
 fn project(toml: &str, scripts: &[(&str, &str)], queries: &[(&str, &str)]) -> TempDir {
     let root = TempDir::new().unwrap();
-    fs::create_dir_all(root.path().join("lint")).unwrap();
     fs::create_dir_all(root.path().join("patterns")).unwrap();
     fs::write(root.path().join(".deadhead.toml"), toml).unwrap();
-    for (name, text) in scripts {
-        fs::write(root.path().join("lint").join(name), text).unwrap();
-    }
+    write_files(&root.path().join("lint"), scripts);
     for (lang, text) in queries {
         let file = root.path().join(format!("patterns/{lang}.patterns.scm"));
         fs::write(file, text).unwrap();

@@ -23,7 +23,7 @@ pub use near::{
 
 use crate::analyze::{AnalyzeError, CompiledSet};
 use crate::clones::{anchor_floor, histogram_of, subtree_nodes, unit_subtrees};
-use crate::config::Config;
+use crate::config::{CloneThresholds, Config};
 use crate::corpus::collect_corpus;
 use crate::corpus_cx::CorpusCx;
 use crate::digest::{FileDigest, digest_reference};
@@ -33,6 +33,7 @@ use crate::ignore::IgnoreSet;
 use crate::linkage::{CorpusPaths, linkage};
 use crate::profile::GrammarSource;
 use crate::reference_cache::{ReferenceCache, load_reference, reference_key, store_reference};
+use crate::report::Location;
 use crate::resolution::{DeclaredLinkage, SymbolTable, corpus_symbols, public_surface};
 use crate::rules::relational;
 
@@ -315,10 +316,9 @@ fn index_paths(
     profiles: &impl GrammarSource,
     options: &IndexOptions<'_>,
 ) -> Result<ReferenceIndex, AnalyzeError> {
-    let cached = options.cache.map(|dir| {
-        let key = reference_key(library, paths, options.min_size, options.grain, profiles);
-        (dir, key)
-    });
+    let cached = options
+        .cache
+        .map(|dir| (dir, reference_key(library, paths, options, profiles)));
     if let Some((dir, key)) = &cached
         // The key covers the grain; the field is checked too, since an index of the wrong
         // grain reports nothing rather than failing.
@@ -398,7 +398,7 @@ pub fn reference_indices(
     let dir = cache.dir();
     let options = IndexOptions {
         min_size: config.clones().min_size,
-        grain: library_grain(config),
+        grain: library_grain(config.clones()),
         exclude: &exclude,
         cache: dir.as_deref(),
     };
@@ -430,10 +430,20 @@ pub(crate) fn library_pass_runs(cx: &CorpusCx<'_>, rule: &str) -> bool {
     !cx.references.is_empty() && cx.config.rule_enabled(rule, true)
 }
 
+/// What both library passes match the project against: the indexed libraries, the clone
+/// thresholds, and `kept`, the diff scope a site must fall in to stand for the regions inside
+/// it.
+#[derive(Clone, Copy)]
+pub struct LibraryScan<'a> {
+    pub references: &'a [ReferenceIndex],
+    pub clones: &'a CloneThresholds,
+    pub kept: &'a (dyn Fn(&Location) -> bool + Sync),
+}
+
 /// The grain the near pass and the index it reads agree on, resolved in one place so a
 /// config that widens one cannot leave the other narrow.
-pub(crate) fn library_grain(config: &Config) -> LibraryGrain {
-    if config.clones().library_anchor_grain {
+pub(crate) fn library_grain(clones: &CloneThresholds) -> LibraryGrain {
+    if clones.library_anchor_grain {
         LibraryGrain::Anchor
     } else {
         LibraryGrain::Unit
@@ -500,7 +510,7 @@ fn build_reference_index(
     let anchors: Vec<Vec<RefAnchor>> = files
         .par_iter()
         .enumerate()
-        .map(|(i, f)| file_ref_anchors(library, f, &publicness, &publicness.ranges[i], options))
+        .map(|(i, f)| publicness.file_anchors(i, f, library, options))
         .collect();
     ReferenceIndex::new(library.name(), anchors.concat(), options.grain)
 }
@@ -542,64 +552,75 @@ impl Publicness {
             ranges,
         }
     }
+
+    /// The anchors of library file `fi`, `f`, unit by unit and each unit's in pre-order.
+    fn file_anchors(
+        &self,
+        fi: usize,
+        f: &FileDigest,
+        library: &Library,
+        options: &IndexOptions<'_>,
+    ) -> Vec<RefAnchor> {
+        let view = f.view();
+        let shown = root_relative(f.path(), library.roots());
+        let hashes = f.subtrees();
+        let mut out = Vec::new();
+        for unit in view.units() {
+            let st = unit_subtrees(&view, unit);
+            for &node in &st {
+                let size = hashes.size(node);
+                if anchor_floor(&view, node, options.min_size).is_none_or(|floor| size < floor) {
+                    continue;
+                }
+                let whole = view.index.is_function(node);
+                let features = if whole {
+                    Some(st.as_slice().into())
+                } else if options.grain == LibraryGrain::Anchor {
+                    Some(subtree_nodes(&view, &[node]).into())
+                } else {
+                    None
+                };
+                let (sequence, histogram) = features
+                    .map_or_else(Default::default, |nodes: Box<[NodeId]>| {
+                        anchor_features(f, &nodes)
+                    });
+                let di = self.enclosing(fi, &view.flat.byte_range(node));
+                out.push(RefAnchor {
+                    language: f.language().to_owned(),
+                    hash: hashes.hash(node),
+                    size,
+                    sequence,
+                    histogram,
+                    whole_unit: whole,
+                    symbol: di.map_or_default(|di| self.table.defs[di].name.clone()),
+                    public: di.is_some_and(|di| self.public[di]),
+                    file: shown.clone(),
+                    line: view.flat.start_point(node).row + 1,
+                });
+            }
+        }
+        out
+    }
+
+    /// The top-level definition of file `fi` whose unit spans `range`.
+    fn enclosing(&self, fi: usize, range: &Range<usize>) -> Option<usize> {
+        self.ranges[fi]
+            .iter()
+            .find(|(r, _)| r.start <= range.start && range.end <= r.end)
+            .map(|&(_, di)| di)
+    }
 }
 
-/// The anchors of one library file, unit by unit and each unit's in pre-order.
-fn file_ref_anchors(
-    library: &Library,
-    f: &FileDigest,
-    publicness: &Publicness,
-    topfns: &[(Range<usize>, usize)],
-    options: &IndexOptions<'_>,
-) -> Vec<RefAnchor> {
-    let view = f.view();
-    let shown = root_relative(f.path(), library.roots());
+/// The near-miss features of the region `nodes` of `f` covers: its hash sequence and its
+/// node-type histogram.
+fn anchor_features(f: &FileDigest, nodes: &[NodeId]) -> (Vec<u64>, Vec<(String, u32)>) {
     let hashes = f.subtrees();
-    let mut out = Vec::new();
-    for unit in view.units() {
-        let st = unit_subtrees(&view, unit);
-        for &node in &st {
-            let size = hashes.size(node);
-            if anchor_floor(&view, node, options.min_size).is_none_or(|floor| size < floor) {
-                continue;
-            }
-            let whole = view.index.is_function(node);
-            let features = if whole {
-                Some(st.as_slice().into())
-            } else if options.grain == LibraryGrain::Anchor {
-                Some(subtree_nodes(&view, &[node]).into())
-            } else {
-                None
-            };
-            let (sequence, histogram) =
-                features.map_or_else(Default::default, |nodes: Box<[NodeId]>| {
-                    let sequence = nodes.iter().map(|&n| hashes.hash(n)).collect();
-                    let histogram = histogram_of(f.tree(), &nodes)
-                        .into_iter()
-                        .map(|(t, c)| (t.to_owned(), c))
-                        .collect();
-                    (sequence, histogram)
-                });
-            let range = view.flat.byte_range(node);
-            let di = topfns
-                .iter()
-                .find(|(r, _)| r.start <= range.start && range.end <= r.end)
-                .map(|&(_, di)| di);
-            out.push(RefAnchor {
-                language: f.language().to_owned(),
-                hash: hashes.hash(node),
-                size,
-                sequence,
-                histogram,
-                whole_unit: whole,
-                symbol: di.map_or_default(|di| publicness.table.defs[di].name.clone()),
-                public: di.is_some_and(|di| publicness.public[di]),
-                file: shown.clone(),
-                line: view.flat.start_point(node).row + 1,
-            });
-        }
-    }
-    out
+    let sequence = nodes.iter().map(|&n| hashes.hash(n)).collect();
+    let histogram = histogram_of(f.tree(), nodes)
+        .into_iter()
+        .map(|(t, c)| (t.to_owned(), c))
+        .collect();
+    (sequence, histogram)
 }
 
 /// A library file's path as a label shows it: relative to the root it was found under,

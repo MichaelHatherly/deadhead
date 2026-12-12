@@ -6,7 +6,7 @@ use std::fs;
 
 use deadhead_core::{
     AnalyzeRequest, Config, ConfigChoice, Finding, IgnoreSet, MIN_MISPLACED_FILES,
-    MIN_MISPLACED_REFS, Reading, build_corpus_graph, cluster_misplaced, corpus_symbols,
+    MIN_MISPLACED_REFS, Partition, Reading, build_corpus_graph, cluster_misplaced, corpus_symbols,
     resolve_linkage, test_files,
 };
 use deadhead_grammars::Registry;
@@ -28,16 +28,13 @@ fn misplaced(spec: &[(&str, &str, &str)], min_refs: f64) -> Vec<Finding> {
         &[],
         &IgnoreSet::default(),
     );
-    cluster_misplaced(
-        &files,
-        &tests,
-        &graph,
-        &table,
-        &graph.communities(),
-        &reading,
-        min_refs,
-    )
-    .findings
+    let part = Partition {
+        files: &files,
+        tests: &tests,
+        graph: &graph,
+        comm: &graph.communities(),
+    };
+    cluster_misplaced(&part, &table, &reading, min_refs).findings
 }
 
 const MOD: (&str, &str, &str) = ("julia", "mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n");

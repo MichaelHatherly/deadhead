@@ -17,14 +17,8 @@ use deadhead_core::{
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
+use deadhead_testkit::bench;
 use rayon::prelude::*;
-
-fn corpus_root() -> PathBuf {
-    std::env::var_os("DEADHEAD_BENCH_CORPUS").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../deadhead-core/src"),
-        PathBuf::from,
-    )
-}
 
 fn reps() -> usize {
     std::env::var("DEADHEAD_BENCH_REPS")
@@ -98,7 +92,7 @@ fn fastest(reps: usize, mut pass: impl FnMut()) -> Duration {
 
 fn main() {
     // `cargo bench` passes `--bench`; anything else, such as a filter, is ignored.
-    let root = corpus_root();
+    let root = bench::rust_corpus();
     let registry = Registry::new();
     let (languages, files) = corpus(&root, &registry);
     let rules = rules();

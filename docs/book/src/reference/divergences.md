@@ -1009,6 +1009,15 @@ A Rust `return g(x);` still reports. On the twelve corpora `trivial_wrapper` fel
 Catch2 681 to 672, jackson-core 832 to 817, rich 97 to 92, caddy 475 to 473, axios 883 to
 881 and bash-it 52 to 51. Every removed site was a throw, a panic or a Bash `return`.
 
+## A Rust function asserting its bounds has no empty body
+
+`fn assert_send_sync<T: Send + Sync>() {}` asserts at compile time that a type meets its
+bounds, and a test calls it as `assert_send_sync::<Digest>()`. Dendro.jl reads only the
+block, so it reports `empty_body`. The port tags the trait bounds and `where` clause of a
+Rust function taking no arguments `@init`, as it tags a constructor's initializer list, and
+the rule skips its body. A function taking arguments, or carrying no bounds, still reports.
+No count moved on the twelve corpora.
+
 ## A Python `global` or `nonlocal` assignment rebinds
 
 `nonlocal x` or `global x` in a function makes `x = ...` there assign the outer variable, but

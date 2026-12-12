@@ -13,7 +13,7 @@ use deadhead_grammars::Registry;
 use deadhead_lua::{LuaHost, Trust, TrustStore, Verdict, trust_store_path_in};
 use tempfile::TempDir;
 
-/// Flags every comment containing TODO.
+/// Flags every comment holding a to-do marker.
 const TODO_LUA: &str = r#"
 local M = { layout = 3 }
 function M.measure(t)
@@ -29,7 +29,7 @@ return M
 const TODO_TOML: &str = "[scripts.todo_left]\nscript = \"lint/todo.lua\"\nseverity = \"high\"\n";
 
 /// A repository root declaring `todo_left` in its `.deadhead.toml`, a user-global config
-/// directory beside it, and one Julia file holding a TODO.
+/// directory beside it, and one Julia file holding a to-do marker.
 struct World {
     tmp: TempDir,
 }

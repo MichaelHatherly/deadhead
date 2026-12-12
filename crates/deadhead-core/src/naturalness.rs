@@ -655,6 +655,7 @@ mod tests {
         serial.intern("let");
         let expected: Vec<Vec<Vec<u32>>> = files
             .iter()
+            // deadhead-ignore: duplicate -- interns nested token streams, as its twin does through a different table
             .map(|units| {
                 units
                     .iter()

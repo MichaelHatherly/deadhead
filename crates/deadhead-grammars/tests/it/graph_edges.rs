@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use deadhead_core::{
-    COHESION_UBIQUITY, FileView, FlatTree, GrammarSource, NestedSpans, QueryIndex, binding_groups,
+    COHESION_UBIQUITY, FileView, FlatTree, GrammarSource, NestedSpans, QueryIndex,
     binding_reference_edges, callees_by_unit,
 };
 use deadhead_grammars::Registry;
+use deadhead_testkit::tree::callable_components;
 use indexer::Indexer;
 use support::fixtures;
 
@@ -34,22 +35,7 @@ impl Indexed {
 
     /// How many components `binding_groups` joins the callables into.
     fn components(&self) -> usize {
-        let v = self.view();
-        let units = self.index.units();
-        let mut root: Vec<usize> = (0..units.len()).collect();
-        for group in binding_groups(&v, COHESION_UBIQUITY) {
-            let members: Vec<_> = group
-                .into_iter()
-                .filter(|&u| v.is_callable(&units[u]))
-                .collect();
-            for w in members.windows(2) {
-                let (a, b) = (find(&root, w[0]), find(&root, w[1]));
-                root[a.max(b)] = a.min(b);
-            }
-        }
-        (0..units.len())
-            .filter(|&u| v.is_callable(&units[u]) && find(&root, u) == u)
-            .count()
+        callable_components(&self.view(), COHESION_UBIQUITY).len()
     }
 }
 
@@ -462,12 +448,4 @@ fn nested_spans_agree_with_a_scan_on_every_fixture() {
             }
         }
     }
-}
-
-/// The union-find root of `x`.
-fn find(root: &[usize], mut x: usize) -> usize {
-    while root[x] != x {
-        x = root[x];
-    }
-    x
 }

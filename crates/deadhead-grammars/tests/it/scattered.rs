@@ -3,8 +3,9 @@
 use crate::support::digests;
 
 use deadhead_core::{
-    Band, Finding, FindingKind, IgnoreSet, MIN_SCATTERED_FILES, Reading, build_corpus_graph,
-    cluster_scattered, communities, corpus_symbols, resolve_linkage, test_files,
+    Band, Finding, FindingKind, IgnoreSet, MIN_SCATTERED_FILES, Partition, Reading,
+    build_corpus_graph, cluster_scattered, communities, corpus_symbols, resolve_linkage,
+    test_files,
 };
 use deadhead_lua::LuaHost;
 use digests::digest;
@@ -24,7 +25,13 @@ fn scattered(spec: &[(&str, &str, &str)]) -> Vec<Finding> {
         &[],
         &IgnoreSet::default(),
     );
-    cluster_scattered(&files, &tests, &graph, &comm, &reading).findings
+    let part = Partition {
+        files: &files,
+        tests: &tests,
+        graph: &graph,
+        comm: &comm,
+    };
+    cluster_scattered(&part, &reading).findings
 }
 
 const MOD: (&str, &str, &str) = (

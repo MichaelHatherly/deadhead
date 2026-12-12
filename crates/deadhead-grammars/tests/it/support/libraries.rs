@@ -6,15 +6,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A function whose body is `n` chained assignments; each statement adds 7 named nodes.
-pub fn chain(name: &str, n: usize) -> String {
-    let mut s = format!("function {name}({name}0)\n");
-    for i in 1..=n {
-        let _ = writeln!(s, "    {name}{i} = {name}{} + {i}", i - 1);
-    }
-    let _ = write!(s, "    return {name}{n}\nend\n");
-    s
-}
+pub use deadhead_testkit::julia::chain;
 
 /// [`chain`] in Python.
 pub fn pychain(name: &str, n: usize) -> String {

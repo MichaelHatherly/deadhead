@@ -1,15 +1,7 @@
 use crate::support::indexed::{Indexed, JULIA_QUERY, julia, python};
 use crate::support::queries as Q;
 use deadhead_core::{DefKind, Definition, FlatTree, NodeId, QueryIndex};
-
-type Site = (String, usize);
-
-fn site(flat: &FlatTree, n: NodeId, source: &str) -> Site {
-    (
-        flat.text(n, source).trim().to_owned(),
-        flat.start_point(n).row + 1,
-    )
-}
+use deadhead_testkit::tree::{Site, site};
 
 /// Each binding as `(ref_text, ref_line) => (def_text, def_line)`, sorted.
 fn pairs(flat: &FlatTree, pairs: &[(NodeId, NodeId)], source: &str) -> Vec<(Site, Site)> {

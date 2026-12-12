@@ -16,6 +16,8 @@ use deadhead_core::{
     cluster_duplicates, cluster_near_duplicates, digest_file, errors, pair_similarity, unit_floor,
 };
 use deadhead_grammars::Registry;
+use deadhead_testkit::julia::chain;
+use deadhead_testkit::scan;
 use tempfile::TempDir;
 
 fn write(path: &Path, text: &str) -> String {
@@ -24,25 +26,10 @@ fn write(path: &Path, text: &str) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// A function whose body is `n` chained assignments. Two with different names are renamed
-/// clones; each statement adds 7 named nodes.
-fn chain(name: &str, n: usize) -> String {
-    let mut s = format!("function {name}({name}0)\n");
-    for i in 1..=n {
-        let _ = writeln!(s, "    {name}{i} = {name}{} + {i}", i - 1);
-    }
-    let _ = write!(s, "    return {name}{n}\nend\n");
-    s
-}
-
 fn request(roots: &[&Path], overrides: Overrides) -> AnalyzeRequest<'static> {
     AnalyzeRequest {
-        config: ConfigChoice::Given(Config::default()),
         overrides,
-        ..AnalyzeRequest {
-            scripts: Some(LuaHost::builtin()),
-            ..AnalyzeRequest::new(roots.iter().map(|r| r.to_path_buf()).collect())
-        }
+        ..scan::request(roots)
     }
 }
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `empty_body` no longer reports a Rust function that takes no arguments and carries trait
+  bounds, such as `fn assert_send_sync<T: Send + Sync>() {}`: the compiler checks the bounds.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

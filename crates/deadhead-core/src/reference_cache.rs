@@ -13,7 +13,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::libraries::{Library, LibraryGrain, RefAnchor, ReferenceIndex};
+use crate::libraries::{IndexOptions, Library, LibraryGrain, RefAnchor, ReferenceIndex};
 use crate::profile::GrammarSource;
 
 /// The on-disk layout. Bumped whenever [`RefAnchor`] or [`ReferenceIndex`] changes shape;
@@ -88,17 +88,17 @@ pub(crate) fn user_cache_dir() -> Option<PathBuf> {
     }
 }
 
-/// The cache key for `library` indexed over `paths`: everything that could change the
-/// anchors it holds. The format and the deadhead version cover the encoded shape and the
-/// compiled grammars, `min_size` the floors, `grain` which anchors carry features, the
+/// The cache key for `library` indexed over `paths` under `options`: everything that could
+/// change the anchors it holds. The format and the deadhead version cover the encoded shape
+/// and the compiled grammars, `options.min_size` the floors, `options.grain` which anchors
+/// carry features, the
 /// queries of every language the paths reach what an anchor is at all, and each file's
 /// path, size and mtime the content. A dependency upgrade moves the key rather than
 /// replacing the entry under it, which is what the sweep collects.
 pub fn reference_key(
     library: &Library,
     paths: &[PathBuf],
-    min_size: usize,
-    grain: LibraryGrain,
+    options: &IndexOptions<'_>,
     profiles: &impl GrammarSource,
 ) -> String {
     let mut h = blake3::Hasher::new();
@@ -108,8 +108,8 @@ pub fn reference_key(
     };
     field(&REFERENCE_FORMAT.to_le_bytes());
     field(env!("CARGO_PKG_VERSION").as_bytes());
-    field(&(min_size as u64).to_le_bytes());
-    field(&[grain_code(grain)]);
+    field(&(options.min_size as u64).to_le_bytes());
+    field(&[grain_code(options.grain)]);
     field(library.name().as_bytes());
     let mut reached: Vec<_> = paths.iter().filter_map(|p| profiles.for_path(p)).collect();
     reached.sort_by(|a, b| a.id().cmp(&b.id()));

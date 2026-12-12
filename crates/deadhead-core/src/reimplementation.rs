@@ -54,23 +54,27 @@ pub fn subtokens(name: &str) -> Vec<String> {
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|r| !r.is_empty())
     {
-        let b = run.as_bytes();
         let mut start = 0;
-        for i in 1..b.len() {
-            let (prev, here) = (b[i - 1], b[i]);
-            let lower_to_upper =
-                (prev.is_ascii_lowercase() || prev.is_ascii_digit()) && here.is_ascii_uppercase();
-            let acronym_end = prev.is_ascii_uppercase()
-                && here.is_ascii_uppercase()
-                && b.get(i + 1).is_some_and(u8::is_ascii_lowercase);
-            if lower_to_upper || acronym_end {
-                push(&run[start..i]);
-                start = i;
-            }
+        for i in (1..run.len()).filter(|&i| camel_boundary(run.as_bytes(), i)) {
+            push(&run[start..i]);
+            start = i;
         }
         push(&run[start..]);
     }
     out
+}
+
+/// Whether a camel-case word starts at byte `i` of the ASCII alphanumeric run `b`: a
+/// capital after a lowercase letter or a digit, or the last capital of an acronym followed
+/// by a lowercase letter.
+fn camel_boundary(b: &[u8], i: usize) -> bool {
+    let (prev, here) = (b[i - 1], b[i]);
+    let lower_to_upper =
+        (prev.is_ascii_lowercase() || prev.is_ascii_digit()) && here.is_ascii_uppercase();
+    let acronym_end = prev.is_ascii_uppercase()
+        && here.is_ascii_uppercase()
+        && b.get(i + 1).is_some_and(u8::is_ascii_lowercase);
+    lower_to_upper || acronym_end
 }
 
 /// One function carried through reimplementation detection: where it is, whether an author
@@ -260,14 +264,7 @@ fn candidate_pairs<T: Send>(
     rare: &[bool],
     keep: impl Fn(usize, usize) -> Option<T> + Sync,
 ) -> Vec<T> {
-    let mut posting: Vec<Vec<usize>> = vec![Vec::new(); rare.len()];
-    for (i, terms) in units.iter().enumerate() {
-        for &t in terms {
-            if rare[t as usize] {
-                posting[t as usize].push(i);
-            }
-        }
-    }
+    let posting = rare_postings(units, rare);
     (0..units.len())
         .into_par_iter()
         .map_init(
@@ -424,14 +421,29 @@ pub fn cluster_reimplementations<'f>(
     findings
 }
 
+/// Per term, the units holding it in ascending order, for each term `rare` marks; empty for
+/// the rest.
+fn rare_postings(units: &[Vec<u32>], rare: &[bool]) -> Vec<Vec<usize>> {
+    let mut posting: Vec<Vec<usize>> = vec![Vec::new(); rare.len()];
+    for (i, terms) in units.iter().enumerate() {
+        for &t in terms.iter().filter(|&&t| rare[t as usize]) {
+            posting[t as usize].push(i);
+        }
+    }
+    posting
+}
+
 /// Whether a pair is explained without a reimplementation: a fragment against a whole, an
 /// exact clone, one name, or one calling the other.
 fn same_work(a: &ReimplUnit<'_>, b: &ReimplUnit<'_>) -> bool {
     as_f64(a.size.min(b.size)) < REIMPL_SIZE_RATIO * as_f64(a.size.max(b.size))
         || a.digest == b.digest
         || a.name == b.name
-        || a.callees.contains(b.name)
-        || b.callees.contains(a.name)
+        || calls_either(a, b)
+}
+
+fn calls_either(a: &ReimplUnit<'_>, b: &ReimplUnit<'_>) -> bool {
+    a.callees.contains(b.name) || b.callees.contains(a.name)
 }
 
 fn pair_finding(a: &ReimplUnit<'_>, b: &ReimplUnit<'_>, score: f64) -> Finding {

@@ -207,18 +207,23 @@ fn drop_comments(text: &str) -> String {
             '/' if chars.peek() == Some(&'/') => while chars.next_if(|&n| n != '\n').is_some() {},
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
-                let mut last = ' ';
-                for n in chars.by_ref() {
-                    if last == '*' && n == '/' {
-                        break;
-                    }
-                    last = n;
-                }
+                skip_block_comment(&mut chars);
             }
             _ => out.push(c),
         }
     }
     out
+}
+
+/// Consumes a block comment's body from `chars`, through its closing `*/`.
+fn skip_block_comment(chars: &mut impl Iterator<Item = char>) {
+    let mut last = ' ';
+    for n in chars {
+        if last == '*' && n == '/' {
+            break;
+        }
+        last = n;
+    }
 }
 
 fn drop_trailing_commas(text: &str) -> String {

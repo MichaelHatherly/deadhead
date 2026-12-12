@@ -483,6 +483,7 @@ dependencies = [
  "deadhead-lsp",
  "deadhead-lua",
  "deadhead-mcp",
+ "deadhead-testkit",
  "dunce",
  "git2",
  "serde",
@@ -502,6 +503,7 @@ dependencies = [
  "bincode",
  "blake3",
  "deadhead-lua",
+ "deadhead-testkit",
  "dunce",
  "fixedbitset",
  "globset",
@@ -543,6 +545,7 @@ dependencies = [
  "deadhead-core",
  "deadhead-grammars",
  "deadhead-lua",
+ "deadhead-testkit",
  "dunce",
  "git2",
  "tempfile",
@@ -555,6 +558,7 @@ dependencies = [
  "criterion",
  "deadhead-core",
  "deadhead-lua",
+ "deadhead-testkit",
  "dunce",
  "rayon",
  "regex",
@@ -584,6 +588,7 @@ dependencies = [
  "deadhead-git",
  "deadhead-grammars",
  "deadhead-lua",
+ "deadhead-testkit",
  "dunce",
  "lsp-server",
  "lsp-types",
@@ -602,6 +607,7 @@ dependencies = [
  "criterion",
  "deadhead-core",
  "deadhead-grammars",
+ "deadhead-testkit",
  "dunce",
  "mlua",
  "rayon",
@@ -620,6 +626,7 @@ dependencies = [
  "deadhead-grammars",
  "deadhead-lsp",
  "deadhead-lua",
+ "deadhead-testkit",
  "dunce",
  "git2",
  "rmcp",
@@ -629,6 +636,14 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "deadhead-testkit"
+version = "0.2.0"
+dependencies = [
+ "deadhead-core",
+ "deadhead-lua",
 ]
 
 [[package]]

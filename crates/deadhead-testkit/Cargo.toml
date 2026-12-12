@@ -1,0 +1,15 @@
+[package]
+name = "deadhead-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+deadhead-core.workspace = true
+deadhead-lua.workspace = true
+
+[lints]
+workspace = true

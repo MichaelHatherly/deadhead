@@ -12,6 +12,8 @@ use deadhead_core::{
     UnitScope, analyze, builtin_rules,
 };
 use deadhead_lua::LuaHost;
+use deadhead_testkit::julia::deepfn;
+use deadhead_testkit::scan::request;
 use support::grammars::TestGrammars;
 use tempfile::TempDir;
 
@@ -20,17 +22,6 @@ fn write(path: &Path, text: &str) {
         fs::create_dir_all(dir).unwrap();
     }
     fs::write(path, text).unwrap();
-}
-
-/// A request over `roots` under the built-in defaults, reading no config file.
-fn request(roots: &[&Path]) -> AnalyzeRequest<'static> {
-    AnalyzeRequest {
-        config: ConfigChoice::Given(Config::default()),
-        ..AnalyzeRequest {
-            scripts: Some(LuaHost::builtin()),
-            ..AnalyzeRequest::new(roots.iter().map(|r| r.to_path_buf()).collect())
-        }
-    }
 }
 
 fn run(req: &AnalyzeRequest<'_>) -> Vec<Finding> {
@@ -48,15 +39,6 @@ fn has(findings: &[Finding], metric: &str, unit: &str) -> bool {
 }
 
 const BUSY: &str = "function busy(a, b, c, d, e, f)\n    1\nend\n";
-
-/// A function nesting six `if` blocks, so its nesting depth trips the high band.
-fn deepfn(name: &str) -> String {
-    let mut body = format!("return {name}0");
-    for i in (1..=6).rev() {
-        body = format!("if {name}0 > {i}\n{body}\nend");
-    }
-    format!("function {name}({name}0)\n{body}\nend\n")
-}
 
 /// A flat function `i` statements long, so a run of them spreads out enough to rank.
 fn spread(i: usize) -> String {
