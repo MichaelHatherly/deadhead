@@ -1,38 +1,17 @@
-use crate::support;
 use crate::support::indexer;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::path::Path;
 
 use deadhead_core::{
-    COHESION_UBIQUITY, FileView, FlatTree, GrammarSource, NestedSpans, QueryIndex,
-    binding_reference_edges, callees_by_unit,
+    COHESION_UBIQUITY, FileView, NestedSpans, binding_reference_edges, callees_by_unit,
 };
 use deadhead_grammars::Registry;
 use deadhead_testkit::tree::callable_components;
-use indexer::Indexer;
-use support::fixtures;
-
-struct Indexed {
-    flat: FlatTree,
-    index: QueryIndex,
-    source: String,
-}
+use indexer::{Indexed, Indexer, each_fixture};
 
 impl Indexed {
-    fn new(registry: &Registry, lang: &str, source: &str) -> Self {
-        let (flat, index) = Indexer::new(registry.language(lang).unwrap()).index(source);
-        Self {
-            flat,
-            index,
-            source: source.to_owned(),
-        }
-    }
-
-    fn view(&self) -> FileView<'_> {
-        FileView::new(&self.flat, &self.index, &self.source)
-    }
-
     /// How many components `binding_groups` joins the callables into.
     fn components(&self) -> usize {
         callable_components(&self.view(), COHESION_UBIQUITY).len()
@@ -421,31 +400,31 @@ fn scan(spans: &[Range<usize>], range: &Range<usize>, skip: Option<usize>) -> Op
 
 #[test]
 fn nested_spans_agree_with_a_scan_on_every_fixture() {
-    let registry = Registry::new();
-    for profile in registry.profiles() {
-        let mut indexer = Indexer::new(profile);
-        for file in fixtures(profile) {
-            let source = std::fs::read_to_string(&file).unwrap();
-            let (flat, index) = indexer.index(&source);
-            let view = FileView::new(&flat, &index, &source);
-            let spans: Vec<_> = index.units().iter().map(|u| view.unit_span(u)).collect();
-            let nested = NestedSpans::new(spans.clone());
-            let label = file.display();
-            for n in flat.descendants(flat.root()) {
-                let r = flat.byte_range(n);
-                assert_eq!(
-                    nested.innermost(&r, None),
-                    scan(&spans, &r, None),
-                    "{label}"
-                );
-            }
-            for (ui, s) in spans.iter().enumerate() {
-                assert_eq!(
-                    nested.innermost(s, Some(ui)),
-                    scan(&spans, s, Some(ui)),
-                    "{label}"
-                );
-            }
-        }
+    each_fixture(assert_nested_spans_agree);
+}
+
+/// Asserts `NestedSpans` finds the innermost unit the linear scan finds, for every node and
+/// every unit span of the file at `path`.
+fn assert_nested_spans_agree(indexer: &mut Indexer, path: &Path) {
+    let source = std::fs::read_to_string(path).unwrap();
+    let (flat, index) = indexer.index(&source);
+    let view = FileView::new(&flat, &index, &source);
+    let spans: Vec<_> = index.units().iter().map(|u| view.unit_span(u)).collect();
+    let nested = NestedSpans::new(spans.clone());
+    let label = path.display();
+    for n in flat.descendants(flat.root()) {
+        let r = flat.byte_range(n);
+        assert_eq!(
+            nested.innermost(&r, None),
+            scan(&spans, &r, None),
+            "{label}"
+        );
+    }
+    for (ui, s) in spans.iter().enumerate() {
+        assert_eq!(
+            nested.innermost(s, Some(ui)),
+            scan(&spans, s, Some(ui)),
+            "{label}"
+        );
     }
 }

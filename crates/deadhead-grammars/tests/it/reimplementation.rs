@@ -2,7 +2,7 @@
 //! Dendro.jl's `test/reimplementation.jl` and the reimplementation item of
 //! `test/clones.jl`.
 
-use deadhead_lua::LuaHost;
+use crate::support::findings::scanned;
 use deadhead_testkit::write;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -12,11 +12,10 @@ use std::path::Path;
 use crate::support::digests;
 
 use deadhead_core::{
-    AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind, NearSettings,
-    Vocabulary, analyze, cluster_duplicates, cluster_near_duplicates, cluster_reimplementations,
-    reimpl_candidates, reimpl_score, reimpl_units, subtokens,
+    Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind, NearSettings, Vocabulary,
+    cluster_duplicates, cluster_near_duplicates, cluster_reimplementations, reimpl_candidates,
+    reimpl_score, reimpl_units, subtokens,
 };
-use deadhead_grammars::Registry;
 use tempfile::TempDir;
 
 const FETCH_ONCE: &str = "\
@@ -414,20 +413,7 @@ fn twins(dir: &Path) {
 }
 
 fn reimpl_findings(dir: &Path, config: ConfigChoice) -> Vec<Finding> {
-    let req = AnalyzeRequest {
-        config,
-        ..AnalyzeRequest {
-            scripts: Some(LuaHost::builtin()),
-            ..AnalyzeRequest::new(vec![dir.to_owned()])
-        }
-    };
-    analyze(&req, &Registry::new())
-        .unwrap()
-        .findings
-        .iter()
-        .filter(|f| f.metric == "reimplementation")
-        .cloned()
-        .collect()
+    scanned(dir, config, "reimplementation")
 }
 
 fn enabled() -> Config {

@@ -429,38 +429,32 @@ fn a_directory_model_language_keeps_bare_names() {
     assert!(names.iter().all(|n| !n.contains('.')));
 }
 
+/// Whether `b.{ext}`, written as `importer`, sees the `helper` that `a.{ext}`, written as
+/// `exporter`, exports.
+fn imports_helper(lang: &str, ext: &str, exporter: &str, importer: &str) -> bool {
+    let (a, b) = (format!("a.{ext}"), format!("b.{ext}"));
+    let files = digest(&[(lang, &a, exporter), (lang, &b, importer)]);
+    visible_names(&files, 1).contains("helper")
+}
+
 #[test]
 fn a_typescript_import_resolves_a_js_specifier_to_its_source_file() {
-    let files = digest(&[
-        (
-            "typescript",
-            "a.ts",
-            "export function helper(): number {\n  return 1;\n}\n",
-        ),
-        (
-            "typescript",
-            "b.ts",
-            "import { helper } from './a.js';\nexport function f(): number {\n  return helper();\n}\n",
-        ),
-    ]);
-    assert!(visible_names(&files, 1).contains("helper"));
+    assert!(imports_helper(
+        "typescript",
+        "ts",
+        "export function helper(): number {\n  return 1;\n}\n",
+        "import { helper } from './a.js';\nexport function f(): number {\n  return helper();\n}\n",
+    ));
 }
 
 #[test]
 fn a_javascript_import_still_resolves_a_bare_relative_specifier() {
-    let files = digest(&[
-        (
-            "javascript",
-            "a.js",
-            "export function helper() {\n  return 1;\n}\n",
-        ),
-        (
-            "javascript",
-            "b.js",
-            "import { helper } from './a';\nexport function f() {\n  return helper();\n}\n",
-        ),
-    ]);
-    assert!(visible_names(&files, 1).contains("helper"));
+    assert!(imports_helper(
+        "javascript",
+        "js",
+        "export function helper() {\n  return 1;\n}\n",
+        "import { helper } from './a';\nexport function f() {\n  return helper();\n}\n",
+    ));
 }
 
 #[test]

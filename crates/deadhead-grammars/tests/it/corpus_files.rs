@@ -123,20 +123,25 @@ fn markers(path: &Path) -> BTreeSet<Site> {
     let mut out = BTreeSet::new();
     for &n in d.index()[ConceptName::Comment].nodes() {
         for m in EXPECT.captures_iter(d.tree().text(n, d.source())) {
-            for token in m[2]
-                .split([',', ' ', '\t', '\r', '\n'])
-                .filter(|t| !t.is_empty())
-            {
-                let known = MATCHED.contains(&token) || RELATIONAL.contains(&token);
-                assert!(known, "{file}: marker names unknown metric {token}");
-                if MATCHED.contains(&token) {
-                    let line = m.get(1).is_none().then(|| line_of(d.tree(), n));
-                    out.insert((file.clone(), line, token.to_owned()));
-                }
+            let line = m.get(1).is_none().then(|| line_of(d.tree(), n));
+            for token in matched_metrics(&file, &m[2]) {
+                out.insert((file.clone(), line, token.to_owned()));
             }
         }
     }
     out
+}
+
+/// The matched metrics a marker's `list` names. A name no tracked metric has fails the test.
+fn matched_metrics<'a>(file: &str, list: &'a str) -> Vec<&'a str> {
+    list.split([',', ' ', '\t', '\r', '\n'])
+        .filter(|t| !t.is_empty())
+        .filter(|token| {
+            let known = MATCHED.contains(token) || RELATIONAL.contains(token);
+            assert!(known, "{file}: marker names unknown metric {token}");
+            MATCHED.contains(token)
+        })
+        .collect()
 }
 
 // A site at line F is expected by a marker at F (trailing) or F - 1 (above); a file-scoped
@@ -148,30 +153,7 @@ fn corpus_findings_match_their_markers() {
         let dir = corpus_root().join(&lang);
         let expected: BTreeSet<_> = source_files(&dir).iter().flat_map(|p| markers(p)).collect();
         let found = scan(&dir);
-        let sites: BTreeSet<_> = found
-            .active()
-            .iter()
-            .filter(|f| MATCHED.contains(&f.metric.as_str()))
-            .flat_map(|f| {
-                let sites = if FIRST_LOCATION.contains(&f.metric.as_str()) {
-                    &f.locations[..1]
-                } else {
-                    &f.locations[..]
-                };
-                let file_scoped = FILE_SCOPED.contains(&f.metric.as_str());
-                sites.iter().map(move |l| {
-                    let line = (!file_scoped).then_some(l.line);
-                    (l.file.clone(), line, f.metric.clone())
-                })
-            })
-            .collect::<BTreeSet<Site>>();
-        let near = |set: &BTreeSet<Site>, (p, l, m): &Site, shift: isize| {
-            set.contains(&(p.clone(), *l, m.clone()))
-                || l.is_some_and(|l| {
-                    let to = l.checked_add_signed(shift);
-                    set.contains(&(p.clone(), to, m.clone()))
-                })
-        };
+        let sites = found_sites(&found);
         let unexpected: Vec<_> = sites.iter().filter(|s| !near(&expected, s, -1)).collect();
         let missing: Vec<_> = expected.iter().filter(|s| !near(&sites, s, 1)).collect();
         assert!(
@@ -187,12 +169,47 @@ fn corpus_findings_match_their_markers() {
             "{lang}: pattern rules matched nothing {:?}",
             found.unmatched()
         );
-        for l in found.iter().flat_map(|f| &f.locations) {
-            let lines = fs::read_to_string(&l.file).unwrap().lines().count();
-            assert!(
-                (1..=lines).contains(&l.line),
-                "{lang}: {l:?} past line {lines}"
-            );
-        }
+        assert_lines_in_files(&lang, &found);
+    }
+}
+
+/// The sites of `found`'s matched findings, each where its marker would sit.
+fn found_sites(found: &Findings) -> BTreeSet<Site> {
+    found
+        .active()
+        .iter()
+        .filter(|f| MATCHED.contains(&f.metric.as_str()))
+        .flat_map(|f| {
+            let sites = if FIRST_LOCATION.contains(&f.metric.as_str()) {
+                &f.locations[..1]
+            } else {
+                &f.locations[..]
+            };
+            let file_scoped = FILE_SCOPED.contains(&f.metric.as_str());
+            sites.iter().map(move |l| {
+                let line = (!file_scoped).then_some(l.line);
+                (l.file.clone(), line, f.metric.clone())
+            })
+        })
+        .collect()
+}
+
+/// Whether `set` holds `site`, or holds it `shift` lines away.
+fn near(set: &BTreeSet<Site>, (p, l, m): &Site, shift: isize) -> bool {
+    set.contains(&(p.clone(), *l, m.clone()))
+        || l.is_some_and(|l| {
+            let to = l.checked_add_signed(shift);
+            set.contains(&(p.clone(), to, m.clone()))
+        })
+}
+
+/// Asserts every location of `found` lies within its file.
+fn assert_lines_in_files(lang: &str, found: &Findings) {
+    for l in found.iter().flat_map(|f| &f.locations) {
+        let lines = fs::read_to_string(&l.file).unwrap().lines().count();
+        assert!(
+            (1..=lines).contains(&l.line),
+            "{lang}: {l:?} past line {lines}"
+        );
     }
 }

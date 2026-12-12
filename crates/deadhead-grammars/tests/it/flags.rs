@@ -58,7 +58,7 @@ fn check(flag: Flag, cases: &[(&str, &str, usize)]) {
 }
 
 #[test]
-fn redundant_logic_across_languages() {
+fn identical_operands_across_languages() {
     check(
         identical_operands,
         &[
@@ -71,6 +71,10 @@ fn redundant_logic_across_languages() {
             ("c", "int f() { return x == x; }", 1),
         ],
     );
+}
+
+#[test]
+fn duplicate_branches_across_languages() {
     check(
         duplicate_branches,
         &[
@@ -85,6 +89,10 @@ fn redundant_logic_across_languages() {
             ),
         ],
     );
+}
+
+#[test]
+fn unreachable_statements_across_languages() {
     check(
         unreachable_statements,
         &[
@@ -343,6 +351,15 @@ fn trivial_wrapper_skips_a_call_whose_block_holds_several_statements() {
                 "function f() {\n  describe('x', () => {\n    // why\n    it('a', g);\n  });\n}\n",
                 0,
             ),
+        ],
+    );
+}
+
+#[test]
+fn trivial_wrapper_counts_the_statements_of_a_rust_closure_block() {
+    check(
+        trivial_wrappers,
+        &[
             ("rust", "fn f() {\n    run(|| { a(); b(); });\n}\n", 0),
             ("rust", "fn f() {\n    run(|| { a(); });\n}\n", 1),
             // A block's label or attribute is no statement.
@@ -353,6 +370,15 @@ fn trivial_wrapper_skips_a_call_whose_block_holds_several_statements() {
             ),
             ("rust", "fn f() {\n    run('a: { a() });\n}\n", 1),
             ("rust", "fn f() {\n    #[allow(unused)]\n    g();\n}\n", 1),
+        ],
+    );
+}
+
+#[test]
+fn trivial_wrapper_counts_the_statements_of_a_go_or_julia_closure() {
+    check(
+        trivial_wrappers,
+        &[
             (
                 "go",
                 "package p\nfunc f() {\n\trun(func() {\n\t\ta()\n\t\tb()\n\t})\n}\n",
@@ -531,6 +557,15 @@ fn a_jump_in_a_switch_arm_ends_the_arm() {
                 "package p\nfunc f(x int) int {\n\tswitch x {\n\tcase 1:\n\t\treturn 1\n\t\tg()\n\t}\n\treturn 0\n}\n",
                 1,
             ),
+        ],
+    );
+}
+
+#[test]
+fn a_return_then_break_in_an_arm_reports_only_code_after_it() {
+    check(
+        unreachable_statements,
+        &[
             // A jump closing an arm after a jump, the `return x; break;` idiom, runs nothing.
             (
                 "c",
@@ -548,6 +583,15 @@ fn a_jump_in_a_switch_arm_ends_the_arm() {
                 "int f(int x) { switch (x) { case 1: return 1; break; g(); } return 0; }",
                 1,
             ),
+        ],
+    );
+}
+
+#[test]
+fn falling_out_of_a_switch_arm_ends_nothing() {
+    check(
+        unreachable_statements,
+        &[
             // The next arm is no statement of this one: falling out of an arm ends nothing.
             (
                 "c",
@@ -564,7 +608,7 @@ fn a_jump_in_a_switch_arm_ends_the_arm() {
 }
 
 #[test]
-fn empty_body_across_languages() {
+fn empty_body_leaves_a_bodyless_declaration_alone() {
     check(
         empty_bodies,
         &[
@@ -581,6 +625,15 @@ fn empty_body_across_languages() {
                 0,
             ),
             ("rust", "trait T { fn f(); }\n", 0),
+        ],
+    );
+}
+
+#[test]
+fn empty_body_leaves_an_expression_bodied_arrow_alone() {
+    check(
+        empty_bodies,
+        &[
             // A concise arrow has an expression body, which always does work.
             ("javascript", "const f = key => key.toLowerCase();\n", 0),
             (
@@ -588,6 +641,15 @@ fn empty_body_across_languages() {
                 "const f = (m: string) => m.toLowerCase();\n",
                 0,
             ),
+        ],
+    );
+}
+
+#[test]
+fn empty_body_leaves_signature_level_initialization_alone() {
+    check(
+        empty_bodies,
+        &[
             // Signature-level initialization is a constructor's work.
             (
                 "php",
@@ -615,9 +677,27 @@ fn empty_body_across_languages() {
                 "class A {\n  constructor(\n    protected readonly a: A,\n    protected readonly b: B,\n  ) {}\n}\n",
                 0,
             ),
+        ],
+    );
+}
+
+#[test]
+fn empty_body_leaves_a_bounds_assertion_alone() {
+    check(
+        empty_bodies,
+        &[
             // Bounds on a function taking no arguments are a compile-time assertion.
             ("rust", "fn assert_send_sync<T: Send + Sync>() {}\n", 0),
             ("rust", "fn assert_send<T>() where T: Send {}\n", 0),
+        ],
+    );
+}
+
+#[test]
+fn empty_body_across_languages() {
+    check(
+        empty_bodies,
+        &[
             // A present but genuinely empty body is still flagged.
             ("rust", "fn f<T>() {}\n", 1),
             ("rust", "fn f<T: Debug>(x: T) {}\n", 1),
@@ -754,6 +834,15 @@ fn unused_parameters_declared_unused_by_an_attribute() {
                 "int f(int a, [[deprecated]] [[maybe_unused]] int b) { return a; }",
                 0,
             ),
+        ],
+    );
+}
+
+#[test]
+fn unused_parameters_declared_unused_by_a_gnu_attribute() {
+    check(
+        unused_parameters,
+        &[
             // GNU C spells it as an attribute specifier, after the declarator or before it.
             (
                 "c",
@@ -777,6 +866,15 @@ fn unused_parameters_declared_unused_by_an_attribute() {
             ),
             // A project macro's expansion is out of the file's syntax, so it opts nothing out.
             ("c", "int f(int a, int b UNUSED) { return a; }", 1),
+        ],
+    );
+}
+
+#[test]
+fn unused_parameters_declared_unused_by_a_rust_attribute() {
+    check(
+        unused_parameters,
+        &[
             // Rust's opt-out is an attribute on the parameter, beside it in the list.
             (
                 "rust",
@@ -861,6 +959,15 @@ fn unused_parameters_across_languages() {
             ("rust", "fn f(a: i32, b: i32) -> i32 { a }", 1),
             ("php", "<?php function f($a, $b) { return $a; }", 1),
             ("php", "<?php function f($a, $b) { return $a + $b; }", 0),
+        ],
+    );
+}
+
+#[test]
+fn an_object_shorthand_reads_the_parameter_it_names() {
+    check(
+        unused_parameters,
+        &[
             // A shorthand property (`{ name }`) reads the variable it names.
             (
                 "javascript",
@@ -872,6 +979,15 @@ fn unused_parameters_across_languages() {
                 "function f(name: string, args: unknown) { return send({ name, args }); }",
                 0,
             ),
+        ],
+    );
+}
+
+#[test]
+fn a_nested_parameter_list_belongs_to_no_unit() {
+    check(
+        unused_parameters,
+        &[
             // A parameter list nested in the signature or body belongs to a type or to a
             // closure that is not a unit.
             (
@@ -894,6 +1010,15 @@ fn unused_parameters_across_languages() {
             ("rust", "fn f(cb: fn(x: i32) -> i32) -> i32 { cb(1) }", 0),
             ("go", "func f(cb func(x int) int) int { return cb(1) }", 0),
             ("php", "<?php function f($a) { return fn($b) => $a; }", 0),
+        ],
+    );
+}
+
+#[test]
+fn a_return_type_names_no_parameter() {
+    check(
+        unused_parameters,
+        &[
             // A function type in the return annotation names no parameter of the callable.
             (
                 "typescript",
@@ -914,6 +1039,15 @@ fn unused_parameters_across_languages() {
             // A named result is an output, not a parameter.
             ("go", "func f(v int) (n int) { return g(v) }", 0),
             ("rust", "fn f(v: i32) -> fn(x: i32) -> i32 { g(v) }", 0),
+        ],
+    );
+}
+
+#[test]
+fn a_parameter_property_and_a_bare_arrow_parameter_are_parameters() {
+    check(
+        unused_parameters,
+        &[
             // A parameter property declares and assigns a field by existing.
             (
                 "typescript",
@@ -927,6 +1061,15 @@ fn unused_parameters_across_languages() {
             ),
             // An arrow's bare parameter has no list around it and still belongs to it.
             ("typescript", "const f = x => 1;", 1),
+        ],
+    );
+}
+
+#[test]
+fn unused_parameters_leave_a_bodyless_declaration_alone() {
+    check(
+        unused_parameters,
+        &[
             // A bodyless declaration is a contract; its parameters are its signature.
             ("typescript", "interface I { m(a: number): void; }\n", 0),
             (
@@ -942,6 +1085,15 @@ fn unused_parameters_across_languages() {
             ("java", "interface I { void accept(Object o); }\n", 0),
             ("c", "int f(int a, int b);\n", 0),
             ("rust", "trait T { fn f(a: i32); }\n", 0),
+        ],
+    );
+}
+
+#[test]
+fn a_bash_function_has_no_named_parameters() {
+    check(
+        unused_parameters,
+        &[
             // Bash functions have no named parameters.
             ("bash", "f() {\n  echo hi\n}\n", 0),
         ],
@@ -978,6 +1130,15 @@ fn unused_locals_across_languages() {
             ("ruby", "def f\n  x = 1\n  x\nend\n", 0),
             ("rust", "fn f() -> i32 {\n  let a = 1;\n  2\n}\n", 1),
             ("rust", "fn f() -> i32 {\n  let a = 1;\n  a\n}\n", 0),
+        ],
+    );
+}
+
+#[test]
+fn unused_locals_resolve_bash_expansions_and_dynamic_scope() {
+    check(
+        unused_locals,
+        &[
             // A bash variable use is an expansion, resolved like any reference.
             ("bash", "f() {\n  local x=1\n  echo \"$x\"\n}\n", 0),
             ("bash", "f() {\n  local x=1\n  echo hi\n}\n", 1),
@@ -997,6 +1158,15 @@ fn unused_locals_across_languages() {
             ),
             // A local declared without a value is there for a callee to write.
             ("bash", "f() {\n  local state line\n  _arguments\n}\n", 0),
+        ],
+    );
+}
+
+#[test]
+fn unused_locals_read_no_php_bindings() {
+    check(
+        unused_locals,
+        &[
             // PHP's scopes query captures no local bindings.
             ("php", "<?php function f() { $x = 1; return 2; }", 0),
         ],
@@ -1068,6 +1238,15 @@ fn shadowed_variables_javascript() {
                 "function f() { let x = 1; function g() { let y = 2; return y; } return g() + x; }",
                 0,
             ),
+        ],
+    );
+}
+
+#[test]
+fn a_block_binding_shadows_and_a_block_var_does_not() {
+    check(
+        shadowed_variables,
+        &[
             // A block's `let` hides the function's; a `var` in a block is the function's own.
             (
                 "javascript",
@@ -1094,6 +1273,15 @@ fn shadowed_variables_javascript() {
                 "var x = 1; function f() { if (a) { var x = 2; x; } }",
                 1,
             ),
+        ],
+    );
+}
+
+#[test]
+fn an_outer_variable_declared_later_is_still_shadowed() {
+    check(
+        shadowed_variables,
+        &[
             // An outer variable declared later is unreadable in the block; a function is not.
             (
                 "javascript",
@@ -1110,6 +1298,15 @@ fn shadowed_variables_javascript() {
                 "function f() { function g() { const x = 2; x; } const x = 1; }",
                 1,
             ),
+        ],
+    );
+}
+
+#[test]
+fn a_method_or_field_is_no_outer_binding() {
+    check(
+        shadowed_variables,
+        &[
             // A method or field is no outer binding: a bare name never reaches it.
             (
                 "typescript",
@@ -1336,12 +1533,6 @@ fn rust_format_strings_read_their_placeholders_as_uses() {
     check(
         unused_locals,
         &[
-            // A shorthand initializer reads the local it names, a same-named field aside.
-            (
-                "rust",
-                "struct S { a: u8 }\nfn f() -> S {\n  let a = 1;\n  S { a }\n}\n",
-                0,
-            ),
             (
                 "rust",
                 "fn f() {\n  let a = 1;\n  println!(\"{}\", a);\n}\n",
@@ -1383,6 +1574,30 @@ fn rust_format_strings_read_their_placeholders_as_uses() {
                 1,
             ),
             ("rust", "fn f() {\n  let a = 1;\n  other!(\"{a}\");\n}\n", 1),
+        ],
+    );
+}
+
+#[test]
+fn a_rust_shorthand_initializer_reads_its_local() {
+    check(
+        unused_locals,
+        &[
+            // A shorthand initializer reads the local it names, a same-named field aside.
+            (
+                "rust",
+                "struct S { a: u8 }\nfn f() -> S {\n  let a = 1;\n  S { a }\n}\n",
+                0,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_rust_token_tree_reads_default_as_a_keyword() {
+    check(
+        unused_locals,
+        &[
             // A token tree reads `default`, a contextual keyword, as a keyword token.
             (
                 "rust",
@@ -1391,6 +1606,10 @@ fn rust_format_strings_read_their_placeholders_as_uses() {
             ),
         ],
     );
+}
+
+#[test]
+fn rust_format_strings_read_parameters_as_uses() {
     check(
         unused_parameters,
         &[
@@ -1437,11 +1656,28 @@ fn rust_format_strings_read_their_placeholders_as_uses() {
     );
 }
 
+/// Asserts each `(language, source, name)` case's handler binds `name`, or nothing when
+/// `name` is empty.
+#[track_caller]
+fn assert_catch_names(cases: &[(&str, &str, &str)]) {
+    let registry = Registry::new();
+    for &(lang, src, expected) in cases {
+        let (tree, index) = Indexer::new(registry.language(lang).unwrap()).index(src);
+        let names: Vec<&str> = index[ConceptName::CatchName]
+            .nodes()
+            .iter()
+            .map(|&n| tree.text(n, src))
+            .collect();
+        let expected: Vec<&str> = [expected].into_iter().filter(|e| !e.is_empty()).collect();
+        assert_eq!(names, expected, "{lang}: {src}");
+    }
+}
+
 // A handler names the variable it binds, so a flag on the handler can say which exception
 // it drops; a handler binding none tags nothing.
 #[test]
 fn a_handler_tags_the_variable_it_binds_across_languages() {
-    let cases = [
+    assert_catch_names(&[
         ("javascript", "try { g(); } catch (err) { }", "err"),
         ("javascript", "try { g(); } catch { }", ""),
         ("typescript", "try { g(); } catch (err: unknown) { }", "err"),
@@ -1455,6 +1691,13 @@ fn a_handler_tags_the_variable_it_binds_across_languages() {
             "class C { void f() { try { g(); } catch (A | B e) { } } }",
             "e",
         ),
+        ("php", "<?php try { f(); } catch (Exception $e) { }", "$e"),
+    ]);
+}
+
+#[test]
+fn a_cpp_handler_tags_the_variable_it_binds() {
+    assert_catch_names(&[
         (
             "cpp",
             "void f() { try { g(); } catch (const std::exception& e) { } }",
@@ -1466,7 +1709,12 @@ fn a_handler_tags_the_variable_it_binds_across_languages() {
             "code",
         ),
         ("cpp", "void f() { try { g(); } catch (...) { } }", ""),
-        ("php", "<?php try { f(); } catch (Exception $e) { }", "$e"),
+    ]);
+}
+
+#[test]
+fn a_python_or_julia_handler_tags_the_variable_it_binds() {
+    assert_catch_names(&[
         (
             "python",
             "try:\n    g()\nexcept ValueError as e:\n    pass\n",
@@ -1479,18 +1727,7 @@ fn a_handler_tags_the_variable_it_binds_across_languages() {
         ),
         ("julia", "try\n    g()\ncatch err\nend\n", "err"),
         ("julia", "try\n    g()\ncatch\n    h()\nend\n", ""),
-    ];
-    let registry = Registry::new();
-    for (lang, src, expected) in cases {
-        let (tree, index) = Indexer::new(registry.language(lang).unwrap()).index(src);
-        let names: Vec<&str> = index[ConceptName::CatchName]
-            .nodes()
-            .iter()
-            .map(|&n| tree.text(n, src))
-            .collect();
-        let expected: Vec<&str> = [expected].into_iter().filter(|e| !e.is_empty()).collect();
-        assert_eq!(names, expected, "{lang}: {src}");
-    }
+    ]);
 }
 
 // A project macro standing in for a qualifier, `xxh_u64 *XXH_RESTRICT acc`, parses with the

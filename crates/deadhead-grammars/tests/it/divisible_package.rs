@@ -2,19 +2,17 @@
 //! `test/divisible_package.jl`.
 
 use crate::support::digests;
+use crate::support::findings::{at, only, scanned};
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::Path;
 
 use deadhead_core::{
-    AnalyzeRequest, Band, ChildGraph, Config, ConfigChoice, ConfigSources, FileDigest, FileGraph,
-    Finding, FindingKind, MIN_DIVISIBLE_DIRS, Reading, analyze, build_file_graph, child_graph,
+    Band, ChildGraph, Config, ConfigChoice, ConfigSources, FileDigest, FileGraph, Finding,
+    FindingKind, MIN_DIVISIBLE_DIRS, Reading, build_file_graph, child_graph,
     cluster_divisible_packages, corpus_symbols, fold_edges, movable_children, read_divisible,
     resolve_linkage,
 };
-use deadhead_grammars::Registry;
-use deadhead_lua::LuaHost;
 use deadhead_testkit::write;
 use digests::digest;
 use tempfile::TempDir;
@@ -38,22 +36,54 @@ fn mod1(k: usize, n: usize) -> usize {
     (k - 1) % n + 1
 }
 
-/// The `(path, source)` pairs of a layout under `dir`, preceded by the `entry` file
-/// including them all.
-fn layout(dir: &str, spec: &Layout, entry: &str) -> Vec<(String, String)> {
-    let names: Vec<Vec<String>> = spec
-        .sizes
+/// The units of each group of `sizes`, the `u`-th of group `g` named `g{g}u{u}`.
+fn group_names(sizes: &[usize]) -> Vec<Vec<String>> {
+    sizes
         .iter()
         .enumerate()
         .map(|(g, &n)| (1..=n).map(|u| format!("g{}u{u}", g + 1)).collect())
-        .collect();
-    let body = |name: &str, calls: &[String]| {
-        let mut s = format!("{name}_f(x) = x");
-        for c in calls {
-            let _ = write!(s, " + {c}_f(x)");
+        .collect()
+}
+
+/// The unit `{name}_f`, adding up the `_f` of each of `calls`.
+fn unit_source(name: &str, calls: &[String]) -> String {
+    let mut s = format!("{name}_f(x) = x");
+    for c in calls {
+        let _ = write!(s, " + {c}_f(x)");
+    }
+    s + "\n"
+}
+
+/// What unit `u` of group `g` calls: the rest of its group, `cross` units of the other
+/// groups in turn, and the hub when there is one.
+fn member_calls(names: &[Vec<String>], (g, u): (usize, usize), spec: &Layout) -> Vec<String> {
+    let me = &names[g][u];
+    let mut calls: Vec<String> = names[g].iter().filter(|v| *v != me).cloned().collect();
+    let others: Vec<usize> = (0..names.len()).filter(|&x| x != g).collect();
+    if !others.is_empty() {
+        for k in 1..=spec.cross {
+            let og = others[mod1(k, others.len()) - 1];
+            calls.push(names[og][mod1(u + 1 + k, names[og].len()) - 1].clone());
         }
-        s + "\n"
-    };
+    }
+    if spec.hub {
+        calls.push("util".to_owned());
+    }
+    calls
+}
+
+/// The three units of `pool` the `i`-th loose unit `me` calls, itself left out.
+fn loose_calls(pool: &[String], i: usize, me: &str) -> Vec<String> {
+    (1..=3)
+        .map(|j| pool[mod1(3 * i + j, pool.len()) - 1].clone())
+        .filter(|c| c != me)
+        .collect()
+}
+
+/// The `(path, source)` pairs of a layout under `dir`, preceded by the `entry` file
+/// including them all.
+fn layout(dir: &str, spec: &Layout, entry: &str) -> Vec<(String, String)> {
+    let names = group_names(&spec.sizes);
     let place = |name: &str| {
         if spec.nest {
             format!("{dir}/{name}/impl.jl")
@@ -64,37 +94,21 @@ fn layout(dir: &str, spec: &Layout, entry: &str) -> Vec<(String, String)> {
     let mut sources = Vec::new();
     for (g, group) in names.iter().enumerate() {
         for (u, me) in group.iter().enumerate() {
-            let mut calls: Vec<String> = group.iter().filter(|v| *v != me).cloned().collect();
-            let others: Vec<usize> = (0..names.len()).filter(|&x| x != g).collect();
-            for k in 1..=spec.cross {
-                if others.is_empty() {
-                    break;
-                }
-                let og = others[mod1(k, others.len()) - 1];
-                calls.push(names[og][mod1(u + 1 + k, names[og].len()) - 1].clone());
-            }
-            if spec.hub {
-                calls.push("util".to_owned());
-            }
-            sources.push((place(me), body(me, &calls)));
+            let calls = member_calls(&names, (g, u), spec);
+            sources.push((place(me), unit_source(me, &calls)));
         }
     }
     for i in 1..=spec.isolated {
         let name = format!("solo{i}");
-        sources.push((place(&name), body(&name, &[])));
+        sources.push((place(&name), unit_source(&name, &[])));
     }
     let loose: Vec<String> = (1..=spec.loose).map(|i| format!("misc{i}")).collect();
     let pool: Vec<String> = names.iter().flatten().chain(&loose).cloned().collect();
     for (i, me) in loose.iter().enumerate() {
-        let i = i + 1;
-        let calls: Vec<String> = (1..=3)
-            .map(|j| pool[mod1(3 * i + j, pool.len()) - 1].clone())
-            .filter(|c| c != me)
-            .collect();
-        sources.push((place(me), body(me, &calls)));
+        sources.push((place(me), unit_source(me, &loose_calls(&pool, i + 1, me))));
     }
     if spec.hub {
-        sources.push((place("util"), body("util", &[])));
+        sources.push((place("util"), unit_source("util", &[])));
     }
     let mut includes = String::new();
     for (p, _) in &sources {
@@ -135,18 +149,6 @@ fn divisible(spec: &Layout) -> Vec<Finding> {
     cluster_divisible_packages(&files, &fg, &reading(default_band(), MIN_DIVISIBLE_DIRS)).findings
 }
 
-fn only(found: Vec<Finding>) -> Finding {
-    assert_eq!(found.len(), 1, "{found:?}");
-    found.into_iter().next().unwrap()
-}
-
-fn labelled(f: &Finding) -> Vec<(&str, &str)> {
-    f.locations
-        .iter()
-        .map(|l| (l.file.as_str(), l.label.as_str()))
-        .collect()
-}
-
 fn sizes(sizes: &[usize]) -> Layout {
     Layout {
         sizes: sizes.to_vec(),
@@ -166,7 +168,7 @@ fn divisible_package_proposes_a_folder_per_cohesive_group() {
     // One scored directory, too few to rank against, so only the absolute band fires.
     assert_eq!(f.percentile, None);
     assert_eq!(
-        labelled(&f),
+        at(&f, |l| (l.file.as_str(), l.label.as_str())),
         [
             ("pkg/g1u1.jl", "pkg, 24 of 24 children placed"),
             ("pkg/g1u1.jl", "8 children, 100% internal"),
@@ -187,7 +189,7 @@ fn divisible_package_groups_sibling_directories_under_new_parents() {
     }));
     assert_eq!(f.value, Some(100));
     assert_eq!(
-        labelled(&f),
+        at(&f, |l| (l.file.as_str(), l.label.as_str())),
         [
             ("pkg/g1u1/impl.jl", "pkg, 15 of 15 children placed"),
             ("pkg/g1u1/impl.jl", "5 children, 100% internal"),
@@ -360,21 +362,6 @@ fn divisible_package_marks_a_suppressed_directory_rather_than_dropping_it() {
     assert!(f.suppressed);
 }
 
-fn count_divisible(dir: &Path, config: ConfigChoice) -> usize {
-    let req = AnalyzeRequest {
-        config,
-        ..AnalyzeRequest {
-            scripts: Some(LuaHost::builtin()),
-            ..AnalyzeRequest::new(vec![dir.to_owned()])
-        }
-    };
-    let found = analyze(&req, &Registry::new()).unwrap().findings;
-    found
-        .iter()
-        .filter(|f| f.metric == "divisible_package")
-        .count()
-}
-
 #[test]
 fn divisible_package_is_off_by_default_and_opts_in_through_a_config() {
     let dir = TempDir::new().unwrap();
@@ -383,7 +370,12 @@ fn divisible_package_is_off_by_default_and_opts_in_through_a_config() {
         write(&src.join(p), &s);
     }
     assert_eq!(
-        count_divisible(&src, ConfigChoice::Given(Config::default())),
+        scanned(
+            &src,
+            ConfigChoice::Given(Config::default()),
+            "divisible_package"
+        )
+        .len(),
         0
     );
     let toml = dir.path().join("on.toml");
@@ -392,5 +384,5 @@ fn divisible_package_is_off_by_default_and_opts_in_through_a_config() {
         explicit: Some(toml),
         ..ConfigSources::default()
     });
-    assert_eq!(count_divisible(&src, on), 1);
+    assert_eq!(scanned(&src, on, "divisible_package").len(), 1);
 }

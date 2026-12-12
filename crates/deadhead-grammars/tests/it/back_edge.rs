@@ -2,6 +2,7 @@
 //! lives with the other git-backed gate tests in `deadhead-git/tests/it/gate.rs`.
 
 use crate::support::digests;
+use crate::support::findings::{only, owned_pairs};
 
 use std::fmt::Write as _;
 use std::fs;
@@ -40,20 +41,9 @@ fn defaults(spec: &[(String, String)], band: (usize, usize)) -> Vec<Finding> {
     back_edge(spec, band, BACK_EDGE_MIN_MAJOR, MIN_BACK_EDGE_PAIRS)
 }
 
-fn pairs(spec: &[(&str, &str)]) -> Vec<(String, String)> {
-    spec.iter()
-        .map(|&(p, s)| (p.to_owned(), s.to_owned()))
-        .collect()
-}
-
 /// `n` calls of `call` joined by ` + `.
 fn sum(call: &str, n: usize) -> String {
     vec![call; n].join(" + ")
-}
-
-fn only(found: Vec<Finding>) -> Finding {
-    assert_eq!(found.len(), 1, "{found:?}");
-    found.into_iter().next().unwrap()
 }
 
 /// api/render.jl leaning on core `heavy` times through `usec`.
@@ -69,7 +59,7 @@ fn api(heavy: &str) -> (String, String) {
 #[test]
 fn back_edge_flags_the_minority_direction_of_a_dominated_pair() {
     let heavy = format!("{} + {}", sum("core_a(x)", 10), sum("core_b(x)", 10));
-    let mut spec = pairs(&[
+    let mut spec = owned_pairs(&[
         (
             "core/core.jl",
             "include(\"../api/render.jl\")\ncore_a(x) = x\ncore_b(x) = x\ncore_c(x) = render(x)\n",
@@ -98,7 +88,7 @@ fn back_edge_flags_the_minority_direction_of_a_dominated_pair() {
 // reference follows, so a diff adding a use of an already-imported name scopes it in.
 #[test]
 fn back_edge_points_at_the_import_first_then_every_reference() {
-    let mut spec = pairs(&[(
+    let mut spec = owned_pairs(&[(
         "core/core.jl",
         "include(\"../api/render.jl\")\ncore_a(x) = x\ncore_c(x) = render(x)\ncore_d(x) = render(x) + 1\n",
     )]);
@@ -185,7 +175,7 @@ fn back_edge_dominance_falls_as_the_minority_direction_grows() {
 // before it is scored, not merely scored low: lowering the floor brings it back.
 #[test]
 fn back_edge_leaves_a_pair_with_no_established_grain_alone() {
-    let mut spec = pairs(&[(
+    let mut spec = owned_pairs(&[(
         "core/core.jl",
         "include(\"../api/render.jl\")\ncore_a(x) = x\ncore_c(x) = render(x)\n",
     )]);
@@ -314,7 +304,7 @@ fn a_wide_minority_side_reports_without_gating() {
 // ordinary.
 #[test]
 fn a_shallow_tree_has_no_directory_pairs_to_score() {
-    let spec = pairs(&[
+    let spec = owned_pairs(&[
         (
             "core.jl",
             "include(\"render.jl\")\ncore_a(x) = x\ncore_c(x) = render(x)\n",

@@ -1,8 +1,12 @@
 //! Digesting inline sources into a corpus for the cross-file tests.
 
+use std::fmt::Debug;
 use std::path::Path;
 
-use deadhead_core::{FileDigest, GrammarSource, digest_file};
+use deadhead_core::{
+    FileDigest, GrammarSource, ResolvedLinkage, SymbolTable, corpus_symbols, digest_file,
+    resolve_linkage,
+};
 use deadhead_grammars::Registry;
 
 use super::queries;
@@ -26,4 +30,56 @@ pub fn digest(files: &[(&str, &str, &str)]) -> Vec<FileDigest> {
             digest_file(lang, &[], &[], path, src.as_bytes(), 0).unwrap()
         })
         .collect()
+}
+
+/// [`digest`] of Julia `(path, source)` pairs.
+pub fn digest_julia(spec: &[(String, String)]) -> Vec<FileDigest> {
+    let spec: Vec<_> = spec
+        .iter()
+        .map(|(p, s)| ("julia", p.as_str(), s.as_str()))
+        .collect();
+    digest(&spec)
+}
+
+/// A graph built over a corpus from its symbols and their resolved linkage.
+pub type GraphBuild<G> = fn(&[FileDigest], &SymbolTable, &ResolvedLinkage) -> G;
+
+/// `build` over `files`, resolving their symbols and linkage first.
+pub fn linked<G>(files: &[FileDigest], build: GraphBuild<G>) -> G {
+    let table = corpus_symbols(files);
+    build(files, &table, &resolve_linkage(files, &table))
+}
+
+/// A digested corpus and a graph built over it.
+pub struct Linked<G> {
+    pub files: Vec<FileDigest>,
+    pub graph: G,
+}
+
+impl<G> Linked<G> {
+    /// [`digest`] of `spec`, and `build` over it.
+    pub fn build(spec: &[(&str, &str, &str)], build: GraphBuild<G>) -> Self {
+        let files = digest(spec);
+        let graph = linked(&files, build);
+        Self { files, graph }
+    }
+}
+
+/// [`linked`] on one thread, after checking that 2, 4 and 8 threads build the same graph.
+pub fn linked_at_any_thread_count<G: PartialEq + Debug + Send>(
+    files: &[FileDigest],
+    build: GraphBuild<G>,
+) -> G {
+    let run = |threads| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| linked(files, build))
+    };
+    let one = run(1);
+    for threads in [2, 4, 8] {
+        assert_eq!(run(threads), one);
+    }
+    one
 }

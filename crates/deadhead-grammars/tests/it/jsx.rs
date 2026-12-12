@@ -9,44 +9,29 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use deadhead_core::{
-    AnalyzeRequest, Config, ConfigChoice, FileView, Findings, FlatTree, GrammarSource, Library,
-    Overrides, QueryIndex, ReferenceCache, Unit, analyze, boolean_complexity, build_corpus_graph,
-    cluster_unreferenced, cognitive_complexity, corpus_symbols, cyclomatic, fan_out, nesting_depth,
-    resolve_linkage,
+    AnalyzeRequest, Config, ConfigChoice, FileView, Findings, GrammarSource, Library, Overrides,
+    ReferenceCache, Unit, analyze, boolean_complexity, build_corpus_graph, cluster_unreferenced,
+    cognitive_complexity, corpus_symbols, cyclomatic, fan_out, nesting_depth, resolve_linkage,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
 use digests::digest;
-use indexer::Indexer;
+use indexer::Indexed;
 use tempfile::TempDir;
 
 /// Each JSX-bearing extension with the language its files report as.
 const DIALECTS: [(&str, &str); 2] = [("jsx", "javascript"), ("tsx", "typescript")];
 
-struct Indexed {
-    flat: FlatTree,
-    index: QueryIndex,
-    source: String,
+/// `source` indexed as the language that claims `ext`.
+fn indexed(ext: &str, source: &str) -> Indexed {
+    let registry = Registry::new();
+    let profile = registry
+        .for_path(Path::new(&format!("view.{ext}")))
+        .unwrap_or_else(|| panic!("no language claims .{ext}"));
+    Indexed::of(profile, source)
 }
 
 impl Indexed {
-    fn new(ext: &str, source: &str) -> Self {
-        let registry = Registry::new();
-        let profile = registry
-            .for_path(Path::new(&format!("view.{ext}")))
-            .unwrap_or_else(|| panic!("no language claims .{ext}"));
-        let (flat, index) = Indexer::new(profile).index(source);
-        Self {
-            flat,
-            index,
-            source: source.to_owned(),
-        }
-    }
-
-    fn view(&self) -> FileView<'_> {
-        FileView::new(&self.flat, &self.index, &self.source)
-    }
-
     /// `metric` over the unit named `name`.
     fn metric(&self, name: &str, metric: fn(&FileView<'_>, &Unit) -> usize) -> usize {
         let view = self.view();
@@ -67,7 +52,7 @@ fn a_rendered_component_is_a_callee_and_an_intrinsic_element_is_not() {
     let src =
         "function App() {\n  return <div><Header /><Nav.Item>x</Nav.Item><span /></div>;\n}\n";
     for (ext, _) in DIALECTS {
-        assert_eq!(Indexed::new(ext, src).metric("App", fan_out), 2, ".{ext}");
+        assert_eq!(indexed(ext, src).metric("App", fan_out), 2, ".{ext}");
     }
 }
 
@@ -85,7 +70,7 @@ fn conditional_rendering_scores_like_the_plain_expression() {
         boolean_complexity,
     ];
     for (ext, _) in DIALECTS {
-        let (m, p) = (Indexed::new(ext, markup), Indexed::new(ext, plain));
+        let (m, p) = (indexed(ext, markup), indexed(ext, plain));
         for metric in metrics {
             assert_eq!(m.metric("f", metric), p.metric("f", metric), ".{ext}");
         }
@@ -105,14 +90,20 @@ fn unreferenced_units(lang: &str, path: &str, src: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// Asserts `:unreferenced` flags only `unit` in `src`, read as each JSX dialect.
+#[track_caller]
+fn assert_only_unreferenced(src: &str, unit: &str) {
+    for (ext, lang) in DIALECTS {
+        let flagged = unreferenced_units(lang, &format!("app.{ext}"), src);
+        assert_eq!(flagged, BTreeSet::from([unit.to_owned()]), ".{ext}");
+    }
+}
+
 // A private component rendered by a public one is alive; one nothing renders is dead.
 #[test]
 fn a_component_named_only_by_an_element_is_referenced() {
     let src = "export function App() {\n  return <Layout><Panel /></Layout>;\n}\nfunction Layout({ children }) {\n  return <main>{children}</main>;\n}\nfunction Panel() {\n  return <p />;\n}\nfunction Orphan() {\n  return <p />;\n}\n";
-    for (ext, lang) in DIALECTS {
-        let flagged = unreferenced_units(lang, &format!("app.{ext}"), src);
-        assert_eq!(flagged, BTreeSet::from(["Orphan".to_owned()]), ".{ext}");
-    }
+    assert_only_unreferenced(src, "Orphan");
 }
 
 // An attribute's name is the prop it sets, so it keeps no same-named function alive; the
@@ -120,10 +111,7 @@ fn a_component_named_only_by_an_element_is_referenced() {
 #[test]
 fn an_attribute_name_is_no_use() {
     let src = "function onPick() {\n  return 1;\n}\nfunction handler() {\n  return 2;\n}\nexport function App() {\n  return <Panel onPick={handler} />;\n}\nfunction Panel() {\n  return <p />;\n}\n";
-    for (ext, lang) in DIALECTS {
-        let flagged = unreferenced_units(lang, &format!("app.{ext}"), src);
-        assert_eq!(flagged, BTreeSet::from(["onPick".to_owned()]), ".{ext}");
-    }
+    assert_only_unreferenced(src, "onPick");
 }
 
 // Rendering an imported component is a cross-file reference, so placement reads the pull.

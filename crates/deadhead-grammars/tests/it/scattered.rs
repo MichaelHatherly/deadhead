@@ -1,6 +1,7 @@
 //! `:scattered` over inline corpora. Ports Dendro.jl's `test/scattered.jl`.
 
 use crate::support::digests;
+use crate::support::findings::assert_none;
 
 use deadhead_core::{
     Band, Finding, FindingKind, IgnoreSet, MIN_SCATTERED_FILES, Partition, Reading,
@@ -83,7 +84,7 @@ fn scattered_leaves_a_cohesive_file_alone() {
         "foo.jl",
         "h() = 1\nfa() = h() + ay()\nfb() = h() + fa()\n",
     );
-    assert_eq!(scattered(&[m, foo, A]), [] as [deadhead_core::Finding; 0]);
+    assert_none(&scattered(&[m, foo, A]));
 }
 
 // Three functions with no shared binding and no cross-file reference: each is its own
@@ -91,10 +92,11 @@ fn scattered_leaves_a_cohesive_file_alone() {
 // external pull, cohesion (which flags this file) about internal.
 #[test]
 fn scattered_ignores_a_bag_of_independent_functions() {
-    assert_eq!(
-        scattered(&[("julia", "c.jl", "p() = 1\nq() = 2\nr() = 3\n")]),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&scattered(&[(
+        "julia",
+        "c.jl",
+        "p() = 1\nq() = 2\nr() = 3\n",
+    )]));
 }
 
 #[test]

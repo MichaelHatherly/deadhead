@@ -1,6 +1,8 @@
 //! The corpus passes give byte-identical output at any thread count, over a corpus built so
 //! each of them reports something.
 
+use crate::support::findings::assert_some;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -161,20 +163,30 @@ fn layered_corpus(dir: &Path) {
     );
 }
 
-/// The findings of `metric` over `dir` at each thread count.
-fn runs_of(dir: &Path, metric: &str) -> Vec<Vec<deadhead_core::Finding>> {
-    runs_under(dir, metric, || ConfigChoice::Given(Config::default()))
+fn default_config(_: &Path) -> ConfigChoice {
+    ConfigChoice::Given(Config::default())
 }
 
-/// The findings of `metric` over `dir` at each thread count, under `dir/.deadhead.toml`.
-fn configured_runs_of(dir: &Path, metric: &str) -> Vec<Vec<deadhead_core::Finding>> {
-    let config = || {
-        ConfigChoice::Discover(deadhead_core::ConfigSources {
-            explicit: Some(dir.join(".deadhead.toml")),
-            ..deadhead_core::ConfigSources::default()
-        })
-    };
-    runs_under(dir, metric, config)
+/// The config `dir/.deadhead.toml` sets.
+fn dir_config(dir: &Path) -> ConfigChoice {
+    ConfigChoice::Discover(deadhead_core::ConfigSources {
+        explicit: Some(dir.join(".deadhead.toml")),
+        ..deadhead_core::ConfigSources::default()
+    })
+}
+
+/// The findings of `metric` over the corpus `build` writes, after checking that every
+/// thread count reports the same ones.
+fn agreed(
+    build: impl Fn(&Path),
+    metric: &str,
+    config: fn(&Path) -> ConfigChoice,
+) -> Vec<deadhead_core::Finding> {
+    let dir = TempDir::new().unwrap();
+    build(dir.path());
+    let runs = runs_under(dir.path(), metric, || config(dir.path()));
+    assert!(runs.iter().all(|r| *r == runs[0]), "{metric}");
+    runs.into_iter().next().unwrap()
 }
 
 fn runs_under(
@@ -205,12 +217,9 @@ fn runs_under(
 
 #[test]
 fn back_edge_is_deterministic_across_thread_counts() {
-    let dir = TempDir::new().unwrap();
-    layered_corpus(dir.path());
-    let runs = runs_of(dir.path(), "back_edge");
-    assert!(runs.iter().all(|r| *r == runs[0]));
+    let found = agreed(layered_corpus, "back_edge", default_config);
     // The corpus is built to report a back edge, so a match on nothing is no proof.
-    assert_eq!(runs[0].len(), 1);
+    assert_eq!(found.len(), 1);
 }
 
 /// A fourteen-file ring whose reference counts vary, so the weighted arrangement has a
@@ -241,17 +250,17 @@ fn cycle_corpus(dir: &Path) {
 
 #[test]
 fn dependency_cycle_is_deterministic_across_thread_counts() {
-    let dir = TempDir::new().unwrap();
-    cycle_corpus(dir.path());
-    fs::write(
-        dir.path().join(".deadhead.toml"),
-        "[bands]\ndependency_cycle = [2, 4]\n",
-    )
-    .unwrap();
-    let runs = configured_runs_of(dir.path(), "dependency_cycle");
-    assert!(runs.iter().all(|r| *r == runs[0]));
+    let build = |dir: &Path| {
+        cycle_corpus(dir);
+        fs::write(
+            dir.join(".deadhead.toml"),
+            "[bands]\ndependency_cycle = [2, 4]\n",
+        )
+        .unwrap();
+    };
+    let found = agreed(build, "dependency_cycle", dir_config);
     // Two components are planted, so a match on nothing is no proof.
-    assert_eq!(runs[0].len(), 2);
+    assert_eq!(found.len(), 2);
 }
 
 /// Two interleaved chains: `a{i}` reaches three files back and `b{i}` six back, so every
@@ -286,12 +295,9 @@ fn hub_corpus(dir: &Path) {
 
 #[test]
 fn hub_is_deterministic_across_thread_counts() {
-    let dir = TempDir::new().unwrap();
-    hub_corpus(dir.path());
-    let runs = configured_runs_of(dir.path(), "hub");
-    assert!(runs.iter().all(|r| *r == runs[0]));
+    let found = agreed(hub_corpus, "hub", dir_config);
     // The corpus is built to produce hubs, so a match on nothing is no proof.
-    assert_ne!(runs[0], [] as [deadhead_core::Finding; 0]);
+    assert_some(&found);
 }
 
 /// Two packages of four files each, every file coupled to a different one of four other
@@ -325,12 +331,9 @@ fn incoherent_corpus(dir: &Path) {
 
 #[test]
 fn incoherent_package_is_deterministic_across_thread_counts() {
-    let dir = TempDir::new().unwrap();
-    incoherent_corpus(dir.path());
-    let runs = configured_runs_of(dir.path(), "incoherent_package");
-    assert!(runs.iter().all(|r| *r == runs[0]));
+    let found = agreed(incoherent_corpus, "incoherent_package", dir_config);
     // Two packages are planted, so a match on nothing is no proof.
-    assert_eq!(runs[0].len(), 2);
+    assert_eq!(found.len(), 2);
 }
 
 /// Twenty-four renamed chains of five lengths, so each length is one clone cluster in one
@@ -362,29 +365,23 @@ fn clone_corpus(dir: &Path) {
 
 #[test]
 fn duplicate_is_deterministic_across_thread_counts() {
-    let dir = TempDir::new().unwrap();
-    clone_corpus(dir.path());
-    let runs = runs_of(dir.path(), "duplicate");
-    assert!(runs.iter().all(|r| *r == runs[0]));
+    let found = agreed(clone_corpus, "duplicate", default_config);
     // Five flat clusters and the cross-directory pair, so a match on nothing is no proof.
-    assert_eq!(runs[0].len(), 6);
+    assert_eq!(found.len(), 6);
     let spans = |f: &deadhead_core::Finding| {
         f.locations
             .iter()
             .any(|l| Path::new(&l.file).parent() != Path::new(&f.locations[0].file).parent())
     };
-    assert!(runs[0].iter().any(spans));
+    assert!(found.iter().any(spans));
 }
 
 // The chains' five lengths sit one statement apart, so neighbouring lengths are near-misses:
 // the candidate query and the parallel LCS confirmation both have pairs to decide.
 #[test]
 fn near_duplicate_is_deterministic_across_thread_counts() {
-    let dir = TempDir::new().unwrap();
-    clone_corpus(dir.path());
-    let runs = runs_of(dir.path(), "near_duplicate");
-    assert!(runs.iter().all(|r| *r == runs[0]));
-    assert_ne!(runs[0], [] as [deadhead_core::Finding; 0]);
+    let found = agreed(clone_corpus, "near_duplicate", default_config);
+    assert_some(&found);
 }
 
 /// Forty vocabulary families, each written twice in different shapes in two directories,
@@ -423,20 +420,14 @@ fn vocabulary_corpus(dir: &Path) {
 
 #[test]
 fn reimplementation_is_deterministic_across_thread_counts() {
-    let dir = TempDir::new().unwrap();
-    vocabulary_corpus(dir.path());
-    let runs = configured_runs_of(dir.path(), "reimplementation");
-    assert!(runs.iter().all(|r| *r == runs[0]));
-    assert_eq!(runs[0].len(), 40);
+    let found = agreed(vocabulary_corpus, "reimplementation", dir_config);
+    assert_eq!(found.len(), 40);
 }
 
 // Every file holds its own cache model and the chains are scored in parallel per file, so
 // the cache builds and the scoring both fan out; the longest chains rank above the cut.
 #[test]
 fn unnatural_is_deterministic_across_thread_counts() {
-    let dir = TempDir::new().unwrap();
-    clone_corpus(dir.path());
-    let runs = runs_of(dir.path(), "unnatural");
-    assert!(runs.iter().all(|r| *r == runs[0]));
-    assert_ne!(runs[0], [] as [deadhead_core::Finding; 0]);
+    let found = agreed(clone_corpus, "unnatural", default_config);
+    assert_some(&found);
 }
