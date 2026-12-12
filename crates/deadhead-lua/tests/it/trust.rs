@@ -13,6 +13,8 @@ use deadhead_grammars::Registry;
 use deadhead_lua::{LuaHost, Trust, TrustStore, Verdict, trust_store_path_in};
 use tempfile::TempDir;
 
+use crate::support::assert_contains;
+
 /// Flags every comment holding a to-do marker.
 const TODO_LUA: &str = r#"
 local M = { layout = 3 }
@@ -126,12 +128,6 @@ fn skipped_warnings(analysis: &Analysis) -> Vec<String> {
         .filter(|w| matches!(w, AnalyzeWarning::SkippedScript(_)))
         .map(ToString::to_string)
         .collect()
-}
-
-fn assert_contains(text: &str, parts: &[&str]) {
-    for part in parts {
-        assert!(text.contains(part), "{part:?} missing from {text}");
-    }
 }
 
 // An untrusted repository script never runs: the scan warns, naming the command that would

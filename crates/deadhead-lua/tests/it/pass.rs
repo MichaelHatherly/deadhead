@@ -2,34 +2,19 @@
 //! the same corpus.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use deadhead_core::{
     Analysis, AnalyzeRequest, Band, CompiledLanguage, Config, ConfigChoice, CorpusCx, FileDigest,
-    GrammarSource, Measure, PassReading, PassSite, Rule, RuleKind, ScriptPass, ScriptSpec,
-    ScriptStage, UnitScope, analyze, builtin_rules, digest_file, floor_keys, high_floor, line_of,
-    ratchet,
+    GrammarSource, Measure, PassReading, PassSite, Rule, RuleKind, ScriptPass, ScriptStage,
+    analyze, builtin_rules, digest_file, floor_keys, high_floor, line_of, ratchet,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::{LuaHost, LuaPass, Script, Trust, TrustStore, call_corpus};
 use tempfile::TempDir;
 
-use crate::support::core_sample;
-
-fn spec(name: &str, kind: RuleKind, source: &str) -> ScriptSpec {
-    ScriptSpec {
-        name: name.to_owned(),
-        kind,
-        scope: UnitScope::Any,
-        stage: ScriptStage::Corpus,
-        path: PathBuf::from(format!("lint/{name}.lua")),
-        hash: blake3::hash(source.as_bytes()),
-        source: source.into(),
-        description: None,
-        origin: PathBuf::from(".deadhead.toml"),
-    }
-}
+use crate::support::{core_sample, spec};
 
 const SCALAR: RuleKind = RuleKind::Scalar { band: (1, 2) };
 
@@ -79,7 +64,7 @@ fn a_lua_fan_in_pass_agrees_with_rust() {
     let (files, rules) = core_corpus();
     let config = Config::default();
     let cx = CorpusCx::new(&files, &config, &rules);
-    let pass = LuaPass::load(&spec("fan_in", SCALAR, FAN_IN)).unwrap();
+    let pass = LuaPass::load(&spec("fan_in", SCALAR, ScriptStage::Corpus, FAN_IN)).unwrap();
     let got = pass.read(&cx).unwrap();
 
     let mut fan_in = vec![0; files.len()];
@@ -165,20 +150,44 @@ fn flag_rule<'c>(cx: &'c CorpusCx<'_>) -> &'c str {
 /// The lines [`DUMP`] should print and the edge weights it should return, read off the Rust
 /// structures.
 fn rust_dump(cx: &CorpusCx<'_>) -> (Vec<String>, Vec<f64>) {
-    let mut out = Vec::new();
-    let mut weights = Vec::new();
+    let offsets = unit_offsets(cx);
+    let mut out = file_lines(cx, &offsets);
+    out.extend(unit_lines(cx));
+    out.extend(hit_lines(cx));
+    out.extend(node_lines(cx, &offsets));
+    let (edges, weights) = edge_lines(cx);
+    out.extend(edges);
+    out.extend(file_edge_lines(cx));
+    out.extend(def_lines(cx, &offsets));
+    out.extend(ref_lines(cx, &offsets));
+    (out, weights)
+}
+
+/// The corpus id of each file's first unit, then one past the last unit.
+fn unit_offsets(cx: &CorpusCx<'_>) -> Vec<usize> {
     let mut offsets = vec![0];
     for f in cx.files {
         offsets.push(offsets.last().unwrap() + f.view().units().len());
     }
-    for (i, f) in cx.files.iter().enumerate() {
-        let path = f.path().to_string_lossy();
-        let (first, stop) = (offsets[i], offsets[i + 1]);
-        out.push(format!("file {path} {} {first} {stop}", f.language()));
-    }
+    offsets
+}
+
+fn file_lines(cx: &CorpusCx<'_>, offsets: &[usize]) -> Vec<String> {
+    cx.files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let path = f.path().to_string_lossy();
+            let (first, stop) = (offsets[i], offsets[i + 1]);
+            format!("file {path} {} {first} {stop}", f.language())
+        })
+        .collect()
+}
+
+fn unit_lines(cx: &CorpusCx<'_>) -> Vec<String> {
     let graph = cx.unit_graph();
     let length = cx.rules.iter().position(|r| r.name() == "function_length");
-    let flag = cx.rules.iter().position(|r| r.name() == flag_rule(cx));
+    let mut out = Vec::new();
     for (i, f) in cx.files.iter().enumerate() {
         let view = f.view();
         for (u, unit) in view.units().iter().enumerate() {
@@ -195,43 +204,84 @@ fn rust_dump(cx: &CorpusCx<'_>) -> (Vec<String>, Vec<f64>) {
             ));
         }
     }
+    out
+}
+
+fn hit_lines(cx: &CorpusCx<'_>) -> Vec<String> {
+    let flag = cx.rules.iter().position(|r| r.name() == flag_rule(cx));
+    let mut out = Vec::new();
     for (i, f) in cx.files.iter().enumerate() {
         let Measure::Hits(hits) = &f.measures()[flag.unwrap()] else {
             panic!("{} is a flag", flag_rule(cx));
         };
         out.extend(hits.iter().map(|n| format!("hit {i} {}", n.get())));
     }
+    out
+}
+
+fn node_lines(cx: &CorpusCx<'_>, offsets: &[usize]) -> Vec<String> {
     let communities = cx.communities();
-    for (n, unit) in graph.units.iter().enumerate() {
-        let u = offsets[unit.file] + unit.unit;
-        out.push(format!("node {u} {}", communities[n]));
-    }
+    cx.unit_graph()
+        .units
+        .iter()
+        .enumerate()
+        .map(|(n, unit)| {
+            let u = offsets[unit.file] + unit.unit;
+            format!("node {u} {}", communities[n])
+        })
+        .collect()
+}
+
+/// The unit graph's edges, then its within-file edges, with their weights in the same order.
+fn edge_lines(cx: &CorpusCx<'_>) -> (Vec<String>, Vec<f64>) {
+    let graph = cx.unit_graph();
+    let mut out = Vec::new();
+    let mut weights = Vec::new();
     for (name, edges) in [("edge", &graph.edges), ("within", &graph.within_edges)] {
         for (&(a, b), &w) in edges {
             out.push(format!("{name} {a} {b}"));
             weights.push(w);
         }
     }
-    for (&(a, b), e) in &cx.file_graph().edges {
-        out.push(format!("file_edge {a} {b} {}", e.weight));
-    }
-    for d in &cx.symbols().defs {
-        let unit = d
-            .unit
-            .map_or("-".to_owned(), |u| (offsets[d.file] + u).to_string());
-        let (file, node, line, name) = (d.file, d.id.get(), d.line, &d.name);
-        out.push(format!("def {file} {node} {line} {unit} {name}"));
-    }
-    for r in &cx.linkage().references {
-        let unit = r
-            .reference
-            .unit
-            .map_or("-".to_owned(), |u| (offsets[r.file] + u).to_string());
-        let cands: Vec<_> = r.candidates.iter().map(ToString::to_string).collect();
-        let (file, node) = (r.file, r.reference.id.get());
-        out.push(format!("ref {file} {node} {unit} {}", cands.join(",")));
-    }
     (out, weights)
+}
+
+fn file_edge_lines(cx: &CorpusCx<'_>) -> Vec<String> {
+    cx.file_graph()
+        .edges
+        .iter()
+        .map(|(&(a, b), e)| format!("file_edge {a} {b} {}", e.weight))
+        .collect()
+}
+
+fn def_lines(cx: &CorpusCx<'_>, offsets: &[usize]) -> Vec<String> {
+    cx.symbols()
+        .defs
+        .iter()
+        .map(|d| {
+            let unit = d
+                .unit
+                .map_or("-".to_owned(), |u| (offsets[d.file] + u).to_string());
+            let (file, node, line, name) = (d.file, d.id.get(), d.line, &d.name);
+            format!("def {file} {node} {line} {unit} {name}")
+        })
+        .collect()
+}
+
+fn ref_lines(cx: &CorpusCx<'_>, offsets: &[usize]) -> Vec<String> {
+    cx.linkage()
+        .references
+        .iter()
+        .map(|r| {
+            let unit = r
+                .reference
+                .unit
+                .map_or("-".to_owned(), |u| (offsets[r.file] + u).to_string());
+            let cands: Vec<_> = r.candidates.iter().map(ToString::to_string).collect();
+            let (file, node) = (r.file, r.reference.id.get());
+            format!("ref {file} {node} {unit} {}", cands.join(","))
+        })
+        .collect()
 }
 
 // Every part of the corpus view reads what the Rust structures hold: files and their unit

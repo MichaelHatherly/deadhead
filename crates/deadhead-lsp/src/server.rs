@@ -117,13 +117,12 @@ pub fn run(connection: &Connection, env: &Environment) -> Result<(), LspError> {
     connection.initialize_finish(id, capabilities)?;
 
     let (jobs, queue) = unbounded();
-    let worker = {
-        let (roots, env, options) = (roots.clone(), env.clone(), options.clone());
-        let out = connection.sender.clone();
-        thread::Builder::new()
-            .name("deadhead-analysis".to_owned())
-            .spawn(move || worker::run(&roots, &env, &options, &queue, &out))?
+    let setup = worker::Setup {
+        roots: roots.clone(),
+        env: env.clone(),
+        options: options.clone(),
     };
+    let worker = spawn_worker(setup, queue, connection.sender.clone())?;
     // Watching starts before the first update, so no edit made during it is missed.
     let (events, watched) = unbounded();
     let _watcher = if options.watch.unwrap_or(true) {
@@ -146,6 +145,17 @@ pub fn run(connection: &Connection, env: &Environment) -> Result<(), LspError> {
     drop(jobs);
     worker.join().map_err(|_| LspError::Worker)?;
     result
+}
+
+/// Starts the analysis thread, taking jobs from `queue` and sending to `out`.
+fn spawn_worker(
+    setup: worker::Setup,
+    queue: Receiver<Job>,
+    out: Sender<Message>,
+) -> std::io::Result<thread::JoinHandle<()>> {
+    thread::Builder::new()
+        .name("deadhead-analysis".to_owned())
+        .spawn(move || worker::run(&setup, &queue, &out))
 }
 
 /// A watcher sending `events` for the roots, the trust store and the user-global config, or
@@ -240,40 +250,47 @@ impl Main<'_> {
 
     fn notification(&mut self, n: Notification) {
         match n.method.as_str() {
-            "textDocument/didOpen" => {
-                if let Ok(p) = n.extract::<DidOpenTextDocumentParams>("textDocument/didOpen") {
-                    let text = Arc::from(p.text_document.text.into_bytes());
-                    self.overlay(&p.text_document.uri, Some(text));
-                }
-            }
-            "textDocument/didChange" => {
-                if let Ok(mut p) =
-                    n.extract::<DidChangeTextDocumentParams>("textDocument/didChange")
-                    && let Some(change) = p.content_changes.pop()
-                {
-                    let text = Arc::from(change.text.into_bytes());
-                    self.overlay(&p.text_document.uri, Some(text));
-                }
-            }
-            "textDocument/didClose" => {
-                if let Ok(p) = n.extract::<DidCloseTextDocumentParams>("textDocument/didClose") {
-                    self.overlay(&p.text_document.uri, None);
-                }
-            }
-            "textDocument/didSave" => {
-                if let Ok(p) = n.extract::<DidSaveTextDocumentParams>("textDocument/didSave") {
-                    self.changed(uri_to_path(&p.text_document.uri).into_iter().collect());
-                }
-            }
-            "workspace/didChangeWatchedFiles" => {
-                if let Ok(p) =
-                    n.extract::<DidChangeWatchedFilesParams>("workspace/didChangeWatchedFiles")
-                {
-                    let paths = p.changes.iter().filter_map(|c| uri_to_path(&c.uri));
-                    self.changed(paths.collect());
-                }
-            }
+            "textDocument/didOpen" => self.did_open(n),
+            "textDocument/didChange" => self.did_change(n),
+            "textDocument/didClose" => self.did_close(n),
+            "textDocument/didSave" => self.did_save(n),
+            "workspace/didChangeWatchedFiles" => self.did_change_watched_files(n),
             _ => {}
+        }
+    }
+
+    fn did_open(&mut self, n: Notification) {
+        if let Ok(p) = n.extract::<DidOpenTextDocumentParams>("textDocument/didOpen") {
+            let text = Arc::from(p.text_document.text.into_bytes());
+            self.overlay(&p.text_document.uri, Some(text));
+        }
+    }
+
+    fn did_change(&mut self, n: Notification) {
+        if let Ok(mut p) = n.extract::<DidChangeTextDocumentParams>("textDocument/didChange")
+            && let Some(change) = p.content_changes.pop()
+        {
+            let text = Arc::from(change.text.into_bytes());
+            self.overlay(&p.text_document.uri, Some(text));
+        }
+    }
+
+    fn did_close(&mut self, n: Notification) {
+        if let Ok(p) = n.extract::<DidCloseTextDocumentParams>("textDocument/didClose") {
+            self.overlay(&p.text_document.uri, None);
+        }
+    }
+
+    fn did_save(&mut self, n: Notification) {
+        if let Ok(p) = n.extract::<DidSaveTextDocumentParams>("textDocument/didSave") {
+            self.changed(uri_to_path(&p.text_document.uri).into_iter().collect());
+        }
+    }
+
+    fn did_change_watched_files(&mut self, n: Notification) {
+        if let Ok(p) = n.extract::<DidChangeWatchedFilesParams>("workspace/didChangeWatchedFiles") {
+            let paths = p.changes.iter().filter_map(|c| uri_to_path(&c.uri));
+            self.changed(paths.collect());
         }
     }
 

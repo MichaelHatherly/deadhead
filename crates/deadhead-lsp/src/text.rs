@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use deadhead_core::{Config, Findings, relative_slashed};
 use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString};
 
-use crate::diagnostics::{FileDiagnostics, Shown, add_findings, settle};
+use crate::diagnostics::{FileDiagnostics, Scan, Shown, add_findings, settle};
 
 /// One diagnostic as text: the file it sits on, as the scan read it, its finding's metric,
 /// the line itself, and the `path:line:metric` identifier that names its finding to
@@ -45,7 +45,12 @@ pub fn diagnostic_lines(
         .collect();
     let source = |p: &Path| texts.get(p).map(String::as_str);
     let mut out = FileDiagnostics::new();
-    add_findings(findings, root, config, shown, &source, &mut out);
+    let scan = Scan {
+        root,
+        config,
+        source: &source,
+    };
+    add_findings(findings, &scan, shown, &mut out);
     settle(&mut out);
     let mut lines: Vec<(Option<DiagnosticSeverity>, DiagnosticLine)> = out
         .iter()
@@ -105,14 +110,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_line_reads_as_the_published_diagnostic() {
-        let dir = TempDir::new().unwrap();
-        let src = dir.path().join("src");
-        fs::create_dir(&src).unwrap();
-        let file = src.join("c.ts");
-        fs::write(&file, "function double(x, label) {\n  return x;\n}\n").unwrap();
-        let at = file.to_str().unwrap();
+    /// Findings at `at` of each band, and one suppressed.
+    fn one_of_each_severity(at: &str) -> Findings {
         let unused = Location {
             label: "label".to_owned(),
             column: 20,
@@ -120,7 +119,7 @@ mod tests {
         };
         let mut muted = finding("nesting_depth", Band::High, vec![Location::new(at, 1, "")]);
         muted.suppressed = true;
-        let findings = Findings::new(
+        Findings::new(
             vec![
                 finding("unused_parameter", Band::High, vec![unused]),
                 finding(
@@ -136,19 +135,27 @@ mod tests {
                 muted,
             ],
             Vec::new(),
-        );
+        )
+    }
+
+    #[test]
+    fn a_line_reads_as_the_published_diagnostic() {
+        let dir = TempDir::new().unwrap();
+        let src = dir.path().join("src");
+        fs::create_dir(&src).unwrap();
+        let file = src.join("c.ts");
+        fs::write(&file, "function double(x, label) {\n  return x;\n}\n").unwrap();
+        let findings = one_of_each_severity(file.to_str().unwrap());
         let out = diagnostic_lines(&findings, dir.path(), &Config::default(), Shown::default());
         let mut published = FileDiagnostics::new();
         let text = fs::read_to_string(&file).unwrap();
         let source = |_: &Path| Some(text.as_str());
-        add_findings(
-            &findings,
-            dir.path(),
-            &Config::default(),
-            Shown::default(),
-            &source,
-            &mut published,
-        );
+        let scan = Scan {
+            root: dir.path(),
+            config: &Config::default(),
+            source: &source,
+        };
+        add_findings(&findings, &scan, Shown::default(), &mut published);
         settle(&mut published);
         let messages: Vec<&str> = published[&file]
             .iter()

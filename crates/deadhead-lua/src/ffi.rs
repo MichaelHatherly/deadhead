@@ -5,8 +5,10 @@
 use std::collections::HashMap;
 use std::ptr;
 
-use deadhead_core::{ConceptName, FileView, NodeId};
+use deadhead_core::{ConceptName, FileView, NodeId, ScopeCaptures};
 use tree_sitter::Language;
+
+use crate::runtime::FileRun;
 
 /// The version of [`TreeAbi`]'s layout. A script declares the version it targets, and a
 /// script targeting another is refused rather than left to misread the columns.
@@ -114,7 +116,7 @@ pub(crate) struct TreeAbi {
 }
 
 impl TreeAbi {
-    // deadhead-ignore: near_duplicate -- zeroed FFI layouts of two different C structs
+    // deadhead-ignore: near_duplicate, function_length -- zeroed FFI layouts of two different C structs, one line per member
     pub(crate) const fn closed() -> Self {
         Self {
             layout: LAYOUT_VERSION,
@@ -239,23 +241,23 @@ pub(crate) struct Marshal {
 }
 
 impl Marshal {
-    /// Points `abi` at `view` for a callback numbered `generation`. A `run` the buffers
+    /// Points `abi` at `file`'s view for a callback numbered `generation`. A run the buffers
     /// were last filled for reuses them rather than copying the file's units and bindings
     /// again.
     ///
     /// # Safety
     ///
-    /// `abi` must be writable, and `view` and `self` must stay alive and unmoved, with
-    /// `self` unchanged, until [`Self::close`] runs on `abi`. A `run` must name `view`
+    /// `abi` must be writable, and the view and `self` must stay alive and unmoved, with
+    /// `self` unchanged, until [`Self::close`] runs on `abi`. A run must name its view
     /// alone: two views opened under one run would leave the second reading the first's
     /// buffers.
     pub(crate) unsafe fn open(
         &mut self,
         abi: *mut TreeAbi,
-        view: &FileView<'_>,
+        file: FileRun<'_, '_>,
         generation: f64,
-        run: Option<u64>,
     ) {
+        let FileRun { view, run } = file;
         let flat = view.flat;
         let columns = flat.columns();
         let node_count = flat.node_count();
@@ -264,20 +266,29 @@ impl Marshal {
             self.fill(view);
             self.filled_for = run;
         }
-        let kinds = &self.kinds[kind_table];
-        let functions = view.index.functions();
         assert!(
-            functions.len() >= node_count,
+            view.index.functions().len() >= node_count,
             "the function bitset spans its tree"
         );
         assert!(
             columns.named.len() >= node_count,
             "the named bitset spans its tree"
         );
+        let filled = self.tree_abi(view, generation, kind_table);
+        // SAFETY: the caller guarantees `abi` is writable.
+        unsafe { abi.write(filled) };
+    }
 
-        let filled = TreeAbi {
+    /// The struct pointing at `view`, at the buffers last filled and at the kind table
+    /// numbered `kind_table`.
+    // deadhead-ignore: function_length -- one line per member of the C struct `tree.lua` declares
+    fn tree_abi(&self, view: &FileView<'_>, generation: f64, kind_table: usize) -> TreeAbi {
+        let flat = view.flat;
+        let columns = flat.columns();
+        let kinds = &self.kinds[kind_table];
+        TreeAbi {
             layout: LAYOUT_VERSION,
-            node_count: narrow(node_count),
+            node_count: narrow(flat.node_count()),
             generation,
             kind: columns.kind.as_ptr(),
             parent: columns.parent.as_ptr(),
@@ -298,7 +309,7 @@ impl Marshal {
             kind_table: narrow(kind_table),
             concept_count: narrow(self.concepts.len()),
             concepts: self.concepts.as_ptr(),
-            functions: functions.as_slice().as_ptr().cast(),
+            functions: view.index.functions().as_slice().as_ptr().cast(),
             unit_count: narrow(view.units().len()),
             binding_count: narrow(self.binding_ref.len()),
             unit_offsets: self.unit_offsets.as_ptr(),
@@ -329,9 +340,7 @@ impl Marshal {
             reference_name: self.names.reference.as_ptr(),
             scope_def_name: self.names.scope_def.as_ptr(),
             node_name: self.names.node.as_ptr(),
-        };
-        // SAFETY: the caller guarantees `abi` is writable.
-        unsafe { abi.write(filled) };
+        }
     }
 
     /// Copies `view`'s concepts, units and bindings into the buffers.
@@ -411,6 +420,13 @@ struct ScopeColumns {
 impl ScopeColumns {
     fn fill(&mut self, view: &FileView<'_>) {
         let caps = view.index.scope_captures();
+        self.fill_regions(view, caps);
+        self.fill_definitions(view.flat.node_count(), caps);
+        self.fill_references(caps);
+    }
+
+    /// The regions in pre-order, each with its parent and the definitions it introduces.
+    fn fill_regions(&mut self, view: &FileView<'_>, caps: &ScopeCaptures) {
         for column in [
             &mut self.from,
             &mut self.to,
@@ -420,14 +436,9 @@ impl ScopeColumns {
             &mut self.def_from,
             &mut self.def_to,
             &mut self.def_bound,
-            &mut self.definition_node,
-            &mut self.reference_node,
-            &mut self.reference_from,
-            &mut self.reference_to,
         ] {
             column.clear();
         }
-        self.definition_kind.clear();
         self.def_offsets.push(0);
         for scope in caps.scopes() {
             let range = scope.byte_range();
@@ -446,15 +457,31 @@ impl ScopeColumns {
             }
             self.def_offsets.push(narrow(self.def_nodes.len()));
         }
+    }
+
+    /// Every definition capture with its kind, and the definition sites as a bitset over
+    /// `node_count` nodes.
+    fn fill_definitions(&mut self, node_count: usize, caps: &ScopeCaptures) {
+        self.definition_node.clear();
+        self.definition_kind.clear();
         self.definitions.clear();
-        self.definitions
-            .resize(view.flat.node_count().div_ceil(8), 0);
+        self.definitions.resize(node_count.div_ceil(8), 0);
         for d in caps.definitions() {
             let n = d.node().index();
             self.definition_node.push(d.node().get());
             self.definition_kind
                 .push(u8::try_from(d.kind().index()).expect("ten definition kinds"));
             self.definitions[n / 8] |= 1 << (n % 8);
+        }
+    }
+
+    fn fill_references(&mut self, caps: &ScopeCaptures) {
+        for column in [
+            &mut self.reference_node,
+            &mut self.reference_from,
+            &mut self.reference_to,
+        ] {
+            column.clear();
         }
         for r in caps.references() {
             let range = r.byte_range();

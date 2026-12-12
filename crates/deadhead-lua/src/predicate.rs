@@ -9,7 +9,7 @@ use deadhead_core::{
 use mlua::{IntoLua, Lua, Value, Variadic};
 
 use crate::runtime::load_checked;
-use crate::{LuaError, Script, call_in_run};
+use crate::{FileRun, LuaError, Script, call_in_run};
 
 /// The script function a predicate calls.
 const TEST: &str = "test";
@@ -74,7 +74,7 @@ impl LuaPredicate {
                 PredicateArg::String(s) => MatchArg::Text(s),
             })
             .collect();
-        let answer: Value = call_in_run(&self.script, TEST, &view, run, values)
+        let answer: Value = call_in_run(&self.script, TEST, FileRun::in_run(&view, run), values)
             .map_err(|e: LuaError| fail(e.to_string()))?;
         match answer {
             Value::Boolean(b) => Ok(b),

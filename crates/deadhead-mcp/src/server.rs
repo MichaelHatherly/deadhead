@@ -103,6 +103,7 @@ pub struct GraphParams {
     pub granularity: Option<String>,
 }
 
+#[tool_router]
 impl Server {
     /// A server over the directory `root`, its analysis thread started and idle until the
     /// first call.
@@ -148,10 +149,7 @@ impl Server {
     pub async fn stats(&self) -> Option<Stats> {
         self.run(|space| space.engine.stats()).await
     }
-}
 
-#[tool_router]
-impl Server {
     #[tool(
         description = "Find the code under the server's root most worth a second look: long \
         or deeply nested functions, duplicated code, swallowed errors, empty bodies, unused \

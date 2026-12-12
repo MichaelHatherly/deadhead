@@ -14,6 +14,8 @@ use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use deadhead_core::{CompiledLanguage, FileDigest, FlatTree, GrammarSource, digest_file};
 use deadhead_grammars::Registry;
 use deadhead_lua::{Script, call};
+use deadhead_testkit::bench;
+use deadhead_testkit::fixtures::corpus_dir;
 use deadhead_testkit::tree::{flat_walk, node_reads};
 
 const WALK: &str = r"
@@ -80,20 +82,12 @@ fn bench_file(registry: &Registry) -> PathBuf {
     if let Some(path) = std::env::var_os("DEADHEAD_BENCH_FILE") {
         return PathBuf::from(path);
     }
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../deadhead-grammars/tests/fixtures/corpus");
-    let mut dirs = vec![root];
     let mut best = (0, PathBuf::new());
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).expect("fixture directory is readable") {
-            let path = entry.expect("directory entry is readable").path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if registry.for_path(&path).is_some() {
-                let len = path.metadata().expect("fixture is readable").len();
-                if len > best.0 {
-                    best = (len, path);
-                }
+    for path in bench::files_under(&corpus_dir()) {
+        if registry.for_path(&path).is_some() {
+            let len = path.metadata().expect("fixture is readable").len();
+            if len > best.0 {
+                best = (len, path);
             }
         }
     }

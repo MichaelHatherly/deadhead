@@ -63,18 +63,10 @@ fn rust_edges(cx: &CorpusCx<'_>) -> f64 {
 }
 
 fn files_under(root: &Path, registry: &Registry) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut dirs = vec![root.to_owned()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).expect("corpus directory is readable") {
-            let path = entry.expect("directory entry is readable").path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if registry.for_path(&path).is_some() {
-                out.push(path);
-            }
-        }
-    }
+    let mut out: Vec<_> = bench::files_under(root)
+        .into_iter()
+        .filter(|path| registry.for_path(path).is_some())
+        .collect();
     out.sort();
     out
 }

@@ -59,19 +59,14 @@ const RULES: [(&str, &str, &str); 2] = [
 ];
 
 fn rust_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    let mut out = Vec::new();
-    let mut dirs = vec![root.to_owned()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).expect("corpus directory is readable") {
-            let path = entry.expect("directory entry is readable").path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs") {
-                let bytes = std::fs::read(&path).expect("corpus file is readable");
-                out.push((path, bytes));
-            }
-        }
-    }
+    let mut out: Vec<_> = bench::files_under(root)
+        .into_iter()
+        .filter(|path| path.extension().is_some_and(|e| e == "rs"))
+        .map(|path| {
+            let bytes = std::fs::read(&path).expect("corpus file is readable");
+            (path, bytes)
+        })
+        .collect();
     out.sort();
     out
 }
@@ -107,6 +102,29 @@ fn hits(digests: &[FileDigest]) -> usize {
         .sum()
 }
 
+/// The built-in predicates and the two Lua ones the rules call.
+fn with_lua_predicates() -> PredicateRegistry {
+    let mut registry = (*PredicateRegistry::builtin()).clone();
+    registry.insert("above?".to_owned(), Arc::new(predicate("above", ABOVE)));
+    registry.insert(
+        "no_descendant?".to_owned(),
+        Arc::new(predicate("no_descendant", NO_DESCENDANT)),
+    );
+    registry
+}
+
+/// The flag every rule's `@hit` capture raises.
+fn hit_spec() -> PatternSpec {
+    PatternSpec {
+        name: "hit".to_owned(),
+        message: "m".to_owned(),
+        severity: Band::Warn,
+        kind: PatternKind::Flag,
+        guard: false,
+        scope: UnitScope::Any,
+    }
+}
+
 fn predicates(c: &mut Criterion) {
     let root = bench::rust_corpus();
     let files = rust_files(&root);
@@ -114,20 +132,8 @@ fn predicates(c: &mut Criterion) {
         .language("rust")
         .expect("rust is bundled")
         .clone();
-    let mut registry = (*PredicateRegistry::builtin()).clone();
-    registry.insert("above?".to_owned(), Arc::new(predicate("above", ABOVE)));
-    registry.insert(
-        "no_descendant?".to_owned(),
-        Arc::new(predicate("no_descendant", NO_DESCENDANT)),
-    );
-    let spec = PatternSpec {
-        name: "hit".to_owned(),
-        message: "m".to_owned(),
-        severity: Band::Warn,
-        kind: PatternKind::Flag,
-        guard: false,
-        scope: UnitScope::Any,
-    };
+    let registry = with_lua_predicates();
+    let spec = hit_spec();
     let with = |query: &str| {
         let compiled = compile_pattern_query(
             &rust.language,

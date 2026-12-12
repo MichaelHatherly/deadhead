@@ -130,59 +130,83 @@ fn site(
     let node = count(t, "node", usize::MAX)?;
     let unit = count(t, "unit", usize::MAX)?;
     match (unit, file, line, node) {
-        (Some(u), None, None, None) => {
-            let (file, i) = units
-                .locate(u)
-                .ok_or_else(|| format!("`unit` {u} is not a unit of the corpus"))?;
-            let view = files[file].view();
-            let unit = &view.units()[i];
-            Ok(PassSite {
-                file,
-                line: line_of(view.flat, unit.node()),
-                unit: view.unit_name(unit).to_owned(),
-                label,
-            })
-        }
-        (None, Some(file), Some(line), None) if line > 0 => {
-            let lines = files[file].source().lines().count().max(1);
-            if line > lines {
-                return Err(format!(
-                    "`line` {line} is past the end of file {file}, which has {lines} line(s)"
-                ));
-            }
-            Ok(PassSite {
-                file,
-                line,
-                unit: String::new(),
-                label,
-            })
-        }
-        (None, Some(file), None, Some(node)) => {
-            let view = files[file].view();
-            let count = view.flat.node_count();
-            let node = u32::try_from(node)
-                .ok()
-                .filter(|&n| (n as usize) < count)
-                .map(NodeId::new)
-                .ok_or_else(|| format!("`node` {node} is not a node of file {file}"))?;
-            let unit = if view.index.is_function(node) {
-                view.node_name(node)
-            } else {
-                ""
-            };
-            Ok(PassSite {
-                file,
-                line: line_of(view.flat, node),
-                unit: unit.to_owned(),
-                label,
-            })
-        }
+        (Some(u), None, None, None) => unit_site(files, units, u, label),
+        (None, Some(file), Some(line), None) if line > 0 => line_site(files, file, line, label),
+        (None, Some(file), None, Some(node)) => node_site(files, file, node, label),
         _ => Err(
             "a site is a `unit`, or a `file` with a `line` of 1 or more or a `node`, \
                   and nothing else"
                 .to_owned(),
         ),
     }
+}
+
+/// The site at corpus unit `u`.
+fn unit_site(
+    files: &[FileDigest],
+    units: &UnitIndex,
+    u: usize,
+    label: String,
+) -> Result<PassSite, String> {
+    let (file, i) = units
+        .locate(u)
+        .ok_or_else(|| format!("`unit` {u} is not a unit of the corpus"))?;
+    let view = files[file].view();
+    let unit = &view.units()[i];
+    Ok(PassSite {
+        file,
+        line: line_of(view.flat, unit.node()),
+        unit: view.unit_name(unit).to_owned(),
+        label,
+    })
+}
+
+/// The site at 1-based `line` of `file`.
+fn line_site(
+    files: &[FileDigest],
+    file: usize,
+    line: usize,
+    label: String,
+) -> Result<PassSite, String> {
+    let lines = files[file].source().lines().count().max(1);
+    if line > lines {
+        return Err(format!(
+            "`line` {line} is past the end of file {file}, which has {lines} line(s)"
+        ));
+    }
+    Ok(PassSite {
+        file,
+        line,
+        unit: String::new(),
+        label,
+    })
+}
+
+/// The site at node `node` of `file`, named for the node when it is a function.
+fn node_site(
+    files: &[FileDigest],
+    file: usize,
+    node: usize,
+    label: String,
+) -> Result<PassSite, String> {
+    let view = files[file].view();
+    let count = view.flat.node_count();
+    let node = u32::try_from(node)
+        .ok()
+        .filter(|&n| (n as usize) < count)
+        .map(NodeId::new)
+        .ok_or_else(|| format!("`node` {node} is not a node of file {file}"))?;
+    let unit = if view.index.is_function(node) {
+        view.node_name(node)
+    } else {
+        ""
+    };
+    Ok(PassSite {
+        file,
+        line: line_of(view.flat, node),
+        unit: unit.to_owned(),
+        label,
+    })
 }
 
 /// `t[key]` as an integer in `[0, max]`, `None` when absent.

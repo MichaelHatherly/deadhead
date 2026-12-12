@@ -81,7 +81,7 @@ pub(crate) struct CorpusAbi {
 }
 
 impl CorpusAbi {
-    // deadhead-ignore: near_duplicate -- zeroed FFI layouts of two different C structs
+    // deadhead-ignore: near_duplicate, function_length -- zeroed FFI layouts of two different C structs, one line per member
     pub(crate) const fn closed() -> Self {
         Self {
             layout: LAYOUT_VERSION,

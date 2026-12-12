@@ -45,20 +45,43 @@ pub fn call<R: FromLuaMulti>(
     view: &FileView<'_>,
     args: impl IntoLuaMulti,
 ) -> Result<R, LuaError> {
-    with_runtime(|runtime| runtime.call(script, function, view, None, args))
+    with_runtime(|runtime| runtime.call(script, function, FileRun::alone(view), args))
+}
+
+/// The file a callback's tree reads, and the run naming it when the callback is one of many
+/// over the same file.
+#[derive(Clone, Copy)]
+pub struct FileRun<'a, 'v> {
+    pub(crate) view: &'a FileView<'v>,
+    pub(crate) run: Option<u64>,
+}
+
+impl<'a, 'v> FileRun<'a, 'v> {
+    /// `view` under `run`. No other view may ever carry `run`, so the buffers built for the
+    /// run's first callback serve the rest.
+    pub fn in_run(view: &'a FileView<'v>, run: u64) -> Self {
+        Self {
+            view,
+            run: Some(run),
+        }
+    }
+
+    /// `view` for one callback, sharing no buffers.
+    pub(crate) fn alone(view: &'a FileView<'v>) -> Self {
+        Self { view, run: None }
+    }
 }
 
 /// [`call`] for one of many callbacks over the same file, such as a predicate tested
-/// against each match of a query. `run` names the file's view, and no other view may ever
-/// carry it, so the buffers built for the run's first callback serve the rest.
+/// against each match of a query, so the buffers built for the run's first callback serve
+/// the rest.
 pub fn call_in_run<R: FromLuaMulti>(
     script: &Script,
     function: &'static str,
-    view: &FileView<'_>,
-    run: u64,
+    file: FileRun<'_, '_>,
     args: impl IntoLuaMulti,
 ) -> Result<R, LuaError> {
-    with_runtime(|runtime| runtime.call(script, function, view, Some(run), args))
+    with_runtime(|runtime| runtime.call(script, function, file, args))
 }
 
 /// Runs `function` from `script` on this thread's state, with a corpus over `cx` as its
@@ -125,46 +148,9 @@ impl Runtime {
         let lua =
             unsafe { Lua::unsafe_new_with(StdLib::ALL_SAFE | StdLib::FFI, LuaOptions::new()) };
         let abi = NonNull::from(Box::leak(Box::new(TreeAbi::closed())));
-        let concepts = lua.create_sequence_from(ConceptName::ALL.iter().map(|c| c.capture()))?;
-        let def_kinds = lua.create_sequence_from(DefKind::all().map(DefKind::suffix))?;
         let corpus_abi = NonNull::from(Box::leak(Box::new(CorpusAbi::closed())));
-        let (module, enter, wrap): (Table, Function, Function) =
-            lua.load(TREE_MODULE).set_name("@deadhead/tree.lua").call((
-                LightUserData(abi.as_ptr().cast()),
-                LAYOUT_VERSION,
-                concepts,
-                def_kinds,
-            ))?;
-        let (corpus, enter_corpus): (Table, Function) = lua
-            .load(CORPUS_MODULE)
-            .set_name("@deadhead/corpus.lua")
-            .call((
-                LightUserData(corpus_abi.as_ptr().cast()),
-                LAYOUT_VERSION,
-                wrap,
-            ))?;
-        let package: Table = lua.globals().get("package")?;
-        let loaded: Table = package.get("loaded")?;
-        loaded.set("deadhead.tree", module)?;
-        loaded.set("deadhead.corpus", corpus)?;
-        let is_alphanumeric = lua.create_function(|_, cp: u32| {
-            Ok(char::from_u32(cp).is_some_and(char::is_alphanumeric))
-        })?;
-        let flags: Table = lua
-            .load(FLAGS_MODULE)
-            .set_name("@deadhead/flags.lua")
-            .call(is_alphanumeric)?;
-        loaded.set("deadhead.flags", flags)?;
-        loaded.set("ffi", Value::Nil)?;
-        lua.globals().set("ffi", Value::Nil)?;
-        // Trust hashes a declared script's bytes alone, so `require` keeps only the preload
-        // searcher: a file it found by path, from the working directory or a system tree,
-        // would run code no trust record covers.
-        let loaders: Table = package.get("loaders")?;
-        let preload: Function = loaders.get(1)?;
-        package.set("loaders", lua.create_sequence_from([preload])?)?;
-        package.set("path", "")?;
-        package.set("cpath", "")?;
+        let (enter, enter_corpus) = load_modules(&lua, abi, corpus_abi)?;
+        seal(&lua)?;
         let slot = Slot::watch(lua.state());
         Ok(Self {
             lua,
@@ -183,24 +169,22 @@ impl Runtime {
         &mut self,
         script: &Script,
         function: &'static str,
-        view: &FileView<'_>,
-        run: Option<u64>,
+        file: FileRun<'_, '_>,
         args: impl IntoLuaMulti,
     ) -> Result<R, LuaError> {
         let f = self.function(script, function)?;
         let mut args = args.into_lua_multi(&self.lua)?;
         self.generation += 1.0;
         // A run past Lua's integers shares nothing, which costs time and never a result.
-        let lua_run = run.and_then(|run| run.try_into().ok());
+        let lua_run = file.run.and_then(|run| run.try_into().ok());
         args.push_front(lua_run.map_or(Value::Nil, Value::Integer));
         args.push_front(Value::Number(self.generation));
         args.push_front(Value::Function(f));
-        // SAFETY: `abi` is the live allocation `new` leaked. `view` outlives the call, and
-        // `marshal` is not touched again until `close` below detaches the struct. A `run`
-        // is never shared by two views, as `call_in_run` requires.
+        // SAFETY: `abi` is the live allocation `new` leaked. `file`'s view outlives the call,
+        // and `marshal` is not touched again until `close` below detaches the struct. A run
+        // is never shared by two views, as `FileRun::in_run` requires.
         unsafe {
-            self.marshal
-                .open(self.abi.as_ptr(), view, self.generation, run);
+            self.marshal.open(self.abi.as_ptr(), file, self.generation);
         };
         self.slot.start(Reach::File, script.name_arc(), function);
         let result = self.enter.call::<R>(args);
@@ -217,10 +201,7 @@ impl Runtime {
         cx: &CorpusCx<'_>,
     ) -> Result<R, LuaError> {
         let f = self.function(script, function)?;
-        let rules = self.lua.create_table()?;
-        for (k, rule) in cx.rules.iter().enumerate() {
-            rules.set(rule.name(), k)?;
-        }
+        let rules = self.rule_indices(cx)?;
         self.generation += 1.0;
         let pass = self.generation;
         let Self {
@@ -240,26 +221,8 @@ impl Runtime {
         unsafe { columns.open(corpus_abi, cx, pass) };
         slot.start(Reach::Corpus, script.name_arc(), function);
         let result = lua.scope(|scope| {
-            let open = scope.create_function_mut(|_, file: usize| {
-                let digest = cx.files.get(file).ok_or_else(|| {
-                    mlua::Error::runtime(format!("deadhead.corpus: no file {file}"))
-                })?;
-                *generation += 1.0;
-                // SAFETY: `tree_abi` is the live allocation `new` leaked, and `digest`
-                // outlives the pass. `close` below detaches the struct before `marshal` is
-                // used again.
-                unsafe { marshal.open(tree_abi, &digest.view(), *generation, None) };
-                Ok(*generation)
-            })?;
-            let load = scope.create_function_mut(|_, name: mlua::LuaString| {
-                let name = name.to_str()?;
-                let part = Part::named(&name).ok_or_else(|| {
-                    mlua::Error::runtime(format!("deadhead.corpus: no part {name}"))
-                })?;
-                // SAFETY: as for `open` above.
-                unsafe { columns.load(corpus_abi, cx, part) };
-                Ok(())
-            })?;
+            let open = scope.create_function_mut(open_file(cx, marshal, generation, tree_abi))?;
+            let load = scope.create_function_mut(load_part(cx, &mut columns, corpus_abi))?;
             enter_corpus.call::<R>((f, pass, open, load, rules))
         });
         let overrun = slot.finish();
@@ -269,6 +232,15 @@ impl Runtime {
             Marshal::close(tree_abi);
         }
         timed(result, overrun, script, function)
+    }
+
+    /// Each of `cx`'s rules by name, mapped to its index.
+    fn rule_indices(&self, cx: &CorpusCx<'_>) -> Result<Table, LuaError> {
+        let rules = self.lua.create_table()?;
+        for (k, rule) in cx.rules.iter().enumerate() {
+            rules.set(rule.name(), k)?;
+        }
+        Ok(rules)
     }
 
     /// `function` from `script`'s module table.
@@ -305,6 +277,102 @@ impl Runtime {
         self.modules.insert(script.hash(), module.clone());
         Ok(module)
     }
+}
+
+/// The corpus object's `open`: points the tree struct at `tree_abi` to one file of `cx`
+/// under the next generation, and returns that generation.
+///
+/// `tree_abi` must be the live allocation `Runtime::new` leaked, and the struct detached
+/// before `marshal` is used outside the pass.
+fn open_file<'a>(
+    cx: &'a CorpusCx<'_>,
+    marshal: &'a mut Marshal,
+    generation: &'a mut f64,
+    tree_abi: *mut TreeAbi,
+) -> impl FnMut(&Lua, usize) -> mlua::Result<f64> {
+    move |_, file| {
+        let digest = cx
+            .files
+            .get(file)
+            .ok_or_else(|| mlua::Error::runtime(format!("deadhead.corpus: no file {file}")))?;
+        *generation += 1.0;
+        // SAFETY: `tree_abi` is the live allocation `new` leaked, and `digest` outlives the
+        // pass. The caller detaches the struct before `marshal` is used again.
+        unsafe { marshal.open(tree_abi, FileRun::alone(&digest.view()), *generation) };
+        Ok(*generation)
+    }
+}
+
+/// The corpus object's `load`: fills the part of `cx` a pass names into `columns`, the
+/// columns `corpus_abi` points at.
+fn load_part<'a>(
+    cx: &'a CorpusCx<'_>,
+    columns: &'a mut CorpusMarshal,
+    corpus_abi: *mut CorpusAbi,
+) -> impl FnMut(&Lua, mlua::LuaString) -> mlua::Result<()> {
+    move |_, name| {
+        let name = name.to_str()?;
+        let part = Part::named(&name)
+            .ok_or_else(|| mlua::Error::runtime(format!("deadhead.corpus: no part {name}")))?;
+        // SAFETY: `corpus_abi` is the live allocation `new` leaked, and `cx` outlives the
+        // pass. The caller detaches the struct before `columns` is used again.
+        unsafe { columns.load(corpus_abi, cx, part) };
+        Ok(())
+    }
+}
+
+/// Loads the bundled modules into `lua`'s `package.loaded`, the tree and corpus modules
+/// reading `abi` and `corpus_abi`, and returns their private entry points.
+fn load_modules(
+    lua: &Lua,
+    abi: NonNull<TreeAbi>,
+    corpus_abi: NonNull<CorpusAbi>,
+) -> Result<(Function, Function), LuaError> {
+    let concepts = lua.create_sequence_from(ConceptName::ALL.iter().map(|c| c.capture()))?;
+    let def_kinds = lua.create_sequence_from(DefKind::all().map(DefKind::suffix))?;
+    let (module, enter, wrap): (Table, Function, Function) =
+        lua.load(TREE_MODULE).set_name("@deadhead/tree.lua").call((
+            LightUserData(abi.as_ptr().cast()),
+            LAYOUT_VERSION,
+            concepts,
+            def_kinds,
+        ))?;
+    let (corpus, enter_corpus): (Table, Function) = lua
+        .load(CORPUS_MODULE)
+        .set_name("@deadhead/corpus.lua")
+        .call((
+            LightUserData(corpus_abi.as_ptr().cast()),
+            LAYOUT_VERSION,
+            wrap,
+        ))?;
+    let loaded: Table = lua.globals().get::<Table>("package")?.get("loaded")?;
+    loaded.set("deadhead.tree", module)?;
+    loaded.set("deadhead.corpus", corpus)?;
+    let is_alphanumeric = lua
+        .create_function(|_, cp: u32| Ok(char::from_u32(cp).is_some_and(char::is_alphanumeric)))?;
+    let flags: Table = lua
+        .load(FLAGS_MODULE)
+        .set_name("@deadhead/flags.lua")
+        .call(is_alphanumeric)?;
+    loaded.set("deadhead.flags", flags)?;
+    Ok((enter, enter_corpus))
+}
+
+/// Takes the FFI away from scripts, and leaves `require` only what is preloaded.
+fn seal(lua: &Lua) -> Result<(), LuaError> {
+    let package: Table = lua.globals().get("package")?;
+    let loaded: Table = package.get("loaded")?;
+    loaded.set("ffi", Value::Nil)?;
+    lua.globals().set("ffi", Value::Nil)?;
+    // Trust hashes a declared script's bytes alone, so `require` keeps only the preload
+    // searcher: a file it found by path, from the working directory or a system tree,
+    // would run code no trust record covers.
+    let loaders: Table = package.get("loaders")?;
+    let preload: Function = loaders.get(1)?;
+    package.set("loaders", lua.create_sequence_from([preload])?)?;
+    package.set("path", "")?;
+    package.set("cpath", "")?;
+    Ok(())
 }
 
 /// What a timed error names when a script's top-level chunk ran past the limit.
@@ -345,7 +413,7 @@ mod tests {
     use deadhead_core::{CompiledLanguage, GrammarSource, digest_file};
     use deadhead_grammars::Registry;
 
-    use super::{Marshal, with_runtime};
+    use super::{FileRun, Marshal, with_runtime};
     use crate::Script;
 
     const KIND: &str = r"
@@ -371,7 +439,9 @@ mod tests {
                 let abi = runtime.abi.as_ptr();
                 // SAFETY: as in `Runtime::call`; `kinds` spans the tree and outlives the call.
                 unsafe {
-                    runtime.marshal.open(abi, &view, runtime.generation, None);
+                    runtime
+                        .marshal
+                        .open(abi, FileRun::alone(&view), runtime.generation);
                     (*abi).set_kinds(&kinds);
                 }
                 let result = runtime.enter.call::<String>((f, runtime.generation));
