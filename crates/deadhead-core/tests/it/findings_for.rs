@@ -1,46 +1,16 @@
 use crate::support;
 
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 use deadhead_core::{
-    Band, ConceptName, DEFAULT_CUT, Finding, FindingKind, Findings, Measure, Rule, RuleCx,
-    RuleKind, RuleSet, Scan, UnitScope, builtin_rules, findings_for, measure_file, suppressions,
+    Band, DEFAULT_CUT, Finding, FindingKind, Findings, RuleSet, Scan, builtin_rules, findings_for,
+    measure_file, suppressions,
 };
 use deadhead_lua::LuaHost;
+use deadhead_testkit::julia::guards;
+use support::bug_marker::BugMarker;
 use support::indexed::{Indexed, julia, padding, python};
 use support::pipeline::{analyze, analyze_one};
-
-/// A user flag rule: every comment holding `BUG`.
-struct BugMarker;
-
-impl Rule for BugMarker {
-    fn name(&self) -> &'static str {
-        "bug_marker"
-    }
-
-    fn kind(&self) -> RuleKind {
-        RuleKind::Flag {
-            severity: Band::Warn,
-        }
-    }
-
-    fn scope(&self) -> UnitScope {
-        UnitScope::Any
-    }
-
-    fn measure(&self, cx: &RuleCx<'_>) -> Result<Measure, deadhead_core::RuleError> {
-        let view = cx.view();
-        Ok(Measure::Hits(
-            view.index[ConceptName::Comment]
-                .nodes()
-                .iter()
-                .copied()
-                .filter(|&n| view.flat.text(n, view.source).contains("BUG"))
-                .collect(),
-        ))
-    }
-}
 
 fn of<'f>(findings: &'f [Finding], metric: &str) -> Vec<&'f Finding> {
     findings.iter().filter(|f| f.metric == metric).collect()
@@ -48,14 +18,6 @@ fn of<'f>(findings: &'f [Finding], metric: &str) -> Vec<&'f Finding> {
 
 fn active(findings: Vec<Finding>) -> Findings {
     Findings::new(findings, Vec::new()).active()
-}
-
-fn guards(name: &str, n: usize) -> String {
-    let mut src = format!("function {name}({name}0)\n");
-    for i in 1..=n {
-        writeln!(src, "    if {name}0 > {i}\n        return {i}\n    end").unwrap();
-    }
-    src + "    return 0\nend\n"
 }
 
 #[test]
@@ -240,7 +202,7 @@ fn a_user_rule_fires_at_its_own_severity() {
         [] as [&deadhead_core::Finding; 0]
     );
     let mut rules = builtin_rules(&LuaHost::default()).unwrap();
-    rules.push(Arc::new(BugMarker));
+    rules.push(Arc::new(BugMarker(Band::Warn)));
     let findings = analyze_one("p.jl", &i, &rules);
     let hits = of(&findings, "bug_marker");
     assert_eq!(hits.len(), 1);
@@ -254,7 +216,7 @@ fn a_user_rule_is_suppressible() {
         "function f()\n    # deadhead-ignore: bug_marker\n    # BUG: broken\n    return 1\nend\n",
     );
     let mut rules = builtin_rules(&LuaHost::default()).unwrap();
-    rules.push(Arc::new(BugMarker));
+    rules.push(Arc::new(BugMarker(Band::Warn)));
     let findings = analyze_one("p.jl", &i, &rules);
     assert!(of(&findings, "bug_marker").iter().any(|f| f.suppressed));
     assert!(active(findings).iter().all(|f| f.metric != "bug_marker"));

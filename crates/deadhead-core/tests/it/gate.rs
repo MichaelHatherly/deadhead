@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 
 use deadhead_core::{
     AnalyzeError, AnalyzeRequest, Band, Config, ConfigChoice, Finding, FindingKind, Findings,
-    Location, OptedInScript, Overrides, SkipReason, SkippedFile, SkippedScript, analyze, errors,
-    floor_keys, high_floor, ratchet,
+    Location, Overrides, SkipReason, SkippedFile, analyze, errors, floor_keys, high_floor, ratchet,
 };
 use deadhead_testkit::scan::request;
 use support::grammars::TestGrammars;
 use support::indexed::padding;
+use support::scripts;
 use tempfile::TempDir;
 
 /// A finding's metric, value and sorted `(file, line, unit)` sites.
@@ -176,26 +176,40 @@ fn finding(metric: &str, value: i64, locations: &[Location]) -> Finding {
     }
 }
 
-// Which locations identify a finding depends on its metric: a file-level finding is its
-// file, a unit-level one its unit, and one whose sites are the edit its exact site set.
-#[test]
-fn the_ratchet_identifies_a_finding_by_its_home() {
-    let dir = TempDir::new().unwrap();
-    let root = dir.path();
-    for name in ["a.jl", "b.jl", "c.jl"] {
-        fs::write(root.join(name), "").unwrap();
+/// A root holding `a.jl`, `b.jl` and `c.jl`, for ratchet tests that compare a head scan
+/// with a base.
+struct Home(TempDir);
+
+impl Home {
+    fn new() -> Self {
+        let dir = TempDir::new().unwrap();
+        for name in ["a.jl", "b.jl", "c.jl"] {
+            fs::write(dir.path().join(name), "").unwrap();
+        }
+        Self(dir)
     }
-    let at = |file: &str, unit: &str| -> Location {
-        let path: PathBuf = root.join(file);
+
+    fn at(&self, file: &str, unit: &str) -> Location {
+        let path: PathBuf = self.0.path().join(file);
         Location::new(path.to_string_lossy(), 1, unit)
-    };
-    let new = |head: Vec<Finding>, base: Vec<Finding>| -> usize {
+    }
+
+    /// How many of `head` the ratchet reports as new against `base`.
+    fn new_findings(&self, head: Vec<Finding>, base: Vec<Finding>) -> usize {
+        let root = self.0.path();
         let base = floor_keys(&Findings::new(base, Vec::new()), root);
         ratchet(&Findings::new(head, Vec::new()), &base, root).len()
-    };
+    }
+}
 
-    // A file-level finding is the file: another representative at the same value is the
-    // same finding, a higher value is worsening.
+// Which locations identify a finding depends on its metric. A file-level finding is the
+// file: another representative at the same value is the same finding, a higher value is
+// worsening.
+#[test]
+fn the_ratchet_identifies_a_file_level_finding_by_its_file() {
+    let home = Home::new();
+    let at = |file: &str, unit: &str| home.at(file, unit);
+    let new = |head: Vec<Finding>, base: Vec<Finding>| home.new_findings(head, base);
     let hub = finding(
         "hub",
         3,
@@ -223,8 +237,14 @@ fn the_ratchet_identifies_a_finding_by_its_home() {
         new(vec![finding("hub", 3, &[at("b.jl", "")])], vec![hub]),
         1
     );
+}
 
-    // A finding about one unit is that unit, whatever it points at.
+// A finding about one unit is that unit, whatever it points at.
+#[test]
+fn the_ratchet_identifies_a_unit_level_finding_by_its_unit() {
+    let home = Home::new();
+    let at = |file: &str, unit: &str| home.at(file, unit);
+    let new = |head: Vec<Finding>, base: Vec<Finding>| home.new_findings(head, base);
     let envy = finding("misplaced", 80, &[at("a.jl", "f"), at("b.jl", "")]);
     assert_eq!(
         new(
@@ -240,8 +260,14 @@ fn the_ratchet_identifies_a_finding_by_its_home() {
         ),
         1
     );
+}
 
-    // A finding whose sites are the edit keeps its exact site set, so one more site is new.
+// A finding whose sites are the edit keeps its exact site set, so one more site is new.
+#[test]
+fn the_ratchet_identifies_an_edit_finding_by_its_exact_sites() {
+    let home = Home::new();
+    let at = |file: &str, unit: &str| home.at(file, unit);
+    let new = |head: Vec<Finding>, base: Vec<Finding>| home.new_findings(head, base);
     let edge = finding("back_edge", 90, &[at("a.jl", ""), at("a.jl", "f")]);
     assert_eq!(new(vec![edge.clone()], vec![edge.clone()]), 0);
     assert_eq!(
@@ -337,24 +363,34 @@ fn the_ratchet_key_ignores_a_sites_evidence() {
     assert_eq!(keys(moved), keys(plain));
 }
 
+/// Findings holding one `duplicate`, with `unmatched` as the pattern rules that matched
+/// nothing.
+fn one_duplicate(unmatched: Vec<String>) -> Findings {
+    Findings::new(
+        vec![finding("duplicate", 2, &[Location::new("a.jl", 1, "f")])],
+        unmatched,
+    )
+}
+
+/// `found` ratcheted against its own floor.
+fn self_ratcheted(found: &Findings) -> Findings {
+    let dir = TempDir::new().unwrap();
+    let keys = floor_keys(found, dir.path());
+    ratchet(found, &keys, dir.path())
+}
+
 // A gate that reads only the floor still says which script rules did not run, so a passing
 // gate is never mistaken for one those rules were checked by.
 #[test]
 fn the_gates_keep_the_skipped_script_rules() {
-    let dir = TempDir::new().unwrap();
-    let skipped = vec![SkippedScript {
-        rule: "todo_left".to_owned(),
-        script: PathBuf::from("lint/todo.lua"),
-        reason: "not trusted".to_owned(),
-    }];
-    let found = Findings::new(
-        vec![finding("duplicate", 2, &[Location::new("a.jl", 1, "f")])],
-        Vec::new(),
-    )
-    .with_skipped_scripts(skipped.clone());
+    let skipped = vec![scripts::skipped(
+        "todo_left",
+        "lint/todo.lua",
+        "not trusted",
+    )];
+    let found = one_duplicate(Vec::new()).with_skipped_scripts(skipped.clone());
     assert_eq!(high_floor(&found).skipped_scripts(), skipped);
-    let keys = floor_keys(&found, dir.path());
-    let ratcheted = ratchet(&found, &keys, dir.path());
+    let ratcheted = self_ratcheted(&found);
     assert!(ratcheted.is_empty());
     assert_eq!(ratcheted.skipped_scripts(), skipped);
 }
@@ -362,33 +398,22 @@ fn the_gates_keep_the_skipped_script_rules() {
 // A gate passing over a scan that left files out still lists them.
 #[test]
 fn the_gates_keep_the_skipped_files() {
-    let dir = TempDir::new().unwrap();
     let skipped = vec![SkippedFile {
         path: PathBuf::from("parser.c"),
         reason: SkipReason::GeneratedMarker { line: 1 },
     }];
-    let found = Findings::new(
-        vec![finding("duplicate", 2, &[Location::new("a.jl", 1, "f")])],
-        Vec::new(),
-    )
-    .with_skipped_files(skipped.clone());
+    let found = one_duplicate(Vec::new()).with_skipped_files(skipped.clone());
     assert_eq!(high_floor(&found).skipped_files(), skipped);
-    let keys = floor_keys(&found, dir.path());
-    assert_eq!(ratchet(&found, &keys, dir.path()).skipped_files(), skipped);
+    assert_eq!(self_ratcheted(&found).skipped_files(), skipped);
 }
 
 // Likewise a gate names the pattern rules that matched nothing, since a broken rule's
 // silence would otherwise read as a gate it passed.
 #[test]
 fn the_gates_keep_the_unmatched_pattern_rules() {
-    let dir = TempDir::new().unwrap();
-    let found = Findings::new(
-        vec![finding("duplicate", 2, &[Location::new("a.jl", 1, "f")])],
-        vec!["no_such_shape".to_owned()],
-    );
+    let found = one_duplicate(vec!["no_such_shape".to_owned()]);
     assert_eq!(high_floor(&found).unmatched(), ["no_such_shape"]);
-    let keys = floor_keys(&found, dir.path());
-    let ratcheted = ratchet(&found, &keys, dir.path());
+    let ratcheted = self_ratcheted(&found);
     assert!(ratcheted.is_empty());
     assert_eq!(ratcheted.unmatched(), ["no_such_shape"]);
 }
@@ -396,19 +421,12 @@ fn the_gates_keep_the_unmatched_pattern_rules() {
 // Likewise a gate says which scripts ran only under a run-wide opt-in.
 #[test]
 fn the_gates_keep_the_opted_in_scripts() {
-    let dir = TempDir::new().unwrap();
-    let opted = vec![OptedInScript {
-        rule: "todo_left".to_owned(),
-        script: PathBuf::from("lint/todo.lua"),
-        reason: "trusted for this run by --trust-repo".to_owned(),
-    }];
-    let found = Findings::new(
-        vec![finding("duplicate", 2, &[Location::new("a.jl", 1, "f")])],
-        Vec::new(),
-    )
-    .with_opted_in_scripts(opted.clone());
+    let opted = vec![scripts::opted_in(
+        "todo_left",
+        "lint/todo.lua",
+        "trusted for this run by --trust-repo",
+    )];
+    let found = one_duplicate(Vec::new()).with_opted_in_scripts(opted.clone());
     assert_eq!(high_floor(&found).opted_in_scripts(), opted);
-    let keys = floor_keys(&found, dir.path());
-    let ratcheted = ratchet(&found, &keys, dir.path());
-    assert_eq!(ratcheted.opted_in_scripts(), opted);
+    assert_eq!(self_ratcheted(&found).opted_in_scripts(), opted);
 }

@@ -18,12 +18,20 @@ impl Indexed {
 
     /// The unit starting on line 1, the outer function of a nested pair.
     fn outer(&self) -> &Unit {
-        self.units().iter().find(|u| u.firstline() == 1).unwrap()
+        self.first_starting_on_line_one(true)
     }
 
     /// The first unit not starting on line 1.
     fn inner(&self) -> &Unit {
-        self.units().iter().find(|u| u.firstline() != 1).unwrap()
+        self.first_starting_on_line_one(false)
+    }
+
+    /// The first unit whose start on line 1 is `on_line_one`.
+    fn first_starting_on_line_one(&self, on_line_one: bool) -> &Unit {
+        self.units()
+            .iter()
+            .find(|u| (u.firstline() == 1) == on_line_one)
+            .unwrap()
     }
 
     fn named(&self, name: &str) -> &Unit {
@@ -34,24 +42,34 @@ impl Indexed {
             .unwrap()
     }
 
-    fn metric(&self, f: fn(&FileView<'_>, &Unit) -> usize, u: &Unit) -> usize {
+    fn metric(&self, f: Metric, u: &Unit) -> usize {
         f(&self.view(), u)
     }
 }
 
+type Metric = fn(&FileView<'_>, &Unit) -> usize;
+
 /// `metric` over the only unit of `i`.
-fn only(i: &Indexed, metric: fn(&FileView<'_>, &Unit) -> usize) -> usize {
+fn only(i: &Indexed, metric: Metric) -> usize {
     i.metric(metric, i.only())
+}
+
+/// `metric` over the first unit of `i`.
+fn first(i: &Indexed, metric: Metric) -> usize {
+    i.metric(metric, &i.units()[0])
+}
+
+/// Asserts `metric` reads the only unit of each `(source, value)` Julia case at `value`.
+fn assert_julia_reads(metric: Metric, cases: &[(&str, usize)]) {
+    for &(src, want) in cases {
+        assert_eq!(only(&julia(src), metric), want, "{src}");
+    }
 }
 
 #[test]
 fn cyclomatic_julia() {
     // A straight-line function has complexity 1.
-    assert_eq!(
-        only(&julia("function f(x)\n    x + 1\nend\n"), cyclomatic),
-        1
-    );
-
+    //
     // if(+1) && (+1) for(+1) while(+1) elseif(+1) ||(+1) ternary(+1) catch(+1) over a base
     // of 1 gives 9. The comprehension guard is not a decision point.
     let src = "function f(x, y)
@@ -72,7 +90,10 @@ fn cyclomatic_julia() {
     return [i for i in 1:x if i > 2]
 end
 ";
-    assert_eq!(only(&julia(src), cyclomatic), 9);
+    assert_julia_reads(
+        cyclomatic,
+        &[("function f(x)\n    x + 1\nend\n", 1), (src, 9)],
+    );
 }
 
 #[test]
@@ -122,10 +143,6 @@ fn function_length_julia() {
 
 #[test]
 fn nesting_depth_julia() {
-    assert_eq!(
-        only(&julia("function f(x)\n    x + 1\nend\n"), nesting_depth),
-        0
-    );
     let src = "function f(x)
     if x > 0
         for i in 1:x
@@ -136,7 +153,10 @@ fn nesting_depth_julia() {
     end
 end
 ";
-    assert_eq!(only(&julia(src), nesting_depth), 3);
+    assert_julia_reads(
+        nesting_depth,
+        &[("function f(x)\n    x + 1\nend\n", 0), (src, 3)],
+    );
 }
 
 #[test]
@@ -219,14 +239,19 @@ fn return_count_julia() {
     assert_eq!(i.metric(return_count, i.outer()), 1);
 }
 
+// Straight-line code breaks the flow nowhere.
 #[test]
-fn cognitive_complexity_julia() {
-    let cc = |src: &str| only(&julia(src), cognitive_complexity);
-    // Straight-line code breaks the flow nowhere.
-    assert_eq!(cc("function f(x)\n    x + 1\nend\n"), 0);
-    // Three ifs nested three deep cost 1 + 2 + 3: each adds one plus its nesting.
-    assert_eq!(
-        cc("function f(x)
+fn cognitive_complexity_of_straight_line_code_is_zero_julia() {
+    assert_julia_reads(
+        cognitive_complexity,
+        &[("function f(x)\n    x + 1\nend\n", 0)],
+    );
+}
+
+// Three ifs nested three deep cost 1 + 2 + 3: each adds one plus its nesting.
+#[test]
+fn cognitive_complexity_charges_each_if_its_nesting_julia() {
+    let src = "function f(x)
     if x > 0
         if x > 1
             if x > 2
@@ -235,21 +260,32 @@ fn cognitive_complexity_julia() {
         end
     end
 end
-"),
-        6
+";
+    assert_julia_reads(cognitive_complexity, &[(src, 6)]);
+}
+
+// A boolean run adds one however long; an operator change starts a new run.
+#[test]
+fn cognitive_complexity_charges_each_boolean_run_once_julia() {
+    assert_julia_reads(
+        cognitive_complexity,
+        &[
+            (
+                "function f(a, b, c)\n    if a && b && c\n        g()\n    end\nend\n",
+                2,
+            ),
+            (
+                "function f(a, b, c)\n    if a && b || c\n        g()\n    end\nend\n",
+                3,
+            ),
+        ],
     );
-    // A boolean run adds one however long; an operator change starts a new run.
-    assert_eq!(
-        cc("function f(a, b, c)\n    if a && b && c\n        g()\n    end\nend\n"),
-        2
-    );
-    assert_eq!(
-        cc("function f(a, b, c)\n    if a && b || c\n        g()\n    end\nend\n"),
-        3
-    );
-    // for (1), if under the loop (2), catch at the top (1): a try adds no nesting.
-    assert_eq!(
-        cc("function f(xs)
+}
+
+// for (1), if under the loop (2), catch at the top (1): a try adds no nesting.
+#[test]
+fn cognitive_complexity_nests_under_a_loop_but_not_a_try_julia() {
+    let src = "function f(xs)
     for x in xs
         if x > 0
             g(x)
@@ -261,10 +297,13 @@ end
         r()
     end
 end
-"),
-        4
-    );
-    // A nested function carries its own complexity, not the enclosing unit's.
+";
+    assert_julia_reads(cognitive_complexity, &[(src, 4)]);
+}
+
+// A nested function carries its own complexity, not the enclosing unit's.
+#[test]
+fn cognitive_complexity_leaves_a_nested_function_to_it_julia() {
     let i = julia(
         "function outer(xs)
     g = function (y)
@@ -303,59 +342,77 @@ fn cognitive_complexity_scores_else_if_chains_flat() {
     assert_eq!(only(&nested, cognitive_complexity), 4);
 }
 
+// A straight-line function has one path.
 #[test]
-fn npath_julia() {
-    let np = |src: &str| only(&julia(src), npath);
-    // A straight-line function has one path.
-    assert_eq!(np("function f(x)\n    x + 1\nend\n"), 1);
-    // if without else: NP(then) + B(cond) + 1.
-    assert_eq!(
-        np("function f(x)\n    if x > 0\n        a()\n    end\nend\n"),
-        2
+fn npath_of_straight_line_code_is_one_julia() {
+    assert_julia_reads(npath, &[("function f(x)\n    x + 1\nend\n", 1)]);
+}
+
+#[test]
+fn npath_counts_an_ifs_branches_and_its_fall_through_julia() {
+    assert_julia_reads(
+        npath,
+        &[
+            // if without else: NP(then) + B(cond) + 1.
+            (
+                "function f(x)\n    if x > 0\n        a()\n    end\nend\n",
+                2,
+            ),
+            // if/elseif/else is exhaustive: no fall-through path.
+            (
+                "function f(x)\n    if x > 0\n        a()\n    elseif x < 0\n        b()\n    else\n        c()\n    end\nend\n",
+                3,
+            ),
+            // if/elseif without a final else keeps the fall-through path.
+            (
+                "function f(x)\n    if x > 0\n        a()\n    elseif x < 0\n        b()\n    elseif x == 0\n        c()\n    end\nend\n",
+                4,
+            ),
+        ],
     );
-    // if/elseif/else is exhaustive: no fall-through path.
-    assert_eq!(
-        np(
-            "function f(x)\n    if x > 0\n        a()\n    elseif x < 0\n        b()\n    else\n        c()\n    end\nend\n"
-        ),
-        3
+}
+
+#[test]
+fn npath_counts_loop_ternary_and_try_paths_julia() {
+    assert_julia_reads(
+        npath,
+        &[
+            // A loop adds the skip-the-loop path; a for-each has no boolean guard.
+            (
+                "function f(x)\n    while x > 0\n        a()\n    end\nend\n",
+                2,
+            ),
+            (
+                "function f(xs)\n    for x in xs\n        a()\n    end\nend\n",
+                2,
+            ),
+            // A ternary: NP(then) + NP(else) + B(cond).
+            ("function f(x)\n    y = x > 0 ? a() : b()\nend\n", 2),
+            // try/catch/finally: NP(try) + NP(catch) + NP(finally).
+            (
+                "function f()\n    try\n        a()\n    catch e\n        b()\n    finally\n        c()\n    end\nend\n",
+                3,
+            ),
+        ],
     );
-    // if/elseif without a final else keeps the fall-through path.
-    assert_eq!(
-        np(
-            "function f(x)\n    if x > 0\n        a()\n    elseif x < 0\n        b()\n    elseif x == 0\n        c()\n    end\nend\n"
-        ),
-        4
-    );
-    // A loop adds the skip-the-loop path; a for-each has no boolean guard.
-    assert_eq!(
-        np("function f(x)\n    while x > 0\n        a()\n    end\nend\n"),
-        2
-    );
-    assert_eq!(
-        np("function f(xs)\n    for x in xs\n        a()\n    end\nend\n"),
-        2
-    );
-    // A ternary: NP(then) + NP(else) + B(cond).
-    assert_eq!(np("function f(x)\n    y = x > 0 ? a() : b()\nend\n"), 2);
-    // try/catch/finally: NP(try) + NP(catch) + NP(finally).
-    assert_eq!(
-        np(
-            "function f()\n    try\n        a()\n    catch e\n        b()\n    finally\n        c()\n    end\nend\n"
-        ),
-        3
-    );
-    // Each && / || in a condition adds one path.
-    assert_eq!(
-        np("function f(x)\n    if x > 0 && x < 10 || x == 20\n        a()\n    end\nend\n"),
-        4
-    );
-    // Sequential statements multiply.
-    assert_eq!(
-        np(
-            "function f(x)\n    if x > 0\n        a()\n    end\n    if x < 0\n        b()\n    end\nend\n"
-        ),
-        4
+}
+
+#[test]
+fn npath_adds_conditions_and_multiplies_statements_julia() {
+    assert_julia_reads(
+        npath,
+        &[
+            // Each && / || in a condition adds one path.
+            (
+                "function f(x)\n    if x > 0 && x < 10 || x == 20\n        a()\n    end\nend\n",
+                4,
+            ),
+            // Sequential statements multiply.
+            (
+                "function f(x)\n    if x > 0\n        a()\n    end\n    if x < 0\n        b()\n    end\nend\n",
+                4,
+            ),
+        ],
     );
 }
 
@@ -442,10 +499,7 @@ fn severity_classifies_against_a_band() {
 
 #[test]
 fn local_count_julia() {
-    let lc = |src: &str| {
-        let i = julia(src);
-        i.metric(local_count, &i.units()[0])
-    };
+    let lc = |src: &str| first(&julia(src), local_count);
     // Plain locals, loop bindings, and locals in nested soft scopes.
     assert_eq!(
         lc(
@@ -472,15 +526,12 @@ fn local_count_leaves_discards_and_nested_bindings_out_python() {
 #[test]
 fn local_count_python() {
     let i = python("def f():\n    a = 1\n    b = 2\n    return a + b\n");
-    assert_eq!(i.metric(local_count, &i.units()[0]), 2);
+    assert_eq!(first(&i, local_count), 2);
 }
 
 #[test]
 fn fan_out_julia() {
-    let fo = |src: &str| {
-        let i = julia(src);
-        i.metric(fan_out, &i.units()[0])
-    };
+    let fo = |src: &str| first(&julia(src), fan_out);
     // Distinct callables invoked, repeats counted once.
     assert_eq!(fo("function f(x)\n    a(x)\n    b(x)\n    a(x)\nend\n"), 2);
     // A qualified call counts by its final name.

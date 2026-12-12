@@ -12,13 +12,30 @@ const JULIA_QUERY: &str = include_str!("../../../deadhead-grammars/queries/julia
 const PYTHON_QUERY: &str = include_str!("../../../deadhead-grammars/queries/python.scm");
 
 fn julia() -> &'static CompiledLanguage {
-    let lang: tree_sitter::Language = tree_sitter_julia::LANGUAGE.into();
-    crate::support::queries::compiled(LanguageProfile::new("julia", &["jl"], lang, JULIA_QUERY))
+    compiled(
+        "julia",
+        "jl",
+        tree_sitter_julia::LANGUAGE.into(),
+        JULIA_QUERY,
+    )
 }
 
 fn python() -> &'static CompiledLanguage {
-    let lang: tree_sitter::Language = tree_sitter_python::LANGUAGE.into();
-    crate::support::queries::compiled(LanguageProfile::new("python", &["py"], lang, PYTHON_QUERY))
+    compiled(
+        "python",
+        "py",
+        tree_sitter_python::LANGUAGE.into(),
+        PYTHON_QUERY,
+    )
+}
+
+fn compiled(
+    name: &'static str,
+    extension: &'static str,
+    language: tree_sitter::Language,
+    query: &'static str,
+) -> &'static CompiledLanguage {
+    crate::support::queries::compiled(LanguageProfile::new(name, &[extension], language, query))
 }
 
 fn digest(lang: &CompiledLanguage, path: &str, src: &[u8], config: u64) -> FileDigest {

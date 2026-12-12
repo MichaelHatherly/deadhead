@@ -24,7 +24,7 @@ fn unit_texts<'s>(flat: &FlatTree, index: &QueryIndex, source: &'s str) -> Vec<&
 #[test]
 fn query_index_identifies_functions_and_concepts_julia() {
     let src = "function f(x)\n    # TODO\n    if x > 0 && x < 9\n        g(x)\n    end\nend\ng(y) = y && y\n";
-    let Indexed { flat, index: i, .. } = index("julia", &julia(), JULIA_QUERY, None, src);
+    let Indexed { flat, index: i, .. } = index("julia", &julia(), JULIA_QUERY, src);
 
     // Both definitions, in source order: the full form and the short form.
     let texts = unit_texts(&flat, &i, src);
@@ -53,7 +53,7 @@ fn query_index_identifies_functions_and_concepts_julia() {
 fn query_index_short_circuit_is_text_filtered_python() {
     // Python's `and`/`or` are anonymous keyword tokens; the query tags exactly those.
     let src = "def f(x):\n    return x and y or z\n";
-    let Indexed { flat, index: i, .. } = index("python", &python(), PYTHON_QUERY, None, src);
+    let Indexed { flat, index: i, .. } = index("python", &python(), PYTHON_QUERY, src);
     let mut texts: Vec<_> = i[ConceptName::ShortCircuit]
         .nodes()
         .iter()
@@ -68,7 +68,7 @@ fn match_predicates_filter_captures_python() {
     // `#match?` and `#eq?` decide broadness: a bare `except:` and `except BaseException`
     // are broad, `except ValueError` is not.
     let src = "try:\n    f()\nexcept ValueError:\n    pass\nexcept BaseException:\n    pass\nexcept:\n    pass\n";
-    let Indexed { flat, index: i, .. } = index("python", &python(), PYTHON_QUERY, None, src);
+    let Indexed { flat, index: i, .. } = index("python", &python(), PYTHON_QUERY, src);
     let texts: Vec<_> = i[ConceptName::BroadCatch]
         .nodes()
         .iter()
@@ -84,10 +84,10 @@ fn concept_nodes_are_sorted_and_deduplicated() {
     // Two patterns tag the same node for one concept; the concept holds it once.
     let src = "f(x) = x\n";
     let q = "(assignment) @decision\n(assignment . (call_expression)) @decision\n";
-    let Indexed { index: i, .. } = index("julia", &julia(), q, None, src);
+    let Indexed { index: i, .. } = index("julia", &julia(), q, src);
     assert_eq!(i[ConceptName::Decision].len(), 1);
     let src = "a = 1\nb = 2\nc = 3\n";
-    let Indexed { index: i, .. } = index("julia", &julia(), "(assignment) @decision", None, src);
+    let Indexed { index: i, .. } = index("julia", &julia(), "(assignment) @decision", src);
     let nodes = i[ConceptName::Decision].nodes();
     assert_eq!(nodes.len(), 3);
     assert!(nodes.windows(2).all(|w| w[0] < w[1]));
@@ -96,7 +96,7 @@ fn concept_nodes_are_sorted_and_deduplicated() {
 #[test]
 fn toplevel_runs_become_units_between_definitions_julia() {
     let src = "x = 1\ny = 2\nfunction f()\nend\n# note\nstruct S end\nz = 3\n";
-    let Indexed { flat, index: i, .. } = index("julia", &julia(), JULIA_QUERY, None, src);
+    let Indexed { flat, index: i, .. } = index("julia", &julia(), JULIA_QUERY, src);
     assert_eq!(
         unit_texts(&flat, &i, src),
         ["x = 1\ny = 2", "function f()\nend", "z = 3"]
@@ -114,13 +114,22 @@ fn toplevel_runs_become_units_between_definitions_julia() {
 #[test]
 fn def_name_is_keyed_by_its_holding_node_julia() {
     let src = "Base.show(io, x) = nothing\n";
-    let Indexed { flat, index: i, .. } = index("julia", &julia(), JULIA_QUERY, None, src);
+    let Indexed { flat, index: i, .. } = index("julia", &julia(), JULIA_QUERY, src);
     let def = i[ConceptName::DefName].nodes();
     assert_eq!(def.len(), 1);
     assert_eq!(flat.text(def[0], src), "show");
     let holder = flat.parent(def[0]).unwrap();
     assert_eq!(i.def_name_held_by(holder), Some(def[0]));
     assert_eq!(i.def_name_held_by(flat.root()), None);
+}
+
+/// Asserts the Python concept query `query` is refused for its `predicate`.
+fn assert_unsupported_predicate(query: &str, predicate: &str) {
+    let err = ConceptQuery::new(&python(), query).unwrap_err();
+    assert!(
+        matches!(err, QueryIndexError::UnsupportedPredicate(ref p) if p == predicate),
+        "{query}: {err:?}"
+    );
 }
 
 #[test]
@@ -134,7 +143,7 @@ fn a_helper_capture_filters_a_match_and_tags_nothing() {
     // A `_`-prefixed capture exists for a text predicate to read; it files no node.
     let query = "((call function: (identifier) @name) @_call (#not-match? @_call \"skip\"))";
     let src = "f(1)\ng(skip)\n";
-    let Indexed { flat, index: i, .. } = index("python", &python(), query, None, src);
+    let Indexed { flat, index: i, .. } = index("python", &python(), query, src);
     let names: Vec<_> = i[ConceptName::Name]
         .nodes()
         .iter()
@@ -147,23 +156,19 @@ fn a_helper_capture_filters_a_match_and_tags_nothing() {
 #[test]
 fn a_general_predicate_is_an_error() {
     // The text predicates run inside tree-sitter; anything else would be silently ignored.
-    let err = ConceptQuery::new(
-        &python(),
+    assert_unsupported_predicate(
         "((identifier) @name (#has-ancestor? @name call))",
-    )
-    .unwrap_err();
-    assert!(matches!(err, QueryIndexError::UnsupportedPredicate(ref p) if p == "has-ancestor?"));
+        "has-ancestor?",
+    );
 }
 
 #[test]
 fn an_any_text_predicate_is_an_error() {
     // tree-sitter keeps every match of the `any-` forms, and a concept query runs no registry.
-    let err = ConceptQuery::new(
-        &python(),
+    assert_unsupported_predicate(
         "((block (expression_statement (identifier) @name)+) (#any-eq? @name \"x\"))",
-    )
-    .unwrap_err();
-    assert!(matches!(err, QueryIndexError::UnsupportedPredicate(ref p) if p == "any-eq?"));
+        "any-eq?",
+    );
 }
 
 #[test]

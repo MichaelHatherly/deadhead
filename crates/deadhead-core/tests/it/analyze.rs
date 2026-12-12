@@ -7,22 +7,17 @@ use std::sync::Arc;
 use deadhead_core::{
     AnalyzeError, AnalyzeRequest, AnalyzeWarning, Band, BaseCorpus, ChangedRanges, Config,
     ConfigChoice, ConfigSources, CorpusCx, Finding, Hosted, IgnoredPaths, MIN_RANK_SAMPLES,
-    MatchTest, Measure, Overrides, PassReading, PassSite, Predicate, PredicateArg, Repository,
-    RepositoryError, Rule, RuleCx, RuleError, RuleKind, ScriptHost, ScriptPass, ScriptSpec,
-    UnitScope, analyze, builtin_rules,
+    Measure, Overrides, PassReading, PassSite, Predicate, Repository, RepositoryError, Rule,
+    RuleCx, RuleError, RuleKind, ScriptHost, ScriptPass, ScriptSpec, UnitScope, analyze,
+    builtin_rules,
 };
 use deadhead_lua::LuaHost;
 use deadhead_testkit::julia::deepfn;
 use deadhead_testkit::scan::request;
+use deadhead_testkit::write;
 use support::grammars::TestGrammars;
+use support::scripts::{self, Holds};
 use tempfile::TempDir;
-
-fn write(path: &Path, text: &str) {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).unwrap();
-    }
-    fs::write(path, text).unwrap();
-}
 
 fn run(req: &AnalyzeRequest<'_>) -> Vec<Finding> {
     analyze(req, &TestGrammars::new())
@@ -458,22 +453,15 @@ impl Rule for RootFlag {
     }
 }
 
-/// A query predicate every match passes.
-struct Holds;
-
-impl Predicate for Holds {
-    fn compile(&self, _: &[PredicateArg]) -> Result<MatchTest, String> {
-        Ok(Box::new(|_| Ok(true)))
-    }
-}
-
 impl ScriptHost for RootHost {
     fn rule(&self, spec: &ScriptSpec) -> Result<Hosted<Arc<dyn Rule>>, RuleError> {
-        Ok(Hosted::Run(Arc::new(RootFlag(spec.clone()))))
+        let script = scripts::shared(spec, RootFlag);
+        Ok(Hosted::Run(script))
     }
 
     fn pass(&self, spec: &ScriptSpec) -> Result<Hosted<Arc<dyn ScriptPass>>, RuleError> {
-        Ok(Hosted::Run(Arc::new(IndexPass(spec.clone()))))
+        let script = scripts::shared(spec, IndexPass);
+        Ok(Hosted::Run(script))
     }
 
     fn predicate(&self, _: &ScriptSpec) -> Result<Hosted<Arc<dyn Predicate>>, RuleError> {
@@ -543,23 +531,24 @@ struct OptingInHost;
 
 const OPT_IN: &str = "trusted for this run by --trust-repo";
 
+/// An answer that runs `value` under the run-wide opt-in.
+fn opted_in<T>(value: T) -> Hosted<T> {
+    Hosted::OptedIn(value, OPT_IN.to_owned())
+}
+
 impl ScriptHost for OptingInHost {
     fn rule(&self, spec: &ScriptSpec) -> Result<Hosted<Arc<dyn Rule>>, RuleError> {
-        Ok(Hosted::OptedIn(
-            Arc::new(RootFlag(spec.clone())),
-            OPT_IN.to_owned(),
-        ))
+        let script = scripts::shared(spec, RootFlag);
+        Ok(opted_in(script))
     }
 
     fn pass(&self, spec: &ScriptSpec) -> Result<Hosted<Arc<dyn ScriptPass>>, RuleError> {
-        Ok(Hosted::OptedIn(
-            Arc::new(IndexPass(spec.clone())),
-            OPT_IN.to_owned(),
-        ))
+        let script = scripts::shared(spec, IndexPass);
+        Ok(opted_in(script))
     }
 
     fn predicate(&self, _: &ScriptSpec) -> Result<Hosted<Arc<dyn Predicate>>, RuleError> {
-        Ok(Hosted::OptedIn(Arc::new(Holds), OPT_IN.to_owned()))
+        Ok(opted_in(Arc::new(Holds)))
     }
 
     fn bundled(&self, name: &str, kind: RuleKind) -> Result<Arc<dyn Rule>, RuleError> {

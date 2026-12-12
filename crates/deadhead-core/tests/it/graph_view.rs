@@ -21,21 +21,25 @@ fn each_view_name_parses_to_its_graph() {
     );
 }
 
+/// Asserts the view `name`, given no base, is refused with `message`.
+fn assert_refused(name: &str, message: &str) {
+    let e = GraphKind::from_view(name, None).unwrap_err();
+    assert_eq!(e.to_string(), message, "{name}");
+}
+
 #[test]
 fn the_change_view_without_a_base_is_refused() {
-    let e = GraphKind::from_view("change", None).unwrap_err();
-    assert_eq!(
-        e.to_string(),
-        "the change view needs a `base` git ref to compare against"
+    assert_refused(
+        "change",
+        "the change view needs a `base` git ref to compare against",
     );
 }
 
 #[test]
 fn an_unknown_view_names_the_choices() {
-    let e = GraphKind::from_view("bogus", None).unwrap_err();
-    assert_eq!(
-        e.to_string(),
-        "unknown graph kind `bogus`: choose coupling, reachability, clones or change"
+    assert_refused(
+        "bogus",
+        "unknown graph kind `bogus`: choose coupling, reachability, clones or change",
     );
 }
 

@@ -1,78 +1,64 @@
 use crate::support::indexed::{Indexed, JULIA_QUERY, julia, python};
 use crate::support::queries as Q;
-use deadhead_core::{DefKind, Definition, FlatTree, NodeId, QueryIndex};
+use deadhead_core::{DefKind, Definition, FlatTree, QueryIndex};
 use deadhead_testkit::tree::{Site, site};
 
-/// Each binding as `(ref_text, ref_line) => (def_text, def_line)`, sorted.
-fn pairs(flat: &FlatTree, pairs: &[(NodeId, NodeId)], source: &str) -> Vec<(Site, Site)> {
-    let mut out: Vec<_> = pairs
+/// Each binding of `source`, indexed by `indexed`, as `(ref_text, ref_line) =>
+/// (def_text, def_line)`, sorted.
+fn bound(indexed: fn(&str) -> Indexed, source: &str) -> Vec<(Site, Site)> {
+    let Indexed { flat, index, .. } = indexed(source);
+    let mut out: Vec<_> = index
+        .bindings()
         .iter()
-        .map(|&(r, d)| (site(flat, r, source), site(flat, d, source)))
+        .map(|&(r, d)| (site(&flat, r, source), site(&flat, d, source)))
         .collect();
     out.sort();
     out
 }
 
-fn s(text: &str, line: usize) -> Site {
-    (text.to_owned(), line)
+/// A reference to `name` on `ref_line` bound to its definition on `def_line`.
+fn binds(name: &str, ref_line: usize, def_line: usize) -> (Site, Site) {
+    ((name.to_owned(), ref_line), (name.to_owned(), def_line))
 }
 
 #[test]
 fn bindings_link_sibling_functions_through_a_shared_file_local_name() {
     let src = "function helper(x)\n    x + 1\nend\nfunction f(a)\n    helper(a)\nend\nfunction g(b)\n    helper(b)\nend\n";
-    let Indexed { flat, index: i, .. } = julia(src);
     // Both calls resolve to the one definition on line 1. Parameters are not captured, and
     // the definition itself is never bound as a reference.
     assert_eq!(
-        pairs(&flat, i.bindings(), src),
-        [
-            (s("helper", 5), s("helper", 1)),
-            (s("helper", 8), s("helper", 1))
-        ]
+        bound(julia, src),
+        [binds("helper", 5, 1), binds("helper", 8, 1)]
     );
 }
 
 #[test]
 fn bindings_keep_same_named_locals_in_separate_functions_apart() {
     let src = "function a()\n    tmp = 1\n    tmp + 1\nend\nfunction b()\n    tmp = 2\n    tmp + 2\nend\n";
-    let Indexed { flat, index: i, .. } = julia(src);
-    assert_eq!(
-        pairs(&flat, i.bindings(), src),
-        [(s("tmp", 3), s("tmp", 2)), (s("tmp", 7), s("tmp", 6))]
-    );
+    assert_eq!(bound(julia, src), [binds("tmp", 3, 2), binds("tmp", 7, 6)]);
 }
 
 #[test]
 fn bindings_resolve_const_and_type_references_not_free_names() {
     let src = "const FOO = 1\nstruct Box\n    v\nend\nuse(x) = Box(x) + FOO + push!(x, FOO)\n";
-    let Indexed { flat, index: i, .. } = julia(src);
     // `push!` is external, so it stays unbound; `FOO` is referenced twice.
     assert_eq!(
-        pairs(&flat, i.bindings(), src),
-        [
-            (s("Box", 5), s("Box", 2)),
-            (s("FOO", 5), s("FOO", 1)),
-            (s("FOO", 5), s("FOO", 1)),
-        ]
+        bound(julia, src),
+        [binds("Box", 5, 2), binds("FOO", 5, 1), binds("FOO", 5, 1)]
     );
 }
 
 #[test]
 fn bindings_link_a_sibling_call_python() {
     let src = "def helper(x):\n    return x + 1\ndef f(a):\n    return helper(a)\n";
-    let Indexed { flat, index: i, .. } = python(src);
-    assert!(pairs(&flat, i.bindings(), src).contains(&(s("helper", 4), s("helper", 1))));
+    assert!(bound(python, src).contains(&binds("helper", 4, 1)));
 }
 
 #[test]
 fn bindings_read_a_quoted_annotation_only_under_a_type_python() {
     // `#has-ancestor?` admits the annotation's string and rejects the plain string literal.
     let src = "class Node:\n    pass\ndef f(x: \"Node\"):\n    return \"Node\"\n";
-    let Indexed { flat, index: i, .. } = python(src);
-    assert_eq!(
-        pairs(&flat, i.bindings(), src),
-        [(s("Node", 3), s("Node", 1))]
-    );
+    assert_eq!(bound(python, src), [binds("Node", 3, 1)]);
 }
 
 #[test]

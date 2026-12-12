@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 
 use deadhead_core::{
     AnalyzeRequest, Band, Config, ConfigChoice, Finding, FindingKind, Findings, Location,
-    OptedInScript, SkipReason, SkippedFile, SkippedScript, analyze, closing_notes,
-    github_annotations, score_suffix, text_report,
+    SkipReason, SkippedFile, analyze, closing_notes, github_annotations, score_suffix, text_report,
 };
 use deadhead_lua::LuaHost;
 use support::grammars::TestGrammars;
+use support::scripts;
 use tempfile::TempDir;
 
 fn scan(path: &Path) -> Findings {
@@ -199,10 +199,7 @@ fn github_annotations_name_the_copies_a_partly_accepted_clone_lacks_a_directive_
 
 #[test]
 fn text_report_of_nothing_says_so() {
-    assert_eq!(
-        text_report(&Findings::new(Vec::new(), Vec::new()), true),
-        "No findings.\n"
-    );
+    assert_eq!(text_report(&Findings::default(), true), "No findings.\n");
 }
 
 #[test]
@@ -247,12 +244,16 @@ fn text_report_of_only_percentile_only_findings_counts_them() {
     );
 }
 
+/// The script rule `todo_left` these report tests list, recorded by `record` for `reason`.
+fn todo_script<T>(record: fn(&str, &str, &str) -> T, reason: &str) -> Vec<T> {
+    vec![record("todo_left", "/repo/lint/todo.lua", reason)]
+}
+
 fn skipped_todo() -> Findings {
-    Findings::new(Vec::new(), Vec::new()).with_skipped_scripts(vec![SkippedScript {
-        rule: "todo_left".to_owned(),
-        script: PathBuf::from("/repo/lint/todo.lua"),
-        reason: "not trusted; run `deadhead trust /repo` once you have read it".to_owned(),
-    }])
+    Findings::default().with_skipped_scripts(todo_script(
+        scripts::skipped,
+        "not trusted; run `deadhead trust /repo` once you have read it",
+    ))
 }
 
 // A skipped script rule ran on nothing, so a clean report says which rules it did not run
@@ -293,11 +294,10 @@ fn github_annotations_warn_of_unmatched_pattern_rules() {
 }
 
 fn opted_in_todo() -> Findings {
-    Findings::new(Vec::new(), Vec::new()).with_opted_in_scripts(vec![OptedInScript {
-        rule: "todo_left".to_owned(),
-        script: PathBuf::from("/repo/lint/todo.lua"),
-        reason: "trusted for this run by --trust-repo".to_owned(),
-    }])
+    Findings::default().with_opted_in_scripts(todo_script(
+        scripts::opted_in,
+        "trusted for this run by --trust-repo",
+    ))
 }
 
 // A script that ran without recorded trust ran unreviewed code, so the report says so.
@@ -355,11 +355,11 @@ fn score_suffix_rounds_the_percentile_half_to_even() {
 // way.
 #[test]
 fn closing_notes_close_the_text_report() {
-    let findings = sample().with_skipped_scripts(vec![SkippedScript {
-        rule: "todo".to_owned(),
-        script: PathBuf::from("lint/todo.lua"),
-        reason: "not trusted".to_owned(),
-    }]);
+    let findings = sample().with_skipped_scripts(vec![scripts::skipped(
+        "todo",
+        "lint/todo.lua",
+        "not trusted",
+    )]);
     let notes = closing_notes(&findings);
     assert!(notes.starts_with("warning: pattern rule(s) matched nothing: bare_print, no_eval\n"));
     assert!(
@@ -370,7 +370,7 @@ fn closing_notes_close_the_text_report() {
 }
 
 fn skipped_parser() -> Findings {
-    Findings::new(Vec::new(), Vec::new()).with_skipped_files(vec![
+    Findings::default().with_skipped_files(vec![
         SkippedFile {
             path: PathBuf::from("src/parser.c"),
             reason: SkipReason::GeneratedMarker { line: 1 },

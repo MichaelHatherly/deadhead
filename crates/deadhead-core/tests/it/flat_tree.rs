@@ -49,16 +49,20 @@ class A(B):
         lambda q: q + 1
 "#;
 
+/// Asserts the flat tree of `source` agrees with its native tree.
+fn assert_flattens(language: &tree_sitter::Language, source: &str, label: &str) {
+    let tree = parse(language, source);
+    assert_agrees(&FlatTree::from_tree(&tree), &tree, label);
+}
+
 #[test]
 fn flat_tree_agrees_with_the_native_julia_tree() {
-    let tree = parse(&julia(), JULIA);
-    assert_agrees(&FlatTree::from_tree(&tree), &tree, "julia");
+    assert_flattens(&julia(), JULIA, "julia");
 }
 
 #[test]
 fn flat_tree_agrees_with_the_native_python_tree() {
-    let tree = parse(&python(), PYTHON);
-    assert_agrees(&FlatTree::from_tree(&tree), &tree, "python");
+    assert_flattens(&python(), PYTHON, "python");
 }
 
 #[test]

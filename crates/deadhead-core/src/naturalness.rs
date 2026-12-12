@@ -68,31 +68,32 @@ pub fn token_stream<'a>(view: &FileView<'a>, unit: &Unit) -> Vec<&'a str> {
 }
 
 /// Token strings interned to dense ids, id 0 held by the start sentinel.
-#[derive(Debug)]
-pub struct TokenTable<'a> {
-    ids: HashMap<&'a str, u32>,
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TokenTable {
+    ids: FxHashMap<String, u32>,
 }
 
-impl Default for TokenTable<'_> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<'a> TokenTable<'a> {
+impl TokenTable {
     pub fn new() -> Self {
-        Self {
-            ids: HashMap::new(),
-        }
+        Self::default()
     }
 
     /// `token`'s id, assigned on first sight.
     ///
     /// # Panics
     /// Past `u32::MAX` distinct tokens, far beyond any grammar's vocabulary.
-    pub fn intern(&mut self, token: &'a str) -> u32 {
-        let next = u32::try_from(self.ids.len() + 1).expect("token ids fit u32");
-        *self.ids.entry(token).or_insert(next)
+    pub fn intern(&mut self, token: &str) -> u32 {
+        if let Some(&id) = self.ids.get(token) {
+            return id;
+        }
+        let id = u32::try_from(self.ids.len() + 1).expect("token ids fit u32");
+        self.ids.insert(token.to_owned(), id);
+        id
+    }
+
+    /// Each of `tokens`' ids, in order.
+    pub fn intern_all(&mut self, tokens: &[&str]) -> Vec<u32> {
+        tokens.iter().map(|t| self.intern(t)).collect()
     }
 }
 
@@ -309,7 +310,7 @@ struct FileTokens {
 /// rest of the corpus moves.
 #[derive(Debug, Default)]
 struct LanguageModel {
-    table: FxHashMap<String, u32>,
+    table: TokenTable,
     files: HashMap<PathBuf, FileTokens>,
     global: NGramModel,
 }
@@ -365,21 +366,12 @@ impl LanguageModel {
         missing.len()
     }
 
-    fn intern(&mut self, token: &str) -> u32 {
-        if let Some(&id) = self.table.get(token) {
-            return id;
-        }
-        let id = u32::try_from(self.table.len() + 1).expect("token ids fit u32");
-        self.table.insert(token.to_owned(), id);
-        id
-    }
-
     /// Each file's units in the model's ids. Folding the files' own tables into the model's in
     /// corpus order gives every token the id interning the corpus token by token would.
     fn intern_files(&mut self, files: Vec<LocalTokens<'_>>) -> Vec<Vec<Vec<u32>>> {
         let ids: Vec<Vec<u32>> = files
             .iter()
-            .map(|f| f.words.iter().map(|w| self.intern(w)).collect())
+            .map(|f| self.table.intern_all(&f.words))
             .collect();
         files
             .into_par_iter()
@@ -651,22 +643,16 @@ mod tests {
                     .collect()
             })
             .collect();
-        let mut serial = LanguageModel::default();
+        let mut serial = TokenTable::new();
         serial.intern("let");
         let expected: Vec<Vec<Vec<u32>>> = files
             .iter()
-            // deadhead-ignore: duplicate -- interns nested token streams, as its twin does through a different table
-            .map(|units| {
-                units
-                    .iter()
-                    .map(|u| u.iter().map(|t| serial.intern(t)).collect())
-                    .collect()
-            })
+            .map(|units| units.iter().map(|u| serial.intern_all(u)).collect())
             .collect();
         let mut model = LanguageModel::default();
-        model.intern("let");
+        model.table.intern("let");
         let local: Vec<LocalTokens<'_>> = files.iter().map(|f| LocalTokens::new(f)).collect();
         assert_eq!(model.intern_files(local), expected);
-        assert_eq!(model.table, serial.table);
+        assert_eq!(model.table, serial);
     }
 }

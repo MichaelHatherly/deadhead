@@ -1,23 +1,25 @@
 use crate::support;
 
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use deadhead_core::{
     BUILTIN_RULES, Band, Config, ConfigSources, CorpusWalk, DEFAULT_MIN_SIZE, GrammarSource,
-    Hosted, IgnoreSet, Library, Loaded, MatchTest, Overrides, PatternKind, Predicate, PredicateArg,
+    Hosted, IgnoreSet, IgnoredConfig, Library, Loaded, Overrides, PatternKind, Predicate,
     PredicateRegistry, RELATIONAL_BANDS, Rule, RuleError, RuleKind, ScriptHost, ScriptPass,
     ScriptSpec, ScriptStage, SkippedScript, SourceLimits, UnitScope, builtin_rules,
     discover_config, resolve_profiles, resolve_rules, script_predicates, script_rules,
     xdg_config_path,
 };
 use deadhead_lua::LuaHost;
+use deadhead_testkit::julia::guards;
 use deadhead_testkit::write;
 use support::grammars::TestGrammars;
 use support::indexed::{julia, padding};
 use support::pipeline::analyze;
+use support::scripts::{self, Holds};
+use tempfile::TempDir;
 
 /// The config one file yields over the built-in defaults, no other layer read.
 fn load(dir: &Path, text: &str) -> Loaded {
@@ -37,14 +39,6 @@ fn load_error(text: &str) -> String {
 // deadhead-ignore: duplicate -- a one-line field projection, as its twin is over an unrelated type
 fn warned(loaded: &Loaded) -> Vec<String> {
     loaded.warnings.iter().map(|w| w.name.clone()).collect()
-}
-
-fn guards(name: &str, n: usize) -> String {
-    let mut src = format!("function {name}({name}0)\n");
-    for i in 1..=n {
-        writeln!(src, "    if {name}0 > {i}\n        return {i}\n    end").unwrap();
-    }
-    src + "    return 0\nend\n"
 }
 
 fn rule_names(config: &Config) -> Vec<String> {
@@ -311,65 +305,82 @@ fn the_global_config_underlies_the_repo_file() {
     assert_eq!(config.bands()["function_length"], (1, 2));
 }
 
+/// A repository root whose `sub` directory holds `f.jl` and a config the cascade skips.
+struct SkippedConfig {
+    root: TempDir,
+    sub: PathBuf,
+    sources: ConfigSources,
+}
+
+impl SkippedConfig {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let sub = root.path().join("sub");
+        write(
+            &sub.join(".deadhead.toml"),
+            "[rules]\nempty_catch = false\n",
+        );
+        let sources = ConfigSources {
+            global: None,
+            toplevel: Some(root.path().to_owned()),
+            explicit: None,
+        };
+        write(&sub.join("f.jl"), "f() = 1\n");
+        Self { root, sub, sources }
+    }
+
+    /// Writes the config the cascade reads, at the root.
+    fn write_root_config(&self) {
+        write(&self.root.path().join(".deadhead.toml"), "cut = 0.9\n");
+    }
+}
+
+/// The config a scan whose first path is `first` names as passed over under `sources`.
+fn passed_over(first: &Path, sources: &ConfigSources) -> Option<IgnoredConfig> {
+    discover_config(&[first], sources).unwrap().ignored
+}
+
 // One config per run, read at the toplevel; a file beside the scanned path says nothing
 // unless the scan names it as passed over.
 #[test]
 fn a_config_beside_the_first_path_that_the_cascade_skips_is_named() {
-    let root = tempfile::tempdir().unwrap();
-    let sub = root.path().join("sub");
-    write(
-        &sub.join(".deadhead.toml"),
-        "[rules]\nempty_catch = false\n",
-    );
-    let sources = ConfigSources {
-        global: None,
-        toplevel: Some(root.path().to_owned()),
-        explicit: None,
-    };
+    let SkippedConfig { root, sub, sources } = SkippedConfig::new();
     let file = sub.join("f.jl");
-    write(&file, "f() = 1\n");
     for first in [&sub, &file] {
-        let ignored = discover_config(&[first], &sources)
-            .unwrap()
-            .ignored
-            .unwrap();
+        let ignored = passed_over(first, &sources).unwrap();
         assert_eq!(ignored.path, sub.join(".deadhead.toml"));
         assert_eq!(ignored.read, root.path().join(".deadhead.toml"));
         let text = ignored.to_string();
         assert!(text.contains("absent"), "{text}");
         assert!(text.contains("--config"), "{text}");
     }
-    write(&root.path().join(".deadhead.toml"), "cut = 0.9\n");
-    let ignored = discover_config(&[&sub], &sources).unwrap().ignored.unwrap();
-    assert!(!ignored.to_string().contains("absent"), "{ignored}");
+}
 
-    // The file read, an explicit file, or no file beside the path: nothing passed over.
-    assert!(
-        discover_config(&[root.path()], &sources)
-            .unwrap()
-            .ignored
-            .is_none()
-    );
+#[test]
+fn a_skipped_config_beside_a_read_one_is_not_called_absent() {
+    let skipped = SkippedConfig::new();
+    skipped.write_root_config();
+    let ignored = passed_over(&skipped.sub, &skipped.sources).unwrap();
+    assert!(!ignored.to_string().contains("absent"), "{ignored}");
+}
+
+// The file read, an explicit file, or no file beside the path: nothing passed over.
+#[test]
+fn a_config_read_given_or_outside_the_repository_passes_nothing_over() {
+    let skipped = SkippedConfig::new();
+    skipped.write_root_config();
+    let SkippedConfig { root, sub, sources } = skipped;
+    assert!(passed_over(root.path(), &sources).is_none());
     let explicit = ConfigSources {
         explicit: Some(root.path().join(".deadhead.toml")),
         ..sources.clone()
     };
-    assert!(
-        discover_config(&[&sub], &explicit)
-            .unwrap()
-            .ignored
-            .is_none()
-    );
+    assert!(passed_over(&sub, &explicit).is_none());
     let outside = ConfigSources {
         toplevel: None,
         ..sources
     };
-    assert!(
-        discover_config(&[&sub], &outside)
-            .unwrap()
-            .ignored
-            .is_none()
-    );
+    assert!(passed_over(&sub, &outside).is_none());
 }
 
 #[test]
@@ -854,9 +865,21 @@ fn script_declarations_parse_into_specs() {
     );
 }
 
+/// Asserts each `(toml, needle)` case fails to load with an error naming `needle`.
+fn assert_script_declarations_rejected(cases: &[(&str, &str)]) {
+    for &(toml, needle) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        write(&dir.path().join("s.lua"), "return { layout = 3 }\n");
+        let f = dir.path().join("c.toml");
+        write(&f, toml);
+        let message = Config::load(&[f]).unwrap_err().to_string();
+        assert!(message.contains(needle), "{toml:?}: {message}");
+    }
+}
+
 #[test]
-fn script_declarations_reject_malformed_tables() {
-    let cases = [
+fn script_declarations_reject_a_missing_script_or_a_bad_kind_band_or_severity() {
+    assert_script_declarations_rejected(&[
         ("[scripts.a]\nkind = \"flag\"\n", "script"),
         ("[scripts.a]\nscript = \"missing.lua\"\n", "missing.lua"),
         ("[scripts.a]\nscript = \"s.lua\"\nkind = \"pass\"\n", "kind"),
@@ -873,6 +896,12 @@ fn script_declarations_reject_malformed_tables() {
             "[scripts.a]\nscript = \"s.lua\"\nkind = \"scalar\"\nband = [1, 2]\nseverity = \"high\"\n",
             "severity",
         ),
+    ]);
+}
+
+#[test]
+fn script_declarations_reject_a_bad_stage_or_a_key_its_stage_forbids() {
+    assert_script_declarations_rejected(&[
         ("[scripts.a]\nscript = \"s.lua\"\nscope = 1\n", "scope"),
         (
             "[scripts.a]\nscript = \"s.lua\"\nstage = \"late\"\n",
@@ -894,6 +923,12 @@ fn script_declarations_reject_malformed_tables() {
             "[scripts.a]\nscript = \"s.lua\"\nstage = \"predicate\"\nseverity = \"high\"\n",
             "severity",
         ),
+    ]);
+}
+
+#[test]
+fn script_declarations_reject_a_malformed_or_taken_name() {
+    assert_script_declarations_rejected(&[
         ("[scripts.\"a-b\"]\nscript = \"s.lua\"\n", "a-b"),
         ("[scripts.cyclomatic]\nscript = \"s.lua\"\n", "cyclomatic"),
         ("[scripts.hub]\nscript = \"s.lua\"\n", "hub"),
@@ -901,15 +936,7 @@ fn script_declarations_reject_malformed_tables() {
             "[patterns.p]\nmessage = \"m\"\n[scripts.p]\nscript = \"s.lua\"\n",
             "`p`",
         ),
-    ];
-    for (toml, needle) in cases {
-        let dir = tempfile::tempdir().unwrap();
-        write(&dir.path().join("s.lua"), "return { layout = 3 }\n");
-        let f = dir.path().join("c.toml");
-        write(&f, toml);
-        let message = Config::load(&[f]).unwrap_err().to_string();
-        assert!(message.contains(needle), "{toml:?}: {message}");
-    }
+    ]);
 }
 
 #[test]
@@ -1050,18 +1077,10 @@ impl Rule for StubRule {
     }
 }
 
-/// A query predicate every match passes.
-struct Holds;
-
-impl Predicate for Holds {
-    fn compile(&self, _: &[PredicateArg]) -> Result<MatchTest, String> {
-        Ok(Box::new(|_| Ok(true)))
-    }
-}
-
 impl ScriptHost for StubHost {
     fn rule(&self, spec: &ScriptSpec) -> Result<Hosted<Arc<dyn Rule>>, RuleError> {
-        Ok(Hosted::Run(Arc::new(StubRule(spec.clone()))))
+        let script = scripts::shared(spec, StubRule);
+        Ok(Hosted::Run(script))
     }
 
     fn pass(&self, _: &ScriptSpec) -> Result<Hosted<Arc<dyn ScriptPass>>, RuleError> {
@@ -1080,13 +1099,21 @@ impl ScriptHost for StubHost {
 /// A host that declines every script whose name starts with `skip`.
 struct DecliningHost;
 
+/// `answer`'s result, unless `spec` names a script [`DecliningHost`] declines.
+fn unless_declined<T>(
+    spec: &ScriptSpec,
+    answer: impl FnOnce() -> Result<Hosted<T>, RuleError>,
+) -> Result<Hosted<T>, RuleError> {
+    if spec.name.starts_with("skip") {
+        Ok(Hosted::Skipped(format!("{} declined", spec.name)))
+    } else {
+        answer()
+    }
+}
+
 impl ScriptHost for DecliningHost {
     fn rule(&self, spec: &ScriptSpec) -> Result<Hosted<Arc<dyn Rule>>, RuleError> {
-        if spec.name.starts_with("skip") {
-            Ok(Hosted::Skipped(format!("{} declined", spec.name)))
-        } else {
-            StubHost.rule(spec)
-        }
+        unless_declined(spec, || StubHost.rule(spec))
     }
 
     fn pass(&self, spec: &ScriptSpec) -> Result<Hosted<Arc<dyn ScriptPass>>, RuleError> {
@@ -1094,11 +1121,7 @@ impl ScriptHost for DecliningHost {
     }
 
     fn predicate(&self, spec: &ScriptSpec) -> Result<Hosted<Arc<dyn Predicate>>, RuleError> {
-        if spec.name.starts_with("skip") {
-            Ok(Hosted::Skipped(format!("{} declined", spec.name)))
-        } else {
-            StubHost.predicate(spec)
-        }
+        unless_declined(spec, || StubHost.predicate(spec))
     }
 
     fn bundled(&self, name: &str, kind: RuleKind) -> Result<Arc<dyn Rule>, RuleError> {

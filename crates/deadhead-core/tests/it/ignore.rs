@@ -4,46 +4,67 @@ fn set(patterns: &[&str]) -> IgnoreSet {
     IgnoreSet::new(patterns).unwrap()
 }
 
+/// Asserts whether `pattern` ignores each `(path, is_dir, ignored)` case.
+fn assert_matches(pattern: &str, cases: &[(&str, bool, bool)]) {
+    let pats = set(&[pattern]);
+    for &(path, is_dir, ignored) in cases {
+        assert_eq!(
+            pats.is_ignored(path, is_dir),
+            ignored,
+            "{pattern} on {path} (dir: {is_dir})"
+        );
+    }
+}
+
 #[test]
 fn a_leading_slash_anchors_to_root() {
-    let pats = set(&["/root.jl"]);
-    assert!(pats.is_ignored("root.jl", false));
-    assert!(!pats.is_ignored("a/root.jl", false));
+    assert_matches(
+        "/root.jl",
+        &[("root.jl", false, true), ("a/root.jl", false, false)],
+    );
 }
 
 #[test]
 fn a_middle_slash_anchors_to_root() {
-    let pats = set(&["vendor/x.jl"]);
-    assert!(pats.is_ignored("vendor/x.jl", false));
-    assert!(!pats.is_ignored("a/vendor/x.jl", false));
+    assert_matches(
+        "vendor/x.jl",
+        &[
+            ("vendor/x.jl", false, true),
+            ("a/vendor/x.jl", false, false),
+        ],
+    );
 }
 
 #[test]
 fn a_bare_name_matches_at_any_depth() {
-    let pats = set(&["build"]);
-    assert!(pats.is_ignored("build", true));
-    assert!(pats.is_ignored("a/b/build", true));
+    assert_matches("build", &[("build", true, true), ("a/b/build", true, true)]);
 }
 
 #[test]
 fn an_unanchored_glob_matches_at_any_depth() {
-    let pats = set(&["*.generated.jl"]);
-    assert!(pats.is_ignored("x.generated.jl", false));
-    assert!(pats.is_ignored("a/b/x.generated.jl", false));
+    assert_matches(
+        "*.generated.jl",
+        &[
+            ("x.generated.jl", false, true),
+            ("a/b/x.generated.jl", false, true),
+        ],
+    );
 }
 
 #[test]
 fn a_trailing_slash_matches_directories_only() {
-    let pats = set(&["vendor/"]);
-    assert!(pats.is_ignored("vendor", true));
-    assert!(!pats.is_ignored("vendor", false));
+    assert_matches(
+        "vendor/",
+        &[("vendor", true, true), ("vendor", false, false)],
+    );
 }
 
 #[test]
 fn a_star_stops_at_a_separator() {
-    let pats = set(&["gen/*.jl"]);
-    assert!(pats.is_ignored("gen/a.jl", false));
-    assert!(!pats.is_ignored("gen/sub/a.jl", false));
+    assert_matches(
+        "gen/*.jl",
+        &[("gen/a.jl", false, true), ("gen/sub/a.jl", false, false)],
+    );
 }
 
 #[test]
@@ -56,17 +77,22 @@ fn a_question_mark_matches_one_non_separator_char() {
 
 #[test]
 fn a_leading_double_star_spans_directories() {
-    let pats = set(&["**/gen/a.jl"]);
-    assert!(pats.is_ignored("gen/a.jl", false));
-    assert!(pats.is_ignored("x/y/gen/a.jl", false));
+    assert_matches(
+        "**/gen/a.jl",
+        &[("gen/a.jl", false, true), ("x/y/gen/a.jl", false, true)],
+    );
 }
 
 #[test]
 fn a_trailing_double_star_matches_everything_inside() {
-    let pats = set(&["gen/**"]);
-    assert!(pats.is_ignored("gen/a.jl", false));
-    assert!(pats.is_ignored("gen/sub/a.jl", false));
-    assert!(!pats.is_ignored("gen", true));
+    assert_matches(
+        "gen/**",
+        &[
+            ("gen/a.jl", false, true),
+            ("gen/sub/a.jl", false, true),
+            ("gen", true, false),
+        ],
+    );
 }
 
 #[test]

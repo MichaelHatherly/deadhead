@@ -1,3 +1,5 @@
+use crate::support::scripts;
+
 use std::path::PathBuf;
 
 use deadhead_core::{
@@ -20,19 +22,15 @@ fn scalar(file: &str, line: usize, metric: &str, value: i64) -> Finding {
 }
 
 fn opted_in(rule: &str) -> OptedInScript {
-    OptedInScript {
-        rule: rule.to_owned(),
-        script: PathBuf::from(format!("/repo/lint/{rule}.lua")),
-        reason: "trusted for this run by --trust-repo".to_owned(),
-    }
+    scripts::opted_in(
+        rule,
+        &format!("/repo/lint/{rule}.lua"),
+        "trusted for this run by --trust-repo",
+    )
 }
 
 fn skipped(rule: &str) -> SkippedScript {
-    SkippedScript {
-        rule: rule.to_owned(),
-        script: PathBuf::from(format!("/repo/lint/{rule}.lua")),
-        reason: "not trusted".to_owned(),
-    }
+    scripts::skipped(rule, &format!("/repo/lint/{rule}.lua"), "not trusted")
 }
 
 fn generated(path: &str) -> SkippedFile {
@@ -55,14 +53,14 @@ fn flag(file: &str, line: usize, metric: &str) -> Finding {
     }
 }
 
-#[test]
-fn findings_serialise_to_the_documented_schema() {
+/// Findings holding one of each part of the schema.
+fn documented_findings() -> Findings {
     let mut dup = scalar("b.jl", 3, "duplicate", 2);
     dup.locations.push(Location {
         label: "copy".to_owned(),
         ..Location::new("a.jl", 9, "g")
     });
-    let fs = Findings::new(
+    Findings::new(
         vec![dup, flag("a.jl", 1, "empty_catch")],
         vec!["no_eval".into()],
     )
@@ -84,8 +82,12 @@ fn findings_serialise_to_the_documented_schema() {
         },
         generated("parser.c"),
     ])
-    .with_unjudged_parameters(vec![Location::new("x.c", 4, "f")]);
-    let expected = json!({
+    .with_unjudged_parameters(vec![Location::new("x.c", 4, "f")])
+}
+
+/// [`documented_findings`] as the documented schema spells it.
+fn documented_json() -> serde_json::Value {
+    json!({
         "schema": 3,
         "findings": [
             {
@@ -120,8 +122,15 @@ fn findings_serialise_to_the_documented_schema() {
             {"path": "parser.c", "reason": "generated_marker", "line": 1}
         ],
         "unjudged_parameters": [{"file": "x.c", "line": 4, "unit": "f", "label": ""}]
-    });
-    assert_eq!(serde_json::to_value(&fs).unwrap(), expected);
+    })
+}
+
+#[test]
+fn findings_serialise_to_the_documented_schema() {
+    assert_eq!(
+        serde_json::to_value(documented_findings()).unwrap(),
+        documented_json()
+    );
 }
 
 #[test]
@@ -279,18 +288,22 @@ fn a_clone_distance_survives_the_json_round_trip() {
     assert_eq!(back[0].distance, Some(2));
 }
 
+/// Findings holding one `empty_catch` flag.
+fn one_flag() -> Findings {
+    Findings::new(vec![flag("a.jl", 1, "empty_catch")], Vec::new())
+}
+
+/// The rule each of `scripts` names, read by `rule`.
+fn rules<T>(scripts: &[T], rule: fn(&T) -> &str) -> Vec<&str> {
+    scripts.iter().map(rule).collect()
+}
+
 // A skipped script rule ran on nothing, so every view of the findings keeps naming it: the
 // active set a gate reads included, and sorted by rule so the report is deterministic.
 #[test]
 fn skipped_scripts_stay_with_every_view_of_the_findings() {
-    let fs = Findings::new(vec![flag("a.jl", 1, "empty_catch")], Vec::new())
-        .with_skipped_scripts(vec![skipped("zeta"), skipped("alpha")]);
-    let names: Vec<_> = fs
-        .skipped_scripts()
-        .iter()
-        .map(|s| s.rule.as_str())
-        .collect();
-    assert_eq!(names, ["alpha", "zeta"]);
+    let fs = one_flag().with_skipped_scripts(vec![skipped("zeta"), skipped("alpha")]);
+    assert_eq!(rules(fs.skipped_scripts(), |s| &s.rule), ["alpha", "zeta"]);
     assert_eq!(fs.active().skipped_scripts(), fs.skipped_scripts());
     assert!(fs.active().is_empty());
 }
@@ -298,14 +311,8 @@ fn skipped_scripts_stay_with_every_view_of_the_findings() {
 // So does a script that ran only under a run-wide opt-in.
 #[test]
 fn opted_in_scripts_stay_with_every_view_of_the_findings() {
-    let fs = Findings::new(vec![flag("a.jl", 1, "empty_catch")], Vec::new())
-        .with_opted_in_scripts(vec![opted_in("zeta"), opted_in("alpha")]);
-    let names: Vec<_> = fs
-        .opted_in_scripts()
-        .iter()
-        .map(|s| s.rule.as_str())
-        .collect();
-    assert_eq!(names, ["alpha", "zeta"]);
+    let fs = one_flag().with_opted_in_scripts(vec![opted_in("zeta"), opted_in("alpha")]);
+    assert_eq!(rules(fs.opted_in_scripts(), |s| &s.rule), ["alpha", "zeta"]);
     assert_eq!(fs.active().opted_in_scripts(), fs.opted_in_scripts());
 }
 
