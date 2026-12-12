@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - GitHub release archives for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`.
+- A top-level `tests` key in `.deadhead.toml` lists gitignore-style patterns for a project's
+  own test files, beside each language's conventions.
+- JavaScript and TypeScript imports written through a `tsconfig.json` or `jsconfig.json`
+  `paths` or `baseUrl` now resolve, so files linked by aliases such as `@/components` couple.
 
 ### Changed
 
@@ -17,6 +21,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `trivial_wrapper` no longer reports a call whose block or closure holds more than one
   statement, such as a `describe` callback holding a test suite.
 - `low_cohesion` no longer scores test files, nor counts them in its percentile baseline.
+- A directory walk leaves out what git ignores, such as `node_modules/`, but still reads a file
+  git tracks. `scan_gitignored = true` reads the ignored paths again.
+- Storybook `*.stories.*` files count as test files, so placement never proposes moving a story.
+- `misplaced` counts each definition a unit names once, however often it calls it, and leaves a
+  unit alone when more files use its suggested home than use the unit's own file.
+- A module-level JavaScript or TypeScript `const` is a definition: an unused one reports as
+  `unreferenced`, and a call to `const f = () => ...` reaches `f` in the coupling graph.
+- A reference inside a class or type declaration belongs to that declaration, so a helper
+  only a dead class uses reports as `unreferenced` with it.
+- Diagrams label a file by its path below the scan root, and title a coupling subgraph
+  `community N (mostly path)`.
+- The MCP server reuses compiled queries between scans, so a repeated `check` returns sooner.
 
 ### Fixed
 
@@ -29,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Two Julia scripts that include one shared file no longer see each other's definitions, so a
   definition only a sibling script's namesake uses reports as `unreferenced`.
 - The musllinux wheels no longer print a `libunwind: __unw_add_dynamic_fde` line on every scan.
+- A JavaScript or TypeScript object key, or a JSX attribute name, no longer counts as a use of a
+  same-named function.
+- A curried arrow such as `(a) => (b) => a + b` no longer panics debug builds, and can anchor
+  a clone.
 
 ## [0.1.0] - 2026-12-09
 
