@@ -57,12 +57,7 @@ pub fn check(
         }
     };
     let findings = space.scoped(&analysis.findings, &scopes);
-    let place = if paths == ["."] {
-        "the root".to_owned()
-    } else {
-        named_paths(paths)
-    };
-    let since = base.map_or_default(|b| format!(" changed since {b}"));
+    let place = header(paths, base);
     let shown = if all {
         findings.clone()
     } else {
@@ -77,7 +72,7 @@ pub fn check(
             suppressed: all,
         },
     };
-    let mut text = summary(&shown, &format!("{place}{since}"), &reading);
+    let mut text = summary(&shown, &place, &reading);
     for note in space
         .unread(paths)
         .unwrap_or_default()
@@ -89,6 +84,18 @@ pub fn check(
     left_out(&mut text, &findings, all);
     notes(&mut text, &analysis, space);
     answer(text, Some(&shown))
+}
+
+/// What the summary's header says the findings sit under: the paths, and the base they
+/// changed since when given.
+fn header(paths: &[String], base: Option<String>) -> String {
+    let place = if paths == ["."] {
+        "the root".to_owned()
+    } else {
+        named_paths(paths)
+    };
+    let since = base.map_or_default(|b| format!(" changed since {b}"));
+    format!("{place}{since}")
 }
 
 /// `paths` joined for the summary's header, past [`NAMED_PATHS`] cut to the first few and
@@ -439,32 +446,21 @@ fn unranked(why: &Unranked, metric: &str) -> String {
             readings,
             low,
             cut,
-        } => {
-            #[allow(
-                clippy::cast_precision_loss,
-                reason = "sample counts stay far below 2^52"
-            )]
-            let at_one = *low as f64 / *readings as f64;
-            format!(
-                "{low} of the {readings} {} readings are 0 or 1, so a reading of 1 already \
-                 ranks at p{}, at or above the cut of p{}. A rank would fire on every reading \
-                 of 1, so the scan withholds it and reads {metric} on its band alone",
-                in_language(language.as_deref(), metric),
-                (at_one * 100.0).round_ties_even(),
-                (cut * 100.0).round_ties_even()
-            )
-        }
+        } => format!(
+            "{low} of the {readings} {} readings are 0 or 1, so a reading of 1 already ranks \
+             at p{}, at or above the cut of p{}. A rank would fire on every reading of 1, so \
+             the scan withholds it and reads {metric} on its band alone",
+            in_language(language.as_deref(), metric),
+            (sample_f64(*low) / sample_f64(*readings) * 100.0).round_ties_even(),
+            (cut * 100.0).round_ties_even()
+        ),
         Unranked::Crowded {
             language,
             readings,
             firing,
             cut,
         } => {
-            #[allow(
-                clippy::cast_precision_loss,
-                reason = "sample counts stay far below 2^52"
-            )]
-            let meant = (cut * *readings as f64).round_ties_even();
+            let meant = (cut * sample_f64(*readings)).round_ties_even();
             format!(
                 "{firing} of the {readings} {} readings rank at or above the cut of p{}, so \
                  the cut leaves out {} where it is set to leave out {meant}. A rank would name \
@@ -489,6 +485,14 @@ fn unranked(why: &Unranked, metric: &str) -> String {
         ),
         Unranked::Never => format!("{metric} carries no rank and is read on its band alone"),
     }
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "sample counts stay far below 2^52"
+)]
+fn sample_f64(count: usize) -> f64 {
+    count as f64
 }
 
 /// `metric` qualified by `language`, or bare for a corpus pass, which reads every language.
@@ -535,17 +539,10 @@ pub fn graph(space: &mut Space<'_>, mut args: GraphArgs) -> CallToolResult {
     }
     let mut notes = Vec::new();
     if let Some(paths) = args.paths.take() {
-        let unread = match space.unread(&paths) {
-            Ok(u) => u,
+        let read = match split_unread(space, paths, &mut notes) {
+            Ok(read) => read,
             Err(e) => return tool_error(e),
         };
-        let mut read = Vec::new();
-        for (path, note) in paths.into_iter().zip(unread) {
-            match note {
-                Some(note) => notes.push(note),
-                None => read.push(path),
-            }
-        }
         if read.is_empty() {
             return answer(notes.join("\n"), None::<&()>);
         }
@@ -561,6 +558,23 @@ pub fn graph(space: &mut Space<'_>, mut args: GraphArgs) -> CallToolResult {
         }
         Err(e) => tool_error(e),
     }
+}
+
+/// The paths of `paths` the scan read, with a note added to `notes` for each it never read.
+fn split_unread(
+    space: &Space<'_>,
+    paths: Vec<String>,
+    notes: &mut Vec<String>,
+) -> Result<Vec<String>, String> {
+    let unread = space.unread(&paths)?;
+    let mut read = Vec::new();
+    for (path, note) in paths.into_iter().zip(unread) {
+        match note {
+            Some(note) => notes.push(note),
+            None => read.push(path),
+        }
+    }
+    Ok(read)
 }
 
 #[cfg(test)]

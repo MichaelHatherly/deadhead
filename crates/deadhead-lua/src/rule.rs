@@ -12,7 +12,7 @@ use deadhead_core::{
 use crate::bundled::bundled_rule;
 use crate::runtime::{load_checked, modules_hash};
 use crate::trust::{Trust, Verdict};
-use crate::{LuaError, LuaPass, LuaPredicate, Script, call_in_run};
+use crate::{FileRun, LuaError, LuaPass, LuaPredicate, Script, call_in_run};
 
 /// The script function a rule calls.
 const MEASURE: &str = "measure";
@@ -135,8 +135,9 @@ impl Rule for LuaRule {
 
     fn measure(&self, cx: &RuleCx<'_>) -> Result<Measure, RuleError> {
         let view = cx.view();
-        let values: Vec<f64> = call_in_run(&self.script, MEASURE, view, cx.run(), ())
-            .map_err(|e: LuaError| RuleError::script(&self.spec, e.to_string()))?;
+        let values: Vec<f64> =
+            call_in_run(&self.script, MEASURE, FileRun::in_run(view, cx.run()), ())
+                .map_err(|e: LuaError| RuleError::script(&self.spec, e.to_string()))?;
         match self.spec.kind {
             RuleKind::Scalar { .. } => self.unit_values(view, &values),
             RuleKind::Flag { .. } => self.hits(view, &values),

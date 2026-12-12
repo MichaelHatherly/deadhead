@@ -230,6 +230,11 @@ impl Client {
         );
     }
 
+    /// Sends `method`, a notification whose params name the document at `path` alone.
+    fn notify_document(&self, method: &str, path: &Path) {
+        self.notify(method, json!({ "textDocument": { "uri": uri(path) } }));
+    }
+
     /// Tells the server, as a client's own watcher does, that files changed on disk.
     fn watched(&self, changes: &[(&Path, u8)]) {
         let changes: Vec<Value> = changes
@@ -308,18 +313,12 @@ fn an_open_buffer_is_analysed_in_place_of_the_file() {
     client.change(&a, 4, &(PLAIN.to_owned() + EMPTY_H));
     client.updated();
     world.write("src/a.jl", &(PLAIN.to_owned() + EMPTY_H));
-    client.notify(
-        "textDocument/didSave",
-        json!({ "textDocument": { "uri": uri(&a) } }),
-    );
+    client.notify_document("textDocument/didSave", &a);
     client.updated();
     assert_eq!(client.count(&a, "empty_body"), 1);
 
     world.write("src/a.jl", PLAIN);
-    client.notify(
-        "textDocument/didClose",
-        json!({ "textDocument": { "uri": uri(&a) } }),
-    );
+    client.notify_document("textDocument/didClose", &a);
     client.updated();
     assert_eq!(
         client.count(&a, "empty_body"),

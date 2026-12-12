@@ -20,7 +20,7 @@ use lsp_types::Uri;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::diagnostics::{FileDiagnostics, Shown, add_findings, add_warnings, settle};
+use crate::diagnostics::{FileDiagnostics, Scan, Shown, add_findings, add_warnings, settle};
 use crate::server::{Batch, Options, show};
 use crate::uri::{path_to_uri, uri_to_path};
 
@@ -47,13 +47,20 @@ struct Sent {
     stores: usize,
 }
 
-pub fn run(
-    roots: &[PathBuf],
-    env: &Environment,
-    options: &Options,
-    jobs: &Receiver<Job>,
-    out: &Sender<Message>,
-) {
+/// What the analysis thread starts with: the workspace folders, the environment and the
+/// client's options.
+pub struct Setup {
+    pub roots: Vec<PathBuf>,
+    pub env: Environment,
+    pub options: Options,
+}
+
+pub fn run(setup: &Setup, jobs: &Receiver<Job>, out: &Sender<Message>) {
+    let Setup {
+        roots,
+        env,
+        options,
+    } = setup;
     let host = TrustHost::new(load_trust(env, out));
     let cache = if options.cache.unwrap_or(true) {
         env.digest_cache()
@@ -70,28 +77,23 @@ pub fn run(
         threads: options.threads,
         cache: cache.as_ref(),
     };
-    let mut spaces = opening.spaces(roots, &repos, out);
-    let mut sent = Sent::default();
+    let mut analysis = Analysis {
+        spaces: opening.spaces(roots, &repos, out),
+        sent: Sent::default(),
+        shown: options.shown(),
+        cache: cache.as_ref(),
+        out,
+    };
     while let Ok(first) = jobs.recv() {
         let (batch, graphs) = drain(first, jobs);
         if let Some(batch) = batch {
             if batch.trust {
-                host.reload(load_trust(env, out));
-                for space in &mut spaces {
-                    space.engine.set_scripts(Some(&host));
-                }
+                analysis.reload_trust(&host, env);
             }
-            update(
-                &mut spaces,
-                &batch,
-                options.shown(),
-                cache.as_ref(),
-                &mut sent,
-                out,
-            );
+            analysis.update(&batch);
         }
         for (id, params) in graphs {
-            let _ = out.send(graph(&spaces, id, params).into());
+            let _ = out.send(graph(&analysis.spaces, id, params).into());
         }
     }
 }
@@ -165,43 +167,57 @@ fn load_trust(env: &Environment, out: &Sender<Message>) -> Trust {
     })
 }
 
-fn update(
-    spaces: &mut [Space<'_>],
-    batch: &Batch,
+/// The analysis thread between jobs: every folder's engine, what the client has been sent,
+/// and what it is sent next.
+struct Analysis<'a> {
+    spaces: Vec<Space<'a>>,
+    sent: Sent,
     shown: Shown,
-    cache: Option<&DigestCache>,
-    sent: &mut Sent,
-    out: &Sender<Message>,
-) {
-    let start = Instant::now();
-    for space in spaces.iter_mut() {
-        space.apply(batch, out);
-    }
-    if let Some(cache) = cache {
-        let _ = cache.take_notes();
-        let _ = cache.publish();
-        let stores = cache.stats().stores;
-        if stores > sent.stores {
-            let _ = cache.evict();
+    cache: Option<&'a DigestCache>,
+    out: &'a Sender<Message>,
+}
+
+impl<'a> Analysis<'a> {
+    /// Reloads the trust policy into `host` and hands it to every engine again.
+    fn reload_trust(&mut self, host: &'a TrustHost, env: &Environment) {
+        host.reload(load_trust(env, self.out));
+        for space in &mut self.spaces {
+            space.engine.set_scripts(Some(host));
         }
-        sent.stores = stores;
     }
-    let (next, skipped) = diagnose(spaces, shown);
-    publish(&sent.diagnostics, &next, out);
-    sent.diagnostics = next;
-    for s in skipped.difference(&sent.skipped) {
-        let message = format!("deadhead: {s}. The server reloads trust when the store changes.");
-        show(out, 2, &message);
+
+    fn update(&mut self, batch: &Batch) {
+        let start = Instant::now();
+        for space in &mut self.spaces {
+            space.apply(batch, self.out);
+        }
+        if let Some(cache) = self.cache {
+            let _ = cache.take_notes();
+            let _ = cache.publish();
+            let stores = cache.stats().stores;
+            if stores > self.sent.stores {
+                let _ = cache.evict();
+            }
+            self.sent.stores = stores;
+        }
+        let (next, skipped) = diagnose(&self.spaces, self.shown);
+        publish(&self.sent.diagnostics, &next, self.out);
+        self.sent.diagnostics = next;
+        for s in skipped.difference(&self.sent.skipped) {
+            let message =
+                format!("deadhead: {s}. The server reloads trust when the store changes.");
+            show(self.out, 2, &message);
+        }
+        self.sent.skipped = skipped;
+        let stats = self.spaces.iter().map(|s| s.engine.stats());
+        let (scans, digests) = stats.fold((0, 0), |(s, d), st| (s + st.scans, d + st.digests));
+        let millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let n = Notification::new(
+            "deadhead/updated".to_owned(),
+            json!({ "millis": millis, "scans": scans, "digests": digests }),
+        );
+        let _ = self.out.send(n.into());
     }
-    sent.skipped = skipped;
-    let stats = spaces.iter().map(|s| s.engine.stats());
-    let (scans, digests) = stats.fold((0, 0), |(s, d), st| (s + st.scans, d + st.digests));
-    let millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let n = Notification::new(
-        "deadhead/updated".to_owned(),
-        json!({ "millis": millis, "scans": scans, "digests": digests }),
-    );
-    let _ = out.send(n.into());
 }
 
 impl Space<'_> {
@@ -241,14 +257,12 @@ fn diagnose(spaces: &[Space<'_>], shown: Shown) -> (FileDiagnostics, BTreeSet<St
         let analysis = space.engine.analysis();
         let source = |p: &Path| space.engine.source(p);
         let config = space.engine.config().cloned().unwrap_or_default();
-        add_findings(
-            &analysis.findings,
-            &space.root,
-            &config,
-            shown,
-            &source,
-            &mut next,
-        );
+        let scan = Scan {
+            root: &space.root,
+            config: &config,
+            source: &source,
+        };
+        add_findings(&analysis.findings, &scan, shown, &mut next);
         add_warnings(&analysis.warnings, &space.config, &read, &mut next);
         let names = analysis.findings.skipped_scripts().iter();
         skipped.extend(names.map(ToString::to_string));

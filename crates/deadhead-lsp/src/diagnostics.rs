@@ -40,15 +40,21 @@ impl Shown {
     }
 }
 
+/// The scan findings came from: the root it names other sites' paths under, the config
+/// whose limits a message states, and `source`, each file's text as the scan read it.
+pub struct Scan<'a, F> {
+    pub root: &'a Path,
+    pub config: &'a Config,
+    pub source: &'a F,
+}
+
 /// Adds the diagnostics of every finding `shown` admits to `out`, ranging each over its
-/// site in `source`, the text the finding was read from, and naming other sites by their
-/// path under `root` and stating the limits `config` sets.
-pub fn add_findings<'s>(
+/// site in the text `scan` read, naming other sites by their path under its root and
+/// stating the limits its config sets.
+pub fn add_findings<'s, F: Fn(&Path) -> Option<&'s str>>(
     findings: &Findings,
-    root: &Path,
-    config: &Config,
+    scan: &Scan<'_, F>,
     shown: Shown,
-    source: &impl Fn(&Path) -> Option<&'s str>,
     out: &mut FileDiagnostics,
 ) {
     for f in findings.iter().filter(|f| shown.shows(f)) {
@@ -60,19 +66,18 @@ pub fn add_findings<'s>(
         for at in 0..sites {
             let site = &f.locations[at];
             let path = PathBuf::from(&site.file);
-            let diagnostic = finding_diagnostic(f, at, root, config, source);
+            let diagnostic = finding_diagnostic(f, at, scan);
             out.entry(path).or_default().push(diagnostic);
         }
     }
 }
 
-fn finding_diagnostic<'s>(
+fn finding_diagnostic<'s, F: Fn(&Path) -> Option<&'s str>>(
     f: &Finding,
     at: usize,
-    root: &Path,
-    config: &Config,
-    source: &impl Fn(&Path) -> Option<&'s str>,
+    scan: &Scan<'_, F>,
 ) -> Diagnostic {
+    let source = scan.source;
     let site = &f.locations[at];
     let related: Vec<DiagnosticRelatedInformation> = f
         .locations
@@ -92,7 +97,7 @@ fn finding_diagnostic<'s>(
         severity: Some(severity(f)),
         code: Some(NumberOrString::String(f.metric.clone())),
         source: Some(SOURCE.to_owned()),
-        message: diagnostic_message(f, at, root, config),
+        message: diagnostic_message(f, at, scan.root, scan.config),
         related_information: (!related.is_empty()).then_some(related),
         data: f.suppressed.then(|| json!({ "suppressed": true })),
         ..Diagnostic::default()
@@ -154,48 +159,18 @@ pub fn add_warnings(
     out: &mut FileDiagnostics,
 ) {
     for w in warnings {
-        let (path, needle, severity, message) = match w {
-            AnalyzeWarning::SkippedScript(s) => (
-                config.to_owned(),
-                script_needle(&s.script),
+        if let AnalyzeWarning::UnknownMetric(u) = w {
+            let path = PathBuf::from(&u.file);
+            let range = line_range(read(&path).as_deref(), u.line);
+            out.entry(path).or_default().push(warning(
+                range,
                 DiagnosticSeverity::WARNING,
-                s.to_string(),
-            ),
-            AnalyzeWarning::OptedInScript(s) => (
-                config.to_owned(),
-                script_needle(&s.script),
-                DiagnosticSeverity::INFORMATION,
-                s.to_string(),
-            ),
-            AnalyzeWarning::EmptyLibrary(l) => (
-                config.to_owned(),
-                l.library.clone(),
-                DiagnosticSeverity::WARNING,
-                l.to_string(),
-            ),
-            AnalyzeWarning::IgnoredConfig(c) => (
-                c.path.clone(),
-                String::new(),
-                DiagnosticSeverity::WARNING,
-                c.to_string(),
-            ),
-            AnalyzeWarning::Config(c) => (
-                c.source.clone(),
-                c.name.clone(),
-                DiagnosticSeverity::WARNING,
-                c.to_string(),
-            ),
-            AnalyzeWarning::UnknownMetric(u) => {
-                let path = PathBuf::from(&u.file);
-                let range = line_range(read(&path).as_deref(), u.line);
-                out.entry(path).or_default().push(warning(
-                    range,
-                    DiagnosticSeverity::WARNING,
-                    u.to_string(),
-                ));
-                continue;
-            }
-            _ => continue,
+                u.to_string(),
+            ));
+            continue;
+        }
+        let Some((path, needle, severity, message)) = located(w, config) else {
+            continue;
         };
         let text = read(&path);
         let line = text.as_deref().map_or(1, |t| line_naming(t, &needle));
@@ -204,6 +179,47 @@ pub fn add_warnings(
             .or_default()
             .push(warning(range, severity, message));
     }
+}
+
+/// A warning that sits on the line of a file naming a needle: the file, the needle, the
+/// severity and the message. `None` for a warning placed by line, or not placed at all.
+fn located(
+    w: &AnalyzeWarning,
+    config: &Path,
+) -> Option<(PathBuf, String, DiagnosticSeverity, String)> {
+    Some(match w {
+        AnalyzeWarning::SkippedScript(s) => (
+            config.to_owned(),
+            script_needle(&s.script),
+            DiagnosticSeverity::WARNING,
+            s.to_string(),
+        ),
+        AnalyzeWarning::OptedInScript(s) => (
+            config.to_owned(),
+            script_needle(&s.script),
+            DiagnosticSeverity::INFORMATION,
+            s.to_string(),
+        ),
+        AnalyzeWarning::EmptyLibrary(l) => (
+            config.to_owned(),
+            l.library.clone(),
+            DiagnosticSeverity::WARNING,
+            l.to_string(),
+        ),
+        AnalyzeWarning::IgnoredConfig(c) => (
+            c.path.clone(),
+            String::new(),
+            DiagnosticSeverity::WARNING,
+            c.to_string(),
+        ),
+        AnalyzeWarning::Config(c) => (
+            c.source.clone(),
+            c.name.clone(),
+            DiagnosticSeverity::WARNING,
+            c.to_string(),
+        ),
+        _ => return None,
+    })
 }
 
 fn warning(range: Range, severity: DiagnosticSeverity, message: String) -> Diagnostic {
@@ -318,14 +334,12 @@ mod tests {
     fn diagnostics(findings: Vec<Finding>, shown: Shown) -> FileDiagnostics {
         let mut out = FileDiagnostics::new();
         let findings = Findings::new(findings, Vec::new());
-        add_findings(
-            &findings,
-            Path::new(ROOT),
-            &Config::default(),
-            shown,
-            &source,
-            &mut out,
-        );
+        let scan = Scan {
+            root: Path::new(ROOT),
+            config: &Config::default(),
+            source: &source,
+        };
+        add_findings(&findings, &scan, shown, &mut out);
         out
     }
 
@@ -468,12 +482,9 @@ mod tests {
         );
     }
 
-    // An agent reads one line per finding, so every rule's reads alike: the unit, or the
-    // callable holding a flag, then the metric and what it measured or names, then the band.
-    // A flag's subject reads as a phrase, so a caught variable is not a stray token. A
-    // label sits in parentheses, never brackets, which a client uses for the code.
-    #[test]
-    fn every_message_names_its_unit_then_the_metric_and_its_subject() {
+    /// A flag on a caught variable, a flag on a unit, a scalar, and a finding labelling
+    /// both of its sites.
+    fn one_finding_of_each_shape() -> Vec<Finding> {
         let held = |label: &str| Location {
             label: label.to_owned(),
             column: 3,
@@ -494,7 +505,7 @@ mod tests {
                 },
             ],
         );
-        let fs = vec![
+        vec![
             flag("empty_catch", held("err")),
             flag("empty_body", Location::new(B, 3, "stub")),
             finding(
@@ -503,7 +514,16 @@ mod tests {
                 vec![Location::new(A, 1, "classify")],
             ),
             misplaced,
-        ];
+        ]
+    }
+
+    // An agent reads one line per finding, so every rule's reads alike: the unit, or the
+    // callable holding a flag, then the metric and what it measured or names, then the band.
+    // A flag's subject reads as a phrase, so a caught variable is not a stray token. A
+    // label sits in parentheses, never brackets, which a client uses for the code.
+    #[test]
+    fn every_message_names_its_unit_then_the_metric_and_its_subject() {
+        let fs = one_finding_of_each_shape();
         let mut messages: Vec<String> = diagnostics(fs, Shown::default())
             .into_values()
             .flatten()
@@ -559,14 +579,12 @@ mod tests {
             ..Shown::default()
         };
         let mut out = FileDiagnostics::new();
-        add_findings(
-            &findings,
-            Path::new(ROOT),
-            &config,
-            shown,
-            &source,
-            &mut out,
-        );
+        let scan = Scan {
+            root: Path::new(ROOT),
+            config: &config,
+            source: &source,
+        };
+        add_findings(&findings, &scan, shown, &mut out);
         let mut messages: Vec<&str> = out[Path::new(A)].iter().map(|d| &*d.message).collect();
         messages.sort_unstable();
         assert_eq!(

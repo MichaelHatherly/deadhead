@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use deadhead_core::{Findings, SkipReason, SkippedFile};
 use deadhead_engine::Environment;
 use deadhead_mcp::Server;
-use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::model::{CallToolRequestParams, CallToolResult, Tool};
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
@@ -131,15 +131,23 @@ impl Session {
     }
 
     async fn ok(&self, tool: &'static str, args: Value) -> CallToolResult {
-        let result = self.call(tool, args).await;
-        assert_eq!(result.is_error, Some(false), "{}", text(&result));
-        result
+        self.marked(tool, args, false).await
     }
 
     async fn error(&self, tool: &'static str, args: Value) -> String {
+        text(&self.marked(tool, args, true).await)
+    }
+
+    /// The text `explain` answers for `finding`.
+    async fn explained(&self, finding: &str) -> String {
+        text(&self.ok("explain", json!({ "finding": finding })).await)
+    }
+
+    /// The result of calling `tool`, asserted to be marked an error or not as `error` says.
+    async fn marked(&self, tool: &'static str, args: Value, error: bool) -> CallToolResult {
         let result = self.call(tool, args).await;
-        assert_eq!(result.is_error, Some(true), "{}", text(&result));
-        text(&result)
+        assert_eq!(result.is_error, Some(error), "{}", text(&result));
+        result
     }
 }
 
@@ -165,22 +173,27 @@ fn has(findings: &Findings, file: &str, metric: &str) -> bool {
         .any(|f| f.metric == metric && f.locations.iter().any(|l| l.file == file))
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_server_offers_three_described_tools() {
+/// The tools a server over a one-file root lists.
+async fn listed_tools() -> Vec<Tool> {
     let world = World::new(&[("src/a.jl", EMPTY)]);
     let session = Session::start(&world).await;
-    let info = session.client.peer_info().unwrap();
-    assert!(info.instructions.as_deref().unwrap().contains("check"));
-    let tools = session.client.list_all_tools().await.unwrap();
-    let mut names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
-    names.sort_unstable();
-    assert_eq!(names, ["check", "explain", "graph"]);
-    for tool in &tools {
-        assert!(
-            tool.description.as_deref().unwrap().len() > 100,
-            "{}",
-            tool.name
-        );
+    session.client.list_all_tools().await.unwrap()
+}
+
+/// The tool named `name` among [`listed_tools`].
+async fn listed_tool(name: &str) -> Tool {
+    let tools = listed_tools().await;
+    tools.into_iter().find(|t| t.name == name).unwrap()
+}
+
+fn description(tool: &Tool) -> &str {
+    tool.description.as_deref().unwrap()
+}
+
+/// Each tool's description runs past a line, and the schema describes each parameter.
+fn assert_every_tool_described(tools: &[Tool]) {
+    for tool in tools {
+        assert!(description(tool).len() > 100, "{}", tool.name);
         let properties = tool.input_schema.get("properties").unwrap();
         for (name, property) in properties.as_object().unwrap() {
             assert!(
@@ -190,10 +203,11 @@ async fn the_server_offers_three_described_tools() {
             );
         }
     }
-    // An agent guesses a required parameter wrong unless each description names the ones
-    // the schema requires.
-    for tool in &tools {
-        let description = tool.description.as_deref().unwrap();
+}
+
+fn assert_every_required_parameter_named(tools: &[Tool]) {
+    for tool in tools {
+        let description = description(tool);
         let required = tool.input_schema["required"].as_array().unwrap();
         for name in required {
             let name = name.as_str().unwrap();
@@ -204,14 +218,40 @@ async fn the_server_offers_three_described_tools() {
             );
         }
     }
-    // `explain` promises line evidence for the two metrics it reads it for, and no others.
-    let explain = tools.iter().find(|t| t.name == "explain").unwrap();
-    let says = explain.description.as_deref().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_offers_three_described_tools() {
+    let world = World::new(&[("src/a.jl", EMPTY)]);
+    let session = Session::start(&world).await;
+    let info = session.client.peer_info().unwrap();
+    assert!(info.instructions.as_deref().unwrap().contains("check"));
+    let tools = session.client.list_all_tools().await.unwrap();
+    let mut names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["check", "explain", "graph"]);
+    assert_every_tool_described(&tools);
+}
+
+// An agent guesses a required parameter wrong unless each description names the ones
+// the schema requires.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_tool_names_the_parameters_it_requires() {
+    assert_every_required_parameter_named(&listed_tools().await);
+}
+
+// `explain` promises line evidence for the two metrics it reads it for, and no others.
+#[tokio::test(flavor = "multi_thread")]
+async fn explain_promises_line_evidence_for_two_metrics_only() {
+    let says = description(&listed_tool("explain").await).to_owned();
     assert!(says.contains("the line where nesting peaks"), "{says}");
     assert!(says.contains("no other metric"), "{says}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn check_describes_the_percentile_and_the_rank_floor() {
+    let says = description(&listed_tool("check").await).to_owned();
     // `percentile: 1` read as ambiguous: the tool says what the number is.
-    let check = tools.iter().find(|t| t.name == "check").unwrap();
-    let says = check.description.as_deref().unwrap();
     assert!(
         says.contains("`percentile` is the fraction of this codebase's readings"),
         "{says}"
@@ -224,8 +264,13 @@ async fn the_server_offers_three_described_tools() {
         )),
         "{says}"
     );
-    // A file finding such as low_cohesion stayed under `base` with its anchor line
-    // unchanged: the description states the rule for each kind of finding.
+}
+
+// A file finding such as low_cohesion stayed under `base` with its anchor line
+// unchanged: the description states the rule for each kind of finding.
+#[tokio::test(flavor = "multi_thread")]
+async fn check_describes_what_base_keeps_for_each_kind_of_finding() {
+    let check = listed_tool("check").await;
     let base = check.input_schema["properties"]["base"]["description"]
         .as_str()
         .unwrap()
@@ -240,11 +285,16 @@ async fn the_server_offers_three_described_tools() {
     ] {
         assert!(base.contains(rule), "{base}");
     }
+    let says = description(&check);
     assert!(
         says.contains("only findings an edit since it touched"),
         "{says}"
     );
-    let graph = tools.iter().find(|t| t.name == "graph").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn graph_lists_the_kinds_it_draws() {
+    let graph = listed_tool("graph").await;
     let kinds = &graph.input_schema["properties"]["kind"]["enum"];
     assert_eq!(
         kinds,
@@ -282,12 +332,9 @@ async fn check_returns_the_findings_json_and_a_summary() {
     );
 }
 
-// By default `check` returns what the language server and the hooks show: findings an
-// absolute band fired, unsuppressed. `all` returns the rest, the percentile-only and the
-// suppressed, and the summary says how many were left out.
-#[tokio::test(flavor = "multi_thread")]
-async fn check_returns_band_fired_findings_unless_asked_for_all() {
-    let world = World::new(&[
+/// A root holding an empty body, one a directive accepts, a plain function and a branchy one.
+fn accepted_world() -> World {
+    World::new(&[
         ("src/a.jl", EMPTY),
         (
             "src/b.jl",
@@ -295,7 +342,15 @@ async fn check_returns_band_fired_findings_unless_asked_for_all() {
         ),
         ("src/c.jl", PLAIN),
         ("src/d.jl", BRANCHY),
-    ]);
+    ])
+}
+
+// By default `check` returns what the language server and the hooks show: findings an
+// absolute band fired, unsuppressed. `all` returns the rest, the percentile-only and the
+// suppressed, and the summary says how many were left out.
+#[tokio::test(flavor = "multi_thread")]
+async fn check_returns_band_fired_findings_unless_asked_for_all() {
+    let world = accepted_world();
     let session = Session::start(&world).await;
     let result = session.ok("check", json!({ "paths": ["."] })).await;
     let shown = findings(&result);
@@ -306,7 +361,12 @@ async fn check_returns_band_fired_findings_unless_asked_for_all() {
     );
     let summary = text(&result);
     assert!(summary.contains("`all: true`"), "{summary}");
+}
 
+#[tokio::test(flavor = "multi_thread")]
+async fn check_with_all_lists_a_suppressed_finding_as_a_hint() {
+    let world = accepted_world();
+    let session = Session::start(&world).await;
     let result = session
         .ok("check", json!({ "paths": ["."], "all": true }))
         .await;
@@ -325,8 +385,11 @@ async fn check_returns_band_fired_findings_unless_asked_for_all() {
         summary.contains("Also listed: 1 finding accepted by a deadhead-ignore directive"),
         "{summary}"
     );
+}
 
-    // A percentile-only finding needs a ranked metric, so enough readings in the language.
+// A percentile-only finding needs a ranked metric, so enough readings in the language.
+#[tokio::test(flavor = "multi_thread")]
+async fn check_with_all_adds_findings_ranked_by_percentile_alone() {
     let ranked = World::new(&[("src/d.jl", BRANCHY), ("src/pad.jl", &padding(20))]);
     let session = Session::start(&ranked).await;
     let shown = findings(&session.ok("check", json!({ "paths": ["."] })).await);
@@ -638,17 +701,23 @@ async fn explain_names_the_copy_a_partly_accepted_duplicate_lacks_a_directive_at
     );
 }
 
+/// A root whose config sets `function_length` limits the branchy function passes, with an
+/// empty body and enough readings to rank.
+fn tight_length_world() -> World {
+    World::new(&[
+        (".deadhead.toml", "[bands]\nfunction_length = [5, 10]\n"),
+        ("src/a.jl", EMPTY),
+        ("src/d.jl", BRANCHY),
+        ("src/pad.jl", &padding(20)),
+    ])
+}
+
 // `explain` gives the limits the finding was judged against, as the resolved config sets
 // them, and how far the value sits from them. It names no path into deadhead's source tree,
 // which an agent working in another project cannot open: the description is the doc text.
 #[tokio::test(flavor = "multi_thread")]
 async fn explain_states_the_resolved_limits_and_no_source_tree_path() {
-    let world = World::new(&[
-        (".deadhead.toml", "[bands]\nfunction_length = [5, 10]\n"),
-        ("src/a.jl", EMPTY),
-        ("src/d.jl", BRANCHY),
-        ("src/pad.jl", &padding(20)),
-    ]);
+    let world = tight_length_world();
     let session = Session::start(&world).await;
     let result = session
         .ok(
@@ -679,7 +748,12 @@ async fn explain_states_the_resolved_limits_and_no_source_tree_path() {
         structured["directive"],
         json!("# deadhead-ignore: function_length")
     );
+}
 
+#[tokio::test(flavor = "multi_thread")]
+async fn explain_states_a_flag_has_no_limits_and_names_its_directive() {
+    let world = tight_length_world();
+    let session = Session::start(&world).await;
     let flag = session
         .ok("explain", json!({ "finding": "src/a.jl:1:empty_body" }))
         .await;
@@ -698,14 +772,15 @@ async fn explain_states_the_resolved_limits_and_no_source_tree_path() {
 // A reading with no percentile names the one reason that applies, from what the scan
 // recorded: readings too few or so tied that a rank would say nothing, or a pass that
 // scored fewer entries than it ranks at.
-#[tokio::test(flavor = "multi_thread")]
-async fn explain_names_why_a_reading_has_no_percentile() {
+/// Twenty-one Julia parameter counts, twenty of them 0, two Python ones, and too few files
+/// for the cohesion pass to rank.
+fn unranked_world() -> World {
     let mut source = (1..=20).fold(String::new(), |mut out, i| {
         let _ = writeln!(out, "f{i}() = {i}");
         out
     });
     source.push_str("g(a, b, c) = a + b + c\n");
-    let world = World::new(&[
+    World::new(&[
         (
             ".deadhead.toml",
             "[bands]\nparameter_count = [2, 3]\n[low_cohesion]\nmin_lines = 0\n",
@@ -715,15 +790,14 @@ async fn explain_names_why_a_reading_has_no_percentile() {
             "src/b.py",
             "def h(a, b, c):\n    return a + b + c\n\n\ndef k(a, b, c):\n    return a * b * c\n",
         ),
-    ]);
+    ])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn explain_names_why_a_reading_has_no_percentile() {
+    let world = unranked_world();
     let session = Session::start(&world).await;
-    let thin = session
-        .ok(
-            "explain",
-            json!({ "finding": "src/b.py:1:parameter_count" }),
-        )
-        .await;
-    let out = text(&thin);
+    let out = session.explained("src/b.py:1:parameter_count").await;
     assert!(
         out.contains(
             "percentile: none: this codebase has only 2 python parameter_count readings, under \
@@ -732,13 +806,7 @@ async fn explain_names_why_a_reading_has_no_percentile() {
         "{out}"
     );
 
-    let tied = session
-        .ok(
-            "explain",
-            json!({ "finding": "src/a.jl:21:parameter_count" }),
-        )
-        .await;
-    let out = text(&tied);
+    let out = session.explained("src/a.jl:21:parameter_count").await;
     assert!(
         out.contains(
             "percentile: none: 20 of the 21 julia parameter_count readings are 0 or 1, so a \
@@ -751,10 +819,7 @@ async fn explain_names_why_a_reading_has_no_percentile() {
         "names one cause: {out}"
     );
 
-    let thin = session
-        .ok("explain", json!({ "finding": "src/a.jl:1:low_cohesion" }))
-        .await;
-    let out = text(&thin);
+    let out = session.explained("src/a.jl:1:low_cohesion").await;
     assert!(
         out.contains(
             "percentile: none: the low_cohesion pass ranks a reading once it has scored 5 \
@@ -1009,10 +1074,9 @@ async fn graph_draws_a_view_over_the_root_or_some_paths() {
     assert!(missing.contains("nope"), "{missing}");
 }
 
-// A path the walk leaves out holds no finding because the scan never read it, so `check`
-// says why rather than answering as it would for clean code.
-#[tokio::test(flavor = "multi_thread")]
-async fn check_names_a_path_the_scan_never_read_and_why() {
+/// A git repository with one file the scan reads and one path for each reason it leaves a
+/// path unread.
+fn unread_world() -> World {
     let world = World::new(&[
         ("src/a.jl", PLAIN),
         ("vendor/sub/.git", "gitdir: ../../.git/modules/sub\n"),
@@ -1027,6 +1091,23 @@ async fn check_names_a_path_the_scan_never_read_and_why() {
         ("build/out.jl", BRANCHY),
     ]);
     git2::Repository::init(world.root()).unwrap();
+    world
+}
+
+/// Checks each `(path, note)` of `cases` alone, and asserts its summary carries the note.
+async fn assert_check_notes(session: &Session, cases: &[(&str, &str)]) {
+    for &(path, note) in cases {
+        let result = session.ok("check", json!({ "paths": [path] })).await;
+        let summary = text(&result);
+        assert!(summary.contains(note), "{path}: {summary}");
+    }
+}
+
+// A path the walk leaves out holds no finding because the scan never read it, so `check`
+// says why rather than answering as it would for clean code.
+#[tokio::test(flavor = "multi_thread")]
+async fn check_names_a_path_the_scan_never_read_and_why() {
+    let world = unread_world();
     let session = Session::start(&world).await;
     let cases = [
         (
@@ -1061,11 +1142,7 @@ async fn check_names_a_path_the_scan_never_read_and_why() {
             "`docs` holds no file the scan read: it holds no file a language claims",
         ),
     ];
-    for (path, note) in cases {
-        let result = session.ok("check", json!({ "paths": [path] })).await;
-        let summary = text(&result);
-        assert!(summary.contains(note), "{path}: {summary}");
-    }
+    assert_check_notes(&session, &cases).await;
     let read = text(&session.ok("check", json!({ "paths": ["src"] })).await);
     assert!(!read.contains("holds no file"), "{read}");
 }
@@ -1144,55 +1221,55 @@ async fn a_generated_file_is_listed_as_skipped() {
     assert!(!summary.contains("other/gen.jl"), "{summary}");
 }
 
+/// Checks `src` of a root whose `src/.gitattributes` holds `attributes`, and asserts the scan
+/// skipped `file` alone, for the reason `reason` gives with the attributes file, and the
+/// summary says `said`.
+async fn assert_skipped_by_attributes(
+    file: &str,
+    attributes: &str,
+    reason: fn(PathBuf) -> SkipReason,
+    said: &str,
+) {
+    let world = World::new(&[
+        ("src/a.jl", PLAIN),
+        (file, "h(x) = x\n"),
+        ("src/.gitattributes", attributes),
+    ]);
+    let session = Session::start(&world).await;
+    let result = session.ok("check", json!({ "paths": ["src"] })).await;
+    let expected = SkippedFile {
+        path: PathBuf::from(file),
+        reason: reason(PathBuf::from("src/.gitattributes")),
+    };
+    assert_eq!(findings(&result).skipped_files(), [expected]);
+    let summary = text(&result);
+    assert!(summary.contains(said), "{summary}");
+}
+
 // The `.gitattributes` that marks a file generated is named relative to the root, as the
 // file itself is.
 #[tokio::test(flavor = "multi_thread")]
+// deadhead-ignore: duplicate -- one test per linguist attribute; the shared work is assert_skipped_by_attributes
 async fn a_linguist_generated_files_attributes_are_named_relative_to_the_root() {
-    let world = World::new(&[
-        ("src/a.jl", PLAIN),
-        ("src/gen.jl", "h(x) = x\n"),
-        ("src/.gitattributes", "gen.jl linguist-generated\n"),
-    ]);
-    let session = Session::start(&world).await;
-    let result = session.ok("check", json!({ "paths": ["src"] })).await;
-    let expected = SkippedFile {
-        path: PathBuf::from("src/gen.jl"),
-        reason: SkipReason::LinguistGenerated {
-            attributes: PathBuf::from("src/.gitattributes"),
-        },
-    };
-    assert_eq!(findings(&result).skipped_files(), [expected]);
-    let summary = text(&result);
-    assert!(
-        summary
-            .contains("src/gen.jl: generated, marked `linguist-generated` in src/.gitattributes"),
-        "{summary}"
-    );
+    assert_skipped_by_attributes(
+        "src/gen.jl",
+        "gen.jl linguist-generated\n",
+        |attributes| SkipReason::LinguistGenerated { attributes },
+        "src/gen.jl: generated, marked `linguist-generated` in src/.gitattributes",
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
+// deadhead-ignore: duplicate -- one test per linguist attribute; the shared work is assert_skipped_by_attributes
 async fn a_linguist_vendored_files_attributes_are_named_relative_to_the_root() {
-    let world = World::new(&[
-        ("src/a.jl", PLAIN),
-        ("src/vendor/lib.jl", "h(x) = x\n"),
-        ("src/.gitattributes", "vendor/** linguist-vendored\n"),
-    ]);
-    let session = Session::start(&world).await;
-    let result = session.ok("check", json!({ "paths": ["src"] })).await;
-    let expected = SkippedFile {
-        path: PathBuf::from("src/vendor/lib.jl"),
-        reason: SkipReason::LinguistVendored {
-            attributes: PathBuf::from("src/.gitattributes"),
-        },
-    };
-    assert_eq!(findings(&result).skipped_files(), [expected]);
-    let summary = text(&result);
-    assert!(
-        summary.contains(
-            "src/vendor/lib.jl: vendored, marked `linguist-vendored` in src/.gitattributes"
-        ),
-        "{summary}"
-    );
+    assert_skipped_by_attributes(
+        "src/vendor/lib.jl",
+        "vendor/** linguist-vendored\n",
+        |attributes| SkipReason::LinguistVendored { attributes },
+        "src/vendor/lib.jl: vendored, marked `linguist-vendored` in src/.gitattributes",
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

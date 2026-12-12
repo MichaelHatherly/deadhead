@@ -34,28 +34,19 @@ type File = (usize, PathBuf, Vec<u8>);
 fn corpus(root: &Path, registry: &Registry) -> (Vec<CompiledLanguage>, Vec<File>) {
     let mut languages: Vec<CompiledLanguage> = Vec::new();
     let mut files = Vec::new();
-    let mut dirs = vec![root.to_owned()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).expect("corpus directory is readable") {
-            let path = entry.expect("directory entry is readable").path();
-            if path.is_dir() {
-                dirs.push(path);
-                continue;
-            }
-            let Some(profile) = registry.for_path(&path) else {
-                continue;
-            };
-            let at = languages
-                .iter()
-                .position(|l| l.profile().extensions == profile.extensions)
-                .unwrap_or_else(|| {
-                    languages
-                        .push(CompiledLanguage::new(profile.clone()).expect("queries compile"));
-                    languages.len() - 1
-                });
-            let bytes = std::fs::read(&path).expect("corpus file is readable");
-            files.push((at, path, bytes));
-        }
+    for path in bench::files_under(root) {
+        let Some(profile) = registry.for_path(&path) else {
+            continue;
+        };
+        let at = languages
+            .iter()
+            .position(|l| l.profile().extensions == profile.extensions)
+            .unwrap_or_else(|| {
+                languages.push(CompiledLanguage::new(profile.clone()).expect("queries compile"));
+                languages.len() - 1
+            });
+        let bytes = std::fs::read(&path).expect("corpus file is readable");
+        files.push((at, path, bytes));
     }
     files.sort_by(|a, b| a.1.cmp(&b.1));
     (languages, files)
@@ -90,6 +81,21 @@ fn fastest(reps: usize, mut pass: impl FnMut()) -> Duration {
         .expect("at least one pass")
 }
 
+/// Each rule's hits or summed values over `digests`, so two builds can be checked to report
+/// the same findings.
+fn print_rule_totals(rules: &RuleSet, digests: &[FileDigest]) {
+    for (k, rule) in rules.iter().enumerate() {
+        let total: usize = digests
+            .iter()
+            .map(|d| match &d.measures()[k] {
+                Measure::Hits(hits) => hits.len(),
+                Measure::Units(values) => values.iter().sum(),
+            })
+            .sum();
+        eprintln!("  {:<24} {total}", rule.name());
+    }
+}
+
 fn main() {
     // `cargo bench` passes `--bench`; anything else, such as a filter, is ignored.
     let root = bench::rust_corpus();
@@ -109,16 +115,7 @@ fn main() {
         rules.len(),
         rayon::current_num_threads()
     );
-    for (k, rule) in rules.iter().enumerate() {
-        let total: usize = digests
-            .iter()
-            .map(|d| match &d.measures()[k] {
-                Measure::Hits(hits) => hits.len(),
-                Measure::Units(values) => values.iter().sum(),
-            })
-            .sum();
-        eprintln!("  {:<24} {total}", rule.name());
-    }
+    print_rule_totals(&rules, &digests);
     let single = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build()
@@ -142,6 +139,11 @@ fn main() {
             }
         })
     });
+    print_timings(one, many, measure);
+}
+
+/// The fastest whole stage on one thread and on the pool, and the rules alone on one thread.
+fn print_timings(one: Duration, many: Duration, measure: Duration) {
     eprintln!(
         "  stage, 1 thread   {:>9.3} s\n  stage, {} threads {:>9.3} s\n  rules, 1 thread   {:>9.3} s",
         one.as_secs_f64(),

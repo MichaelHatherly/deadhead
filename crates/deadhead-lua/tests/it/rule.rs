@@ -14,19 +14,14 @@ use deadhead_grammars::Registry;
 use deadhead_lua::{LuaHost, LuaRule, Trust, TrustStore};
 use tempfile::TempDir;
 
+use crate::support::{self, assert_contains};
+
 const SRC: &str = "x = 1\n# BUG here\nfunction f(a)\n    a + 1\nend\ng(b) = b\n";
 
 fn spec(name: &str, kind: RuleKind, scope: UnitScope, source: &str) -> ScriptSpec {
     ScriptSpec {
-        name: name.to_owned(),
-        kind,
         scope,
-        stage: ScriptStage::File,
-        path: PathBuf::from(format!("lint/{name}.lua")),
-        hash: blake3::hash(source.as_bytes()),
-        source: source.into(),
-        description: None,
-        origin: PathBuf::from(".deadhead.toml"),
+        ..support::spec(name, kind, ScriptStage::File, source)
     }
 }
 
@@ -172,12 +167,6 @@ fn a_rule_reports_its_scripts_content_hash() {
     assert_eq!(rule.name(), "empty");
 }
 
-fn assert_names(message: &str, parts: &[&str]) {
-    for part in parts {
-        assert!(message.contains(part), "{part:?} missing from {message}");
-    }
-}
-
 // A script that cannot become a rule fails when loaded, before any file, naming the rule
 // and the script.
 #[test]
@@ -197,7 +186,7 @@ fn a_broken_script_fails_to_load() {
     for (source, needle) in cases {
         let err = LuaRule::load(&spec("broken", FLAG, UnitScope::Any, source)).unwrap_err();
         assert!(matches!(err, RuleError::Script { .. }), "{err}");
-        assert_names(&err.to_string(), &["`broken`", "lint/broken.lua", needle]);
+        assert_contains(&err.to_string(), &["`broken`", "lint/broken.lua", needle]);
     }
 }
 
@@ -220,7 +209,7 @@ fn a_script_failing_on_a_file_names_the_file_the_rule_and_the_script() {
     for (kind, source, needle) in cases {
         let rule = load("bad", kind, UnitScope::Any, &source);
         let err = measure(rule).unwrap_err().to_string();
-        assert_names(&err, &["src/m.jl", "`bad`", "lint/bad.lua", needle]);
+        assert_contains(&err, &["src/m.jl", "`bad`", "lint/bad.lua", needle]);
     }
 }
 
