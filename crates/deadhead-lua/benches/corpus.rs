@@ -17,6 +17,7 @@ use deadhead_core::{
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::{LuaHost, Script, call_corpus};
+use deadhead_testkit::bench;
 use rayon::prelude::*;
 
 const WALK: &str = r"
@@ -59,13 +60,6 @@ fn rust_edges(cx: &CorpusCx<'_>) -> f64 {
         .chain(&graph.within_edges)
         .map(|(&(a, b), &w)| a as f64 + (b as f64 + w))
         .sum()
-}
-
-fn corpus_root() -> PathBuf {
-    std::env::var_os("DEADHEAD_BENCH_CORPUS").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../deadhead-core/src"),
-        PathBuf::from,
-    )
 }
 
 fn files_under(root: &Path, registry: &Registry) -> Vec<PathBuf> {
@@ -111,7 +105,7 @@ fn digests(registry: &Registry, paths: &[PathBuf]) -> Vec<FileDigest> {
 
 fn edges(c: &mut Criterion) {
     let registry = Registry::new();
-    let root = corpus_root();
+    let root = bench::rust_corpus();
     let files = digests(&registry, &files_under(&root, &registry));
     let config = Config::default();
     let rules = builtin_rules(&LuaHost::default()).unwrap();

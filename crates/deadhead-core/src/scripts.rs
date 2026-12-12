@@ -381,25 +381,7 @@ fn hosted<T>(
             continue;
         }
         let Some(host) = host else {
-            let (name, script) = (spec.name.clone(), spec.path.clone());
-            let message = "this scan was given no script host to run it".to_owned();
-            return Err(match stage {
-                ScriptStage::File => RuleError::Script {
-                    rule: name,
-                    script,
-                    message,
-                },
-                ScriptStage::Corpus => RuleError::Pass {
-                    pass: name,
-                    script,
-                    message,
-                },
-                ScriptStage::Predicate => RuleError::Predicate {
-                    predicate: spec.predicate_name(),
-                    script,
-                    message,
-                },
-            });
+            return Err(no_host(spec));
         };
         let mut spec = spec.clone();
         if let (RuleKind::Scalar { .. }, Some(&band)) = (spec.kind, config.bands().get(&spec.name))
@@ -424,6 +406,29 @@ fn hosted<T>(
         }
     }
     Ok(loaded)
+}
+
+/// The error a scan with no script host to run `spec` fails with, worded for its stage.
+fn no_host(spec: &ScriptSpec) -> RuleError {
+    let (name, script) = (spec.name.clone(), spec.path.clone());
+    let message = "this scan was given no script host to run it".to_owned();
+    match spec.stage {
+        ScriptStage::File => RuleError::Script {
+            rule: name,
+            script,
+            message,
+        },
+        ScriptStage::Corpus => RuleError::Pass {
+            pass: name,
+            script,
+            message,
+        },
+        ScriptStage::Predicate => RuleError::Predicate {
+            predicate: spec.predicate_name(),
+            script,
+            message,
+        },
+    }
 }
 
 /// The names of the corpus passes `config` declares and `[rules]` leaves on, run or

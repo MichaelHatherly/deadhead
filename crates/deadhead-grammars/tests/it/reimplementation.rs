@@ -3,6 +3,7 @@
 //! `test/clones.jl`.
 
 use deadhead_lua::LuaHost;
+use deadhead_testkit::write;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
@@ -58,6 +59,7 @@ fn set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
+// deadhead-ignore: duplicate -- a one-line field projection, as its twin is over an unrelated type
 fn units_named(f: &Finding) -> BTreeSet<String> {
     f.locations.iter().map(|l| l.unit.clone()).collect()
 }
@@ -398,11 +400,6 @@ end
         cluster_reimplementations(&pooled, 5, 0.1, &[]),
         [] as [deadhead_core::Finding; 0]
     );
-}
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 fn twins(dir: &Path) {

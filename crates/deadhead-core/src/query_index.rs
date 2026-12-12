@@ -128,8 +128,8 @@ concept_names! {
     // A callable's defining name, captured only where the first `@name` would mislabel it,
     // such as the final component of a qualified method `Module.method`.
     DefName => "def_name",
-    // Signature-level initialization doing a constructor's work, so an empty body with one
-    // is not empty: a PHP promoted parameter, a C++ member-initializer list.
+    // Work a callable does in its signature, so an empty body with one is not empty: a PHP
+    // promoted parameter, a C++ member-initializer list, a bound on an argument-free Rust fn.
     Init => "init",
     // A callable whose construct delimits its body, so an absent block is an empty
     // implementation rather than a declaration.

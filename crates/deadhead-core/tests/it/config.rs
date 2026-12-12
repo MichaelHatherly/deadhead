@@ -13,14 +13,10 @@ use deadhead_core::{
     resolve_profiles, resolve_rules, script_predicates, script_rules, xdg_config_path,
 };
 use deadhead_lua::LuaHost;
+use deadhead_testkit::write;
 use support::grammars::TestGrammars;
 use support::indexed::{julia, padding};
 use support::pipeline::analyze;
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
 
 /// The config one file yields over the built-in defaults, no other layer read.
 fn load(dir: &Path, text: &str) -> Loaded {
@@ -37,6 +33,7 @@ fn load_error(text: &str) -> String {
     Config::load(&[f]).unwrap_err().to_string()
 }
 
+// deadhead-ignore: duplicate -- a one-line field projection, as its twin is over an unrelated type
 fn warned(loaded: &Loaded) -> Vec<String> {
     loaded.warnings.iter().map(|w| w.name.clone()).collect()
 }

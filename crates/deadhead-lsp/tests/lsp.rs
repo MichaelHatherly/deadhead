@@ -78,9 +78,7 @@ impl World {
     }
 
     fn write(&self, rel: &str, text: &str) {
-        let path = self.path(rel);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
+        deadhead_testkit::write(&self.path(rel), text);
     }
 
     fn env(&self) -> Environment {

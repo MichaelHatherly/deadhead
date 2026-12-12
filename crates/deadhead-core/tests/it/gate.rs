@@ -8,20 +8,10 @@ use deadhead_core::{
     Location, OptedInScript, Overrides, SkipReason, SkippedFile, SkippedScript, analyze, errors,
     floor_keys, high_floor, ratchet,
 };
-use deadhead_lua::LuaHost;
+use deadhead_testkit::scan::request;
 use support::grammars::TestGrammars;
 use support::indexed::padding;
 use tempfile::TempDir;
-
-fn request(roots: &[&Path]) -> AnalyzeRequest<'static> {
-    AnalyzeRequest {
-        config: ConfigChoice::Given(Config::default()),
-        ..AnalyzeRequest {
-            scripts: Some(LuaHost::builtin()),
-            ..AnalyzeRequest::new(roots.iter().map(|r| r.to_path_buf()).collect())
-        }
-    }
-}
 
 /// A finding's metric, value and sorted `(file, line, unit)` sites.
 type Key = (String, Option<i64>, Vec<(String, usize, String)>);

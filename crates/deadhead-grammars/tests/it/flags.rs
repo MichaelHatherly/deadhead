@@ -1,9 +1,8 @@
-use crate::support::bundled;
 use crate::support::indexer;
 
-use bundled::bundled;
 use deadhead_core::{ConceptName, FileView, GrammarSource, NodeId, broad_catches};
 use deadhead_grammars::Registry;
+use deadhead_testkit::scan::bundled;
 use indexer::Indexer;
 
 type Flag = fn(&FileView<'_>) -> Vec<NodeId>;
@@ -616,7 +615,12 @@ fn empty_body_across_languages() {
                 "class A {\n  constructor(\n    protected readonly a: A,\n    protected readonly b: B,\n  ) {}\n}\n",
                 0,
             ),
+            // Bounds on a function taking no arguments are a compile-time assertion.
+            ("rust", "fn assert_send_sync<T: Send + Sync>() {}\n", 0),
+            ("rust", "fn assert_send<T>() where T: Send {}\n", 0),
             // A present but genuinely empty body is still flagged.
+            ("rust", "fn f<T>() {}\n", 1),
+            ("rust", "fn f<T: Debug>(x: T) {}\n", 1),
             ("ruby", "def f\nend\n", 1),
             ("cpp", "struct S { void m() {} };\n", 1),
             ("go", "func (s *T) Record() {}\n", 1),

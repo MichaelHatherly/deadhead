@@ -39,6 +39,18 @@
 (function_item parameters: (parameters (_) @_previous . (parameter pattern: (identifier) @parameter_name))
   (#not-match? @_previous "^#\\[\\s*(allow|expect)\\s*\\([^\\]]*unused"))
 
+; A function taking no arguments does its work in its bounds, which the compiler checks at
+; each call: `fn assert_send_sync<T: Send + Sync>() {}` asserts a property of a type, so
+; its empty body is not an empty implementation.
+(function_item
+  type_parameters: (type_parameters (type_parameter bounds: (trait_bounds) @init))
+  parameters: (parameters) @_parameters
+  (#match? @_parameters "^\\(\\s*\\)$"))
+(function_item
+  parameters: (parameters) @_parameters
+  (where_clause) @init
+  (#match? @_parameters "^\\(\\s*\\)$"))
+
 (block) @body
 ; A block's label and attributes annotate it and its statements; they run nothing.
 (block [(label) (attribute_item) (inner_attribute_item)] @trivial_body)

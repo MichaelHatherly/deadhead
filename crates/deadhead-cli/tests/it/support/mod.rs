@@ -116,22 +116,7 @@ pub fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
-/// A module exporting `run`, which calls each of `calls`, around `defs`.
-pub fn modsrc(calls: &[&str], defs: &str) -> String {
-    format!(
-        "module M\nexport run\nrun() = ({})\n{defs}\nend\n",
-        calls.join("; ")
-    )
-}
-
-/// A function nesting six `if` blocks, so its nesting depth trips the high band.
-pub fn deepfn(name: &str) -> String {
-    let mut body = format!("return {name}0");
-    for i in (1..=6).rev() {
-        body = format!("if {name}0 > {i}\n{body}\nend");
-    }
-    format!("function {name}({name}0)\n{body}\nend\n")
-}
+pub use deadhead_testkit::julia::{deepfn, modsrc};
 
 /// A module of `n` small functions holding one to three decisions each, all called from
 /// `run`, so a scan holds enough per-unit readings to rank, spread out rather than tied at

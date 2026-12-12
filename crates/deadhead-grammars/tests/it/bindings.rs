@@ -3,20 +3,12 @@ use crate::support::indexer;
 
 use deadhead_core::{FlatTree, GrammarSource, LanguageProfile, NodeId, QueryIndex, ScopesQuery};
 use deadhead_grammars::Registry;
+use deadhead_testkit::tree::{Site, site};
 use indexer::Indexer;
 use support::fixtures;
 
-type Site = (String, usize);
-
 fn index(profile: &LanguageProfile, source: &str) -> (FlatTree, QueryIndex) {
     Indexer::new(profile).index(source)
-}
-
-fn site(flat: &FlatTree, n: NodeId, source: &str) -> Site {
-    (
-        flat.text(n, source).trim().to_owned(),
-        flat.start_point(n).row + 1,
-    )
 }
 
 fn pairs(flat: &FlatTree, pairs: &[(NodeId, NodeId)], source: &str) -> Vec<(Site, Site)> {

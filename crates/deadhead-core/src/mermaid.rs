@@ -191,7 +191,9 @@ fn draw(
         GraphKind::Coupling => mermaid_coupling(&cx, granularity, focus, context),
         GraphKind::Reachability => mermaid_reachability(&cx, granularity, focus, context),
         GraphKind::Clones => mermaid_clones(&cx, granularity),
-        GraphKind::Change { base } => mermaid_change(scan, head, base, granularity, grammars)?,
+        GraphKind::Change { base } => {
+            change_base(scan, head, base, grammars)?.draw(granularity, &head.files)
+        }
     })
 }
 
@@ -386,20 +388,6 @@ fn class_files<'a>(
     }
 }
 
-/// Classes each kept file that carries no finding as context. A no-op unless focusing.
-fn file_context(
-    out: &mut String,
-    fids: &BTreeMap<String, String>,
-    keep: &BTreeSet<String>,
-    flagged: &BTreeSet<String>,
-    focus: Focus,
-) {
-    if focus != Focus::Findings {
-        return;
-    }
-    class_files(out, fids, keep.difference(flagged), "context");
-}
-
 /// The undirected adjacency of directed edge pairs, self-loops dropped.
 fn undirected<T: Ord + Clone>(pairs: impl IntoIterator<Item = (T, T)>) -> BTreeMap<T, Vec<T>> {
     let mut adj: BTreeMap<T, Vec<T>> = BTreeMap::new();
@@ -422,17 +410,56 @@ fn neighbourhood<T: Ord + Clone>(
     let mut keep = flagged.clone();
     let mut frontier: Vec<T> = flagged.iter().cloned().collect();
     for _ in 0..hops {
-        let mut next = Vec::new();
-        for n in &frontier {
-            for m in adj.get(n).into_iter().flatten() {
-                if keep.insert(m.clone()) {
-                    next.push(m.clone());
-                }
-            }
-        }
-        frontier = next;
+        frontier = frontier
+            .iter()
+            .flat_map(|n| adj.get(n).into_iter().flatten())
+            .filter(|&m| keep.insert(m.clone()))
+            .cloned()
+            .collect();
     }
     keep
+}
+
+/// How much of a view's graph a diagram keeps: the focus, resolved for the view's
+/// granularity, and the hops of context kept around a finding.
+#[derive(Clone, Copy)]
+struct Lens {
+    focus: Focus,
+    context: usize,
+}
+
+impl Lens {
+    fn focused(self) -> bool {
+        self.focus == Focus::Findings
+    }
+
+    /// The nodes a diagram draws: under a findings focus, `flagged` grown by the context
+    /// hops over the undirected edge `pairs`, and otherwise `all`.
+    fn keep<T: Ord + Clone>(
+        self,
+        flagged: &BTreeSet<T>,
+        pairs: impl IntoIterator<Item = (T, T)>,
+        all: impl FnOnce() -> BTreeSet<T>,
+    ) -> BTreeSet<T> {
+        if self.focused() {
+            neighbourhood(flagged, &undirected(pairs), self.context)
+        } else {
+            all()
+        }
+    }
+
+    /// Classes each kept file that carries no finding as context. A no-op unless focusing.
+    fn file_context(
+        self,
+        out: &mut String,
+        fids: &BTreeMap<String, String>,
+        keep: &BTreeSet<String>,
+        flagged: &BTreeSet<String>,
+    ) {
+        if self.focused() {
+            class_files(out, fids, keep.difference(flagged), "context");
+        }
+    }
 }
 
 /// A weight rounded to one decimal, as a float always prints: `1.0`, `0.3`.
@@ -455,12 +482,15 @@ pub fn mermaid_coupling(
     focus: Focus,
     context: usize,
 ) -> String {
-    let focus = focus.resolve(granularity);
-    let mut out = view_header(&COUPLING_CLASSES, focus);
+    let lens = Lens {
+        focus: focus.resolve(granularity),
+        context,
+    };
+    let mut out = view_header(&COUPLING_CLASSES, lens.focus);
     let paths = file_paths(cx.files);
     match granularity {
-        Granularity::Unit => coupling_unit(&mut out, cx, &paths, focus, context),
-        Granularity::File => coupling_file(&mut out, cx, &paths, focus, context),
+        Granularity::Unit => coupling_unit(&mut out, cx, &paths, lens),
+        Granularity::File => coupling_file(&mut out, cx, &paths, lens),
     }
     out
 }
@@ -547,26 +577,14 @@ impl UnitFlags {
     }
 }
 
-fn coupling_unit(
-    out: &mut String,
-    cx: &CorpusCx<'_>,
-    paths: &[String],
-    focus: Focus,
-    context: usize,
-) {
+fn coupling_unit(out: &mut String, cx: &CorpusCx<'_>, paths: &[String], lens: Lens) {
     let graph = cx.unit_graph();
     let comm = cx.communities();
     let plur = community_plurality(graph, comm, |u| paths[u.file].as_str());
     let flags = UnitFlags::new(cx, paths);
-    let keep: BTreeSet<usize> = if focus == Focus::Findings {
-        neighbourhood(
-            &flags.seed(),
-            &undirected(graph.edges.keys().copied()),
-            context,
-        )
-    } else {
+    let keep = lens.keep(&flags.seed(), graph.edges.keys().copied(), || {
         (0..graph.units.len()).collect()
-    };
+    });
     let rows = keep
         .iter()
         .map(|&i| {
@@ -585,34 +603,18 @@ fn coupling_unit(
             let _ = writeln!(out, "  u{} -->|{}| u{}", a + 1, decimal(w), b + 1);
         }
     }
-    flags.overlay(out, &keep, focus);
+    flags.overlay(out, &keep, lens.focus);
 }
 
-fn coupling_file(
-    out: &mut String,
-    cx: &CorpusCx<'_>,
-    paths: &[String],
-    focus: Focus,
-    context: usize,
-) {
+fn coupling_file(out: &mut String, cx: &CorpusCx<'_>, paths: &[String], lens: Lens) {
     let graph = cx.unit_graph();
     let comm = cx.communities();
     let plur = community_plurality(graph, comm, |u| paths[u.file].as_str());
     let fids = file_ids(graph.units.iter().map(|u| paths[u.file].as_str()));
-    let mut agg: BTreeMap<(&str, &str), f64> = BTreeMap::new();
-    for (&(a, b), &w) in &graph.edges {
-        let (fa, fb) = (graph.units[a].file, graph.units[b].file);
-        if fa != fb {
-            *agg.entry((&paths[fa], &paths[fb])).or_insert(0.0) += w;
-        }
-    }
+    let agg = file_edges(graph, paths);
     let sfiles = scattered_files(cx);
-    let keep: BTreeSet<String> = if focus == Focus::Findings {
-        let adj = undirected(agg.keys().map(|&(a, b)| (a.to_owned(), b.to_owned())));
-        neighbourhood(&sfiles, &adj, context)
-    } else {
-        fids.keys().cloned().collect()
-    };
+    let pairs = agg.keys().map(|&(a, b)| (a.to_owned(), b.to_owned()));
+    let keep = lens.keep(&sfiles, pairs, || fids.keys().cloned().collect());
     let mut by_comm: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
     for (file, c) in file_community(graph, comm, paths) {
         if keep.contains(file) {
@@ -641,7 +643,22 @@ fn coupling_file(
         }
     }
     class_files(out, &fids, &sfiles, "scattered");
-    file_context(out, &fids, &keep, &sfiles, focus);
+    lens.file_context(out, &fids, &keep, &sfiles);
+}
+
+/// The unit graph's cross-file reference weight summed per pair of file paths.
+fn file_edges<'p>(
+    graph: &crate::corpus_graph::CorpusGraph,
+    paths: &'p [String],
+) -> BTreeMap<(&'p str, &'p str), f64> {
+    let mut agg: BTreeMap<(&str, &str), f64> = BTreeMap::new();
+    for (&(a, b), &w) in &graph.edges {
+        let (fa, fb) = (graph.units[a].file, graph.units[b].file);
+        if fa != fb {
+            *agg.entry((&paths[fa], &paths[fb])).or_insert(0.0) += w;
+        }
+    }
+    agg
 }
 
 /// The plurality community of each file's units, ties to the lower label: the module the
@@ -675,8 +692,11 @@ pub fn mermaid_reachability(
     focus: Focus,
     context: usize,
 ) -> String {
-    let focus = focus.resolve(granularity);
-    let mut out = view_header(&REACH_CLASSES, focus);
+    let lens = Lens {
+        focus: focus.resolve(granularity),
+        context,
+    };
+    let mut out = view_header(&REACH_CLASSES, lens.focus);
     let table = cx.symbols();
     let (adj, roots) = reach_graph(
         cx.files,
@@ -694,8 +714,8 @@ pub fn mermaid_reachability(
         def_file: &def_file,
     };
     match granularity {
-        Granularity::Unit => reach_unit(&mut out, cx, &reach, focus, context),
-        Granularity::File => reach_file(&mut out, &reach, focus, context, cx.roots()),
+        Granularity::Unit => reach_unit(&mut out, cx, &reach, lens),
+        Granularity::File => reach_file(&mut out, &reach, lens, cx.roots()),
     }
     out
 }
@@ -718,20 +738,10 @@ impl Reach<'_> {
     }
 }
 
-fn reach_unit(
-    out: &mut String,
-    cx: &CorpusCx<'_>,
-    reach: &Reach<'_>,
-    focus: Focus,
-    context: usize,
-) {
+fn reach_unit(out: &mut String, cx: &CorpusCx<'_>, reach: &Reach<'_>, lens: Lens) {
     let table = cx.symbols();
     let dead: BTreeSet<usize> = (0..table.defs.len()).filter(|&i| !reach.seen[i]).collect();
-    let keep = if focus == Focus::Findings {
-        neighbourhood(&dead, &undirected(reach.pairs()), context)
-    } else {
-        (0..table.defs.len()).collect()
-    };
+    let keep = lens.keep(&dead, reach.pairs(), || (0..table.defs.len()).collect());
     let fids = file_ids(reach.def_file.iter().copied());
     let rows = keep
         .iter()
@@ -758,7 +768,7 @@ fn reach_unit(
             "dead"
         } else if reach.roots.contains(&i) {
             "root"
-        } else if focus == Focus::Findings {
+        } else if lens.focused() {
             "context"
         } else {
             continue;
@@ -767,13 +777,7 @@ fn reach_unit(
     }
 }
 
-fn reach_file(
-    out: &mut String,
-    reach: &Reach<'_>,
-    focus: Focus,
-    context: usize,
-    roots: &[PathBuf],
-) {
+fn reach_file(out: &mut String, reach: &Reach<'_>, lens: Lens, roots: &[PathBuf]) {
     let fids = file_ids(reach.def_file.iter().copied());
     let edges: BTreeSet<(String, String)> = reach
         .pairs()
@@ -793,11 +797,9 @@ fn reach_file(
         .filter(|f| !alive.contains(f.as_str()))
         .cloned()
         .collect();
-    let keep = if focus == Focus::Findings {
-        neighbourhood(&dead, &undirected(edges.iter().cloned()), context)
-    } else {
+    let keep = lens.keep(&dead, edges.iter().cloned(), || {
         fids.keys().cloned().collect()
-    };
+    });
     file_nodes(out, &fids, &keep, roots);
     for (a, b) in &edges {
         if keep.contains(a) && keep.contains(b) {
@@ -805,7 +807,7 @@ fn reach_file(
         }
     }
     class_files(out, &fids, &dead, "dead");
-    file_context(out, &fids, &keep, &dead, focus);
+    lens.file_context(out, &fids, &keep, &dead);
 }
 
 // --- clones ---------------------------------------------------------------------------
@@ -1046,18 +1048,36 @@ pub fn change_file(deltas: &[EdgeDelta], was: &BTreeMap<String, String>) -> Stri
     out
 }
 
-/// The change view over the scan's roots: the graph at `base` against the graph `head`
-/// digested. The base revision is read with the head's resolved config and pattern
-/// directories, so the two sides differ only in their source.
-fn mermaid_change(
-    scan: &AnalyzeRequest<'_>,
+/// The base side of the change view: the scan's roots checked out at the base revision,
+/// their digests, none when the checkout holds no file, and the repository root the head's
+/// paths are keyed against.
+struct ChangeBase<'r> {
+    root: &'r Path,
+    checkout: BaseCorpus,
+    prior: Option<Digested>,
+}
+
+impl ChangeBase<'_> {
+    /// The change view of the graph `head` digested against the graph at the base.
+    fn draw(&self, granularity: Granularity, head: &[FileDigest]) -> String {
+        let prior = self.prior.as_ref().map_or(&[][..], |d| d.files.as_slice());
+        match granularity {
+            Granularity::File => file_change(prior, &self.checkout, head, self.root),
+            Granularity::Unit => unit_change(prior, &self.checkout, head, self.root),
+        }
+    }
+}
+
+/// The change view's base side over the scan's roots at `base`. The base revision is read
+/// with the head's resolved config and pattern directories, so the two sides differ only
+/// in their source.
+fn change_base<'r>(
+    scan: &AnalyzeRequest<'r>,
     head: &Digested,
     base: &str,
-    granularity: Granularity,
     grammars: &impl GrammarSource,
-) -> Result<String, AnalyzeError> {
+) -> Result<ChangeBase<'r>, AnalyzeError> {
     let repo = scan.repository.ok_or(AnalyzeError::NoRepository("base"))?;
-    let root = repo.toplevel();
     let checkout = repo.base_corpus(base, &scan.roots, "base")?;
     let prior = if checkout.paths().is_empty() {
         None
@@ -1073,10 +1093,10 @@ fn mermaid_change(
         };
         Some(digest_corpus(&at_base, grammars)?)
     };
-    let prior_files = prior.as_ref().map_or(&[][..], |d| d.files.as_slice());
-    Ok(match granularity {
-        Granularity::File => file_change(prior_files, &checkout, &head.files, root),
-        Granularity::Unit => unit_change(prior_files, &checkout, &head.files, root),
+    Ok(ChangeBase {
+        root: repo.toplevel(),
+        checkout,
+        prior,
     })
 }
 

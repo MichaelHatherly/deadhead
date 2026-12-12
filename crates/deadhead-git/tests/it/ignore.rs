@@ -3,7 +3,6 @@
 use crate::support;
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use deadhead_core::{
@@ -13,12 +12,8 @@ use deadhead_core::{
 use deadhead_git::GitRepository;
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
+use deadhead_testkit::write;
 use support::repo::{commit_all, gitrepo};
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
 
 /// The files a walk of `root` collects, consulting the repository holding it.
 fn walk(root: &Path) -> Vec<String> {

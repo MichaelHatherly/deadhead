@@ -88,19 +88,44 @@ pub fn reach_graph(
     linkage_of: &ResolvedLinkage,
     entry_points: &[String],
 ) -> (Vec<Vec<usize>>, Vec<usize>) {
-    let named: BTreeSet<&str> = entry_points.iter().map(String::as_str).collect();
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); table.defs.len()];
     let mut roots: Vec<usize> = plausible_overrides(table).collect();
-
-    // Per file, the extent of each definition, each definition by its name node, and the
-    // definitions sharing a name. Reaching one same-file same-name definition reaches all:
-    // name resolution cannot tell a type from its constructor or a method from its overload.
+    roots.extend(declared_roots(files, table, linkage_of, entry_points));
+    let classes = NameClasses::new(table, linkage_of);
     let extents = table.def_spans(files);
-    let mut byid: HashMap<(usize, NodeId), usize> = HashMap::new();
-    let mut name_class: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
+    let mut attribute =
+        |fi: usize, at: &Range<usize>, targets: &[usize]| match enclosing_def(&extents[fi], at) {
+            Some(src) => adj[src].extend(targets),
+            None => roots.extend(targets),
+        };
+    for (fi, f) in files.iter().enumerate() {
+        let flat = f.tree();
+        for &(r, d) in f.index().bindings() {
+            if let Some(targets) = classes.targets(fi, d) {
+                attribute(fi, &flat.byte_range(r), targets);
+            }
+        }
+    }
+    for reference in &linkage_of.references {
+        let at = files[reference.file]
+            .tree()
+            .byte_range(reference.reference.id);
+        attribute(reference.file, &at, &reference.candidates);
+    }
+    (adj, roots)
+}
+
+/// The definitions reachable from outside the corpus, in definition order: the
+/// declared-public ones, the external roots, and every one named in `entry_points`.
+fn declared_roots(
+    files: &[FileDigest],
+    table: &SymbolTable,
+    linkage_of: &ResolvedLinkage,
+    entry_points: &[String],
+) -> Vec<usize> {
+    let named: BTreeSet<&str> = entry_points.iter().map(String::as_str).collect();
+    let mut roots = Vec::new();
     for (i, d) in table.defs.iter().enumerate() {
-        byid.insert((d.file, d.id), i);
-        name_class.entry((d.file, &d.name)).or_default().push(i);
         let file = &files[d.file];
         let public =
             linkage(file.language()).is_none_or(|l| (l.is_public)(d, &linkage_of.surface[d.file]));
@@ -108,38 +133,46 @@ pub fn reach_graph(
             roots.push(i);
         }
     }
-    // A function's methods can sit in several files of one namespace, so a name class also
-    // holds the same-name definitions its file sees across the boundary.
-    for ((file, name), class) in &mut name_class {
-        if let Some(seen) = linkage_of.visible[*file].get(*name) {
-            class.extend(seen);
-        }
-    }
+    roots
+}
 
-    for (fi, f) in files.iter().enumerate() {
-        let flat = f.tree();
-        for &(r, d) in f.index().bindings() {
-            let Some(&target) = byid.get(&(fi, d)) else {
-                continue;
-            };
-            let targets = &name_class[&(fi, table.defs[target].name.as_str())];
-            match enclosing_def(&extents[fi], &flat.byte_range(r)) {
-                Some(src) => adj[src].extend(targets),
-                None => roots.extend(targets),
+/// Each definition by its file and name node, and per file and name the definitions a
+/// reference to that name reaches. Reaching one same-file same-name definition reaches all:
+/// name resolution cannot tell a type from its constructor or a method from its overload.
+struct NameClasses<'t> {
+    table: &'t SymbolTable,
+    by_id: HashMap<(usize, NodeId), usize>,
+    classes: HashMap<(usize, &'t str), Vec<usize>>,
+}
+
+impl<'t> NameClasses<'t> {
+    fn new(table: &'t SymbolTable, linkage_of: &ResolvedLinkage) -> Self {
+        let mut by_id: HashMap<(usize, NodeId), usize> = HashMap::new();
+        let mut classes: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
+        for (i, d) in table.defs.iter().enumerate() {
+            by_id.insert((d.file, d.id), i);
+            classes.entry((d.file, &d.name)).or_default().push(i);
+        }
+        // A function's methods can sit in several files of one namespace, so a name class
+        // also holds the same-name definitions its file sees across the boundary.
+        for ((file, name), class) in &mut classes {
+            if let Some(seen) = linkage_of.visible[*file].get(*name) {
+                class.extend(seen);
             }
         }
-    }
-
-    for reference in &linkage_of.references {
-        let at = files[reference.file]
-            .tree()
-            .byte_range(reference.reference.id);
-        match enclosing_def(&extents[reference.file], &at) {
-            Some(src) => adj[src].extend(&reference.candidates),
-            None => roots.extend(&reference.candidates),
+        Self {
+            table,
+            by_id,
+            classes,
         }
     }
-    (adj, roots)
+
+    /// The definitions a binding to name node `d` of file `fi` reaches, `None` when `d`
+    /// names no corpus definition.
+    fn targets(&self, fi: usize, d: NodeId) -> Option<&[usize]> {
+        let &target = self.by_id.get(&(fi, d))?;
+        Some(&self.classes[&(fi, self.table.defs[target].name.as_str())])
+    }
 }
 
 /// The definitions reachable from `roots` over `adj`. A node with an empty adjacency is a

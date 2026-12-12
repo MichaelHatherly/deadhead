@@ -15,6 +15,7 @@ use deadhead_core::{
 use deadhead_git::GitRepository;
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
+use deadhead_testkit::julia::{chain, deepfn, modsrc};
 use support::repo::{commit_all, gitrepo};
 
 fn request<'a>(root: &Path, repo: &'a GitRepository) -> AnalyzeRequest<'a> {
@@ -31,23 +32,6 @@ fn request<'a>(root: &Path, repo: &'a GitRepository) -> AnalyzeRequest<'a> {
 fn gate(src: &Path, since: Option<&str>) -> Result<Findings, AnalyzeError> {
     let repo = GitRepository::discover(src).unwrap();
     errors(&request(src, &repo), &Registry::new(), since).map(|a| a.findings)
-}
-
-/// A module exporting `run`, which calls each of `calls`, around `defs`.
-fn modsrc(calls: &[&str], defs: &str) -> String {
-    format!(
-        "module M\nexport run\nrun() = ({})\n{defs}\nend\n",
-        calls.join("; ")
-    )
-}
-
-/// A function nesting six `if` blocks, so its nesting depth trips the high band.
-fn deepfn(name: &str) -> String {
-    let mut body = format!("return {name}0");
-    for i in (1..=6).rev() {
-        body = format!("if {name}0 > {i}\n{body}\nend");
-    }
-    format!("function {name}({name}0)\n{body}\nend\n")
 }
 
 /// A function with `n` empty `catch` blocks, so `n` empty-catch flags.
@@ -429,16 +413,6 @@ fn the_ratchet_keeps_a_hubs_identity_when_its_audiences_change() {
     fs::write(src.join("x1.jl"), "x1a(x) = ha(x) + hb(x) + hc(x)\n").unwrap();
     assert_eq!(hubs(None), 1);
     assert_eq!(hubs(Some("HEAD")), 0);
-}
-
-/// A function whose body is `n` chained assignments; two with different names are clones.
-fn chain(name: &str, n: usize) -> String {
-    let mut s = format!("function {name}({name}0)\n");
-    for i in 1..=n {
-        let _ = writeln!(s, "    {name}{i} = {name}{} + {i}", i - 1);
-    }
-    let _ = write!(s, "    return {name}{n}\nend\n");
-    s
 }
 
 // Editing one copy breaks the clone and introduces nothing; a third copy grows the pair

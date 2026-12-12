@@ -1,7 +1,8 @@
 use crate::support::indexed::{Indexed, julia, python};
 use std::collections::{BTreeMap, BTreeSet};
 
-use deadhead_core::{COHESION_UBIQUITY, binding_groups, binding_reference_edges, callees_by_unit};
+use deadhead_core::{COHESION_UBIQUITY, binding_reference_edges, callees_by_unit};
+use deadhead_testkit::tree::callable_components;
 
 impl Indexed {
     fn name(&self, u: usize) -> String {
@@ -19,27 +20,10 @@ impl Indexed {
     /// The callables grouped into the components `binding_groups` joins them into, by
     /// name, each component sorted and the components ordered by their first member.
     fn components(&self, ubiquity: f64) -> Vec<Vec<String>> {
-        let v = self.view();
-        let units = self.index.units();
-        let mut root: Vec<usize> = (0..units.len()).collect();
-        for group in binding_groups(&v, ubiquity) {
-            let members: Vec<_> = group
-                .into_iter()
-                .filter(|&u| v.is_callable(&units[u]))
-                .collect();
-            for w in members.windows(2) {
-                let (a, b) = (find(&root, w[0]), find(&root, w[1]));
-                root[a.max(b)] = a.min(b);
-            }
-        }
-        let mut out: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-        for (u, unit) in units.iter().enumerate() {
-            if v.is_callable(unit) {
-                let r = find(&root, u);
-                out.entry(r).or_default().push(self.name(u));
-            }
-        }
-        out.into_values().collect()
+        callable_components(&self.view(), ubiquity)
+            .into_iter()
+            .map(|group| group.into_iter().map(|u| self.name(u)).collect())
+            .collect()
     }
 
     fn cohesive(&self) -> bool {
@@ -213,12 +197,4 @@ fn callees_by_unit_python() {
         fan_out(&python("def f(x, y):\n    x.push(1)\n    y.push(2)\n")),
         1
     );
-}
-
-/// The union-find root of `x`.
-fn find(root: &[usize], mut x: usize) -> usize {
-    while root[x] != x {
-        x = root[x];
-    }
-    x
 }

@@ -18,13 +18,15 @@ use std::sync::{Arc, LazyLock};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tree_sitter::{
-    CaptureQuantifier, Language, Query, QueryCursor, QueryErrorKind, QueryMatch, StreamingIterator,
-    Tree,
+    CaptureQuantifier, Language, Query, QueryCursor, QueryError, QueryErrorKind, QueryMatch,
+    StreamingIterator, Tree,
 };
 
 use crate::config::{BandPair, Config, ConfigError, ConfigSources, repo_config_dir};
 use crate::flat_tree::{FlatTree, NodeId};
-use crate::fragments::{check_fragment_names, collect_fragments, expand_fragments, line_at_offset};
+use crate::fragments::{
+    ExpandedQuery, check_fragment_names, collect_fragments, expand_fragments, line_at_offset,
+};
 use crate::predicates::{
     FileRun, PredicateError, PredicateRegistry, TreePredicates, compile_query, next_run,
 };
@@ -182,22 +184,8 @@ pub fn compile_pattern_query(
     check_fragment_names(&collect_fragments(source, path)?, specs, path)?;
     let expanded = expand_fragments(source, path)?;
     check_predicates(expanded.text(), path, registry)?;
-    let (query, any_text) = compile_query(language, expanded.text()).map_err(|e| {
-        let site = match e.kind {
-            QueryErrorKind::Predicate => {
-                format!("line {} of {}: {}", e.row + 1, path.display(), e.message)
-            }
-            _ => expanded.error_site(e.offset, path),
-        };
-        let name = e.message.trim_matches('"');
-        let unknown = match e.kind {
-            QueryErrorKind::NodeType => format!(": the grammar has no node type `{name}`"),
-            QueryErrorKind::Field => format!(": the grammar has no field `{name}`"),
-            QueryErrorKind::Capture => format!(": the pattern has no capture `@{name}`"),
-            _ => String::new(),
-        };
-        ConfigError::new(format!("{} error at {site}{unknown}", error_kind(&e.kind)))
-    })?;
+    let (query, any_text) =
+        compile_query(language, expanded.text()).map_err(|e| query_error(&e, &expanded, path))?;
     let predicates = TreePredicates::new(&query, &any_text, registry)
         .map_err(|e| ConfigError::new(format!("{}: {e}", path.display())))?;
     let mut rules: Vec<String> = query
@@ -209,27 +197,10 @@ pub fn compile_pattern_query(
     rules.sort();
     rules.dedup();
     let declined = declined_rules(&query, &predicates);
-    let capture_roles = query
-        .capture_names()
-        .iter()
-        .map(|n| match capture_rule(n) {
-            None => CaptureRole::Helper,
-            Some((rule, negated)) => {
-                let i = rules
-                    .binary_search_by(|r| r.as_str().cmp(rule))
-                    .expect("every capture's rule was collected");
-                if negated {
-                    CaptureRole::Excluded(i)
-                } else {
-                    CaptureRole::Hit(i)
-                }
-            }
-        })
-        .collect();
     Ok(PatternQuery {
+        roles: capture_roles(&query, &rules),
         query,
         predicates,
-        roles: capture_roles,
         rules,
         shadowed: BTreeSet::new(),
         declined,
@@ -255,6 +226,47 @@ fn declined_rules(query: &Query, predicates: &TreePredicates) -> BTreeMap<String
         }
     }
     out
+}
+
+/// A query that failed to compile as a [`ConfigError`] naming where in the source at `path`
+/// it failed, through `expanded`'s fragments, and the name it did not know.
+fn query_error(e: &QueryError, expanded: &ExpandedQuery, path: &Path) -> ConfigError {
+    let site = match e.kind {
+        QueryErrorKind::Predicate => {
+            format!("line {} of {}: {}", e.row + 1, path.display(), e.message)
+        }
+        _ => expanded.error_site(e.offset, path),
+    };
+    let name = e.message.trim_matches('"');
+    let unknown = match e.kind {
+        QueryErrorKind::NodeType => format!(": the grammar has no node type `{name}`"),
+        QueryErrorKind::Field => format!(": the grammar has no field `{name}`"),
+        QueryErrorKind::Capture => format!(": the pattern has no capture `@{name}`"),
+        _ => String::new(),
+    };
+    ConfigError::new(format!("{} error at {site}{unknown}", error_kind(&e.kind)))
+}
+
+/// What each of `query`'s captures contributes, a rule's index into the sorted `rules`
+/// for a hit or an exclusion.
+fn capture_roles(query: &Query, rules: &[String]) -> Vec<CaptureRole> {
+    query
+        .capture_names()
+        .iter()
+        .map(|n| match capture_rule(n) {
+            None => CaptureRole::Helper,
+            Some((rule, negated)) => {
+                let i = rules
+                    .binary_search_by(|r| r.as_str().cmp(rule))
+                    .expect("every capture's rule was collected");
+                if negated {
+                    CaptureRole::Excluded(i)
+                } else {
+                    CaptureRole::Hit(i)
+                }
+            }
+        })
+        .collect()
 }
 
 fn error_kind(kind: &QueryErrorKind) -> &'static str {
@@ -445,7 +457,7 @@ pub fn index_patterns(
         let mut matches = cursor.matches(&pq.query, tree.root_node(), source.as_bytes());
         while let Some(m) = matches.next() {
             if pq.predicates.holds(m, flat, source, file)? {
-                bucket_captures(m, pq, &live, flat, &mut local);
+                pq.bucket_captures(m, &live, flat, &mut local);
             }
         }
         for ((rule, bucket), live) in pq.rules.iter().zip(local).zip(live) {
@@ -465,31 +477,33 @@ pub fn index_patterns(
     Ok(PatternIndex { buckets })
 }
 
-/// Files each of a match's captures into `local`, the bucket of the rule it names, as a hit
-/// or an exclusion. Helper captures and rules `live` leaves out file nothing.
-fn bucket_captures(
-    m: &QueryMatch<'_, '_>,
-    pq: &PatternQuery,
-    live: &[bool],
-    flat: &FlatTree,
-    local: &mut [PatternBucket],
-) {
-    for cap in m.captures() {
-        let (rule, excluded) = match pq.roles[cap.index as usize] {
-            CaptureRole::Helper => continue,
-            CaptureRole::Hit(r) => (r, false),
-            CaptureRole::Excluded(r) => (r, true),
-        };
-        if !live[rule] {
-            continue;
+impl PatternQuery {
+    /// Files each of a match's captures into `local`, the bucket of the rule it names, as a
+    /// hit or an exclusion. Helper captures and rules `live` leaves out file nothing.
+    fn bucket_captures(
+        &self,
+        m: &QueryMatch<'_, '_>,
+        live: &[bool],
+        flat: &FlatTree,
+        local: &mut [PatternBucket],
+    ) {
+        for cap in m.captures() {
+            let (rule, excluded) = match self.roles[cap.index as usize] {
+                CaptureRole::Helper => continue,
+                CaptureRole::Hit(r) => (r, false),
+                CaptureRole::Excluded(r) => (r, true),
+            };
+            if !live[rule] {
+                continue;
+            }
+            let bucket = &mut local[rule];
+            let nodes = if excluded {
+                &mut bucket.excluded
+            } else {
+                &mut bucket.hits
+            };
+            nodes.push(flat.id_of(cap.node));
         }
-        let bucket = &mut local[rule];
-        let nodes = if excluded {
-            &mut bucket.excluded
-        } else {
-            &mut bucket.hits
-        };
-        nodes.push(flat.id_of(cap.node));
     }
 }
 

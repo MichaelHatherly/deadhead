@@ -126,7 +126,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@try` | a try statement, for `npath` | all but bash, c, go, ruby, rust |
 | `@case` | a switch case, for `npath` | all but julia |
 | `@def_name` | a callable's own name where the first identifier is not it | all but bash, python, rust |
-| `@init` | initialisation in a signature, so a body holding nothing is not empty | only cpp, php, typescript |
+| `@init` | work done in a signature, such as initialisation or a bound the compiler checks, so a body holding nothing is not empty | only cpp, php, rust, typescript |
 | `@requires_body` | a callable whose syntax delimits its body, so an absent body is empty | only julia, ruby |
 | `@stub_body` | a body that only spells a declaration, Python's lone `...`, so the callable reads as bodyless | only python |
 | `@outer_name` | a name a statement declares bound outside its function, Python's `global` and `nonlocal`, so an assignment to it rebinds | only python |

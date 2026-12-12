@@ -8,12 +8,9 @@ use std::path::Path;
 use deadhead_core::{AnalyzeRequest, Config, ConfigChoice, Findings, analyze};
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
+use deadhead_testkit::julia::chain;
+use deadhead_testkit::write;
 use tempfile::TempDir;
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
 
 /// A module over files that each pass reads: a unit envious of another file, and a file
 /// whose units each lean toward a different one, and a
@@ -340,14 +337,6 @@ fn incoherent_package_is_deterministic_across_thread_counts() {
 /// directory, plus one longer chain copied across two directories that reference each
 /// other, so the ranking has a distance to decide rather than a constant to sort by.
 fn clone_corpus(dir: &Path) {
-    let chain = |name: &str, n: usize| {
-        let mut s = format!("function {name}({name}0)\n");
-        for i in 1..=n {
-            let _ = writeln!(s, "    {name}{i} = {name}{} + {i}", i - 1);
-        }
-        let _ = write!(s, "    return {name}{n}\nend\n");
-        s
-    };
     for i in 1..=24 {
         write(
             &dir.join(format!("f{i}.jl")),

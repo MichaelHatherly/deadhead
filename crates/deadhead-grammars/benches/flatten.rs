@@ -3,23 +3,18 @@
 //! bundled grammar claims.
 
 use std::hint::black_box;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use deadhead_core::{FlatTree, GrammarSource, LanguageProfile};
 use deadhead_grammars::Registry;
+use deadhead_testkit::bench;
+use deadhead_testkit::tree::flat_walk;
 use tree_sitter::{Parser, Tree};
 
 struct Source<'r> {
     profile: &'r LanguageProfile,
     text: String,
-}
-
-fn bench_dir() -> PathBuf {
-    std::env::var_os("DEADHEAD_BENCH_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus"),
-        PathBuf::from,
-    )
 }
 
 fn sources<'r>(registry: &'r Registry, root: &Path) -> Vec<Source<'r>> {
@@ -78,18 +73,9 @@ fn native_walk(tree: &Tree) -> usize {
     acc
 }
 
-fn flat_walk(flat: &FlatTree) -> usize {
-    flat.descendants(flat.root())
-        .map(|n| {
-            let bytes = flat.byte_range(n);
-            usize::from(flat.kind(n)) + usize::from(flat.is_named(n)) + bytes.end - bytes.start
-        })
-        .sum()
-}
-
 fn flatten(c: &mut Criterion) {
     let registry = Registry::new();
-    let dir = bench_dir();
+    let dir = bench::fixture_corpus();
     let sources = sources(&registry, &dir);
     let trees = parse_all(&sources);
     let flats: Vec<FlatTree> = trees.iter().map(FlatTree::from_tree).collect();

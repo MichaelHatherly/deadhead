@@ -1,15 +1,16 @@
 //! The `deadhead.tree` module read against the Rust flat tree it mirrors.
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 use deadhead_core::{
     CompiledLanguage, ConceptName, FileDigest, FileView, GrammarSource, LanguageProfile, NodeId,
-    digest_file, path_extension,
+    digest_file, first_seen_id,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::{LAYOUT_VERSION, LuaError, Script, call};
+use deadhead_testkit::fixtures::fixture_sources;
 use rayon::prelude::*;
 
 const WALK: &str = r#"
@@ -126,10 +127,6 @@ end
 return M
 "#;
 
-fn corpus_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../deadhead-grammars/tests/fixtures/corpus")
-}
-
 /// Every fixture of every bundled language, digested with no rules. A dialect shares its
 /// language's directory and reads only the files carrying one of its extensions.
 fn fixtures() -> Vec<FileDigest> {
@@ -141,24 +138,11 @@ fn fixtures() -> Vec<FileDigest> {
 
 /// The first `limit` of `profile`'s fixtures, sorted by path, digested with no rules.
 fn profile_fixtures(profile: &LanguageProfile, limit: usize) -> Vec<FileDigest> {
-    let Ok(entries) = std::fs::read_dir(corpus_dir().join(&*profile.name)) else {
-        return Vec::new();
-    };
-    let mut paths: Vec<_> = entries
-        .map(|e| e.unwrap().path())
-        .filter(|path| {
-            path_extension(path).is_some_and(|ext| profile.extensions.contains(&ext.into()))
-        })
-        .collect();
-    paths.sort();
-    paths.truncate(limit);
     let compiled = CompiledLanguage::new(profile.clone()).unwrap();
-    paths
+    fixture_sources(&profile.name, &profile.extensions)
         .iter()
-        .map(|path| {
-            let bytes = std::fs::read(path).unwrap();
-            digest_file(&compiled, &[], &[], path, &bytes, 0).unwrap()
-        })
+        .take(limit)
+        .map(|(path, bytes)| digest_file(&compiled, &[], &[], path, bytes, 0).unwrap())
         .collect()
 }
 
@@ -295,10 +279,7 @@ fn rust_names(view: &FileView<'_>) -> String {
     let text = |n: NodeId| view.flat.text(n, view.source).trim();
     let params = view.index[ConceptName::ParameterName].nodes();
     let mut ids: HashMap<&str, usize> = HashMap::new();
-    let mut intern = |name| {
-        let next = ids.len();
-        *ids.entry(name).or_insert(next)
-    };
+    let mut intern = |name| first_seen_id(&mut ids, name);
     let defs: Vec<_> = caps
         .definitions()
         .iter()

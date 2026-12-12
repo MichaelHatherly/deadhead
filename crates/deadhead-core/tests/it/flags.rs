@@ -1,6 +1,6 @@
 use crate::support::indexed::{Indexed, index, julia, python};
-use deadhead_core::{Band, FileView, Measure, NodeId, RuleCx, RuleKind, ScriptHost, broad_catches};
-use deadhead_lua::LuaHost;
+use deadhead_core::{FileView, NodeId, broad_catches};
+use deadhead_testkit::scan::bundled;
 
 type Flag = fn(&FileView<'_>) -> Vec<NodeId>;
 
@@ -34,18 +34,6 @@ fn stub_markers(view: &FileView<'_>) -> Vec<NodeId> {
 
 fn unreachable_statements(view: &FileView<'_>) -> Vec<NodeId> {
     bundled("unreachable_after_jump", view)
-}
-
-/// The nodes the flag bundled as the script `name` fires at.
-fn bundled(name: &str, view: &FileView<'_>) -> Vec<NodeId> {
-    let kind = RuleKind::Flag {
-        severity: Band::High,
-    };
-    let rule = LuaHost::builtin().bundled(name, kind).unwrap();
-    match rule.measure(&RuleCx::new(*view)).unwrap() {
-        Measure::Hits(hits) => hits,
-        Measure::Units(_) => panic!("{name} is a flag"),
-    }
 }
 
 fn empty_catches(view: &FileView<'_>) -> Vec<NodeId> {

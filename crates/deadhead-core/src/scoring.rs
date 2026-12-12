@@ -28,28 +28,56 @@ pub fn two_scores(
 /// absolute band alone, so a finding of that metric with no percentile was scored on a
 /// corpus that gave the pass fewer. `None` for a metric with no floor.
 pub fn rank_floor(metric: &str) -> Option<(usize, &'static str)> {
+    RANK_FLOORS
+        .iter()
+        .find(|(m, ..)| *m == metric)
+        .map(|&(_, floor, counted)| (floor, counted))
+}
+
+/// Each pass's metric, its rank floor, and what the floor counts.
+const RANK_FLOORS: &[(&str, usize, &str)] = {
     use crate::rules::relational as r;
-    let floor = match metric {
-        r::LOW_COHESION => (crate::cohesion::MIN_COHESION_FILES, "files"),
-        r::SCATTERED => (crate::scattered::MIN_SCATTERED_FILES, "files"),
-        r::SPLIT_AUDIENCE => (crate::split_audience::MIN_AUDIENCE_FILES, "files"),
-        r::HUB => (crate::hub::MIN_HUB_CORPUS_FILES, "files"),
-        r::MISPLACED => (crate::placement::MIN_MISPLACED_FILES, "units"),
-        r::DISTANT_DEFINITION => (
+    &[
+        (
+            r::LOW_COHESION,
+            crate::cohesion::MIN_COHESION_FILES,
+            "files",
+        ),
+        (r::SCATTERED, crate::scattered::MIN_SCATTERED_FILES, "files"),
+        (
+            r::SPLIT_AUDIENCE,
+            crate::split_audience::MIN_AUDIENCE_FILES,
+            "files",
+        ),
+        (r::HUB, crate::hub::MIN_HUB_CORPUS_FILES, "files"),
+        (r::MISPLACED, crate::placement::MIN_MISPLACED_FILES, "units"),
+        (
+            r::DISTANT_DEFINITION,
             crate::distant_definition::MIN_DISTANT_DEFINITION_DEFS,
             "definitions",
         ),
-        r::BACK_EDGE => (crate::back_edge::MIN_BACK_EDGE_PAIRS, "directory pairs"),
-        r::DEPENDENCY_CYCLE => (crate::dependency_cycle::MIN_CYCLE_COMPONENTS, "cycles"),
-        r::INCOHERENT_PACKAGE => (
+        (
+            r::BACK_EDGE,
+            crate::back_edge::MIN_BACK_EDGE_PAIRS,
+            "directory pairs",
+        ),
+        (
+            r::DEPENDENCY_CYCLE,
+            crate::dependency_cycle::MIN_CYCLE_COMPONENTS,
+            "cycles",
+        ),
+        (
+            r::INCOHERENT_PACKAGE,
             crate::incoherent_package::MIN_INCOHERENT_DIRS,
             "directories",
         ),
-        r::DIVISIBLE_PACKAGE => (crate::divisible_package::MIN_DIVISIBLE_DIRS, "directories"),
-        _ => return None,
-    };
-    Some(floor)
-}
+        (
+            r::DIVISIBLE_PACKAGE,
+            crate::divisible_package::MIN_DIVISIBLE_DIRS,
+            "directories",
+        ),
+    ]
+};
 
 /// Whether a reading is reported: either score trips, the absolute band or the corpus rank.
 /// Absolute alone misses an outlier in a uniformly weak corpus, and the rank alone calls

@@ -78,31 +78,11 @@ impl<'a> FileView<'a> {
     /// A `@def_name` names the callable holding it: a callable takes its own, never one
     /// from a callable nested in it, and top-level code takes the first definition's in it.
     pub fn node_name(&self, node: NodeId) -> &'a str {
-        let callable = self.index.is_function(node);
-        let skip = callable
-            .then(|| self.function_body(node))
-            .flatten()
-            .map(|b| self.flat.byte_range(b));
         let names = &self.index[ConceptName::Name];
         let defs = &self.index[ConceptName::DefName];
         let mut name = "";
-        let end = self.flat.subtree_end(node);
-        let mut at = node.get();
-        let mut nested_end = at;
-        while at < end {
-            let n = NodeId::new(at);
-            if n != node && at >= nested_end && self.index.is_function(n) {
-                nested_end = self.flat.subtree_end(n);
-            }
-            let range = self.flat.byte_range(n);
-            if skip
-                .as_ref()
-                .is_some_and(|s| s.start <= range.start && range.end <= s.end)
-            {
-                at = self.flat.subtree_end(n);
-                continue;
-            }
-            if callable == (at >= nested_end) && defs.contains(n) {
+        for (n, own) in self.label_nodes(node) {
+            if own && defs.contains(n) {
                 let def = self.trimmed(n);
                 if !def.is_empty() {
                     return def;
@@ -111,12 +91,45 @@ impl<'a> FileView<'a> {
             if name.is_empty() && names.contains(n) {
                 name = self.trimmed(n);
             }
-            at += 1;
         }
         match self.binder_name(node).map(|b| self.trimmed(b)) {
             Some(binder) if !binder.is_empty() => binder,
             _ => name,
         }
+    }
+
+    /// The nodes [`Self::node_name`] reads, `node`'s subtree in pre-order less a callable's
+    /// body, each paired with whether a `@def_name` there names `node`: outside every nested
+    /// callable for a callable, inside one for top-level code.
+    fn label_nodes(&self, node: NodeId) -> impl Iterator<Item = (NodeId, bool)> + use<'a, '_> {
+        let callable = self.index.is_function(node);
+        let skip = callable
+            .then(|| self.function_body(node))
+            .flatten()
+            .map(|b| self.flat.byte_range(b));
+        let end = self.flat.subtree_end(node);
+        let mut at = node.get();
+        let mut nested_end = at;
+        std::iter::from_fn(move || {
+            while at < end {
+                let n = NodeId::new(at);
+                if n != node && at >= nested_end && self.index.is_function(n) {
+                    nested_end = self.flat.subtree_end(n);
+                }
+                let range = self.flat.byte_range(n);
+                if skip
+                    .as_ref()
+                    .is_some_and(|s| s.start <= range.start && range.end <= s.end)
+                {
+                    at = self.flat.subtree_end(n);
+                    continue;
+                }
+                let own = callable == (at >= nested_end);
+                at += 1;
+                return Some((n, own));
+            }
+            None
+        })
     }
 
     /// `node`'s subtree in pre-order without the subtrees of callables nested in it, the

@@ -4,16 +4,16 @@
 use crate::support::digests;
 
 use std::fmt::Write as _;
-use std::fs;
 use std::path::Path;
 
 use deadhead_core::{
     AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind, IgnoreSet,
-    MIN_INCOHERENT_DIRS, Reading, analyze, build_corpus_graph, cluster_incoherent_packages,
-    corpus_symbols, resolve_linkage, test_files,
+    MIN_INCOHERENT_DIRS, Partition, Reading, analyze, build_corpus_graph,
+    cluster_incoherent_packages, corpus_symbols, resolve_linkage, test_files,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
+use deadhead_testkit::write;
 use digests::digest;
 use tempfile::TempDir;
 
@@ -32,7 +32,13 @@ fn incoherent(spec: &[(&str, &str)]) -> Vec<Finding> {
         &[],
         &IgnoreSet::default(),
     );
-    cluster_incoherent_packages(&files, &tests, &graph, &graph.communities(), &reading).findings
+    let part = Partition {
+        files: &files,
+        tests: &tests,
+        graph: &graph,
+        comm: &graph.communities(),
+    };
+    cluster_incoherent_packages(&part, &reading).findings
 }
 
 const MOD: &str = "include(\"pkg/one.jl\")\ninclude(\"pkg/two.jl\")\ninclude(\"pkg/three.jl\")\n\
@@ -136,11 +142,6 @@ fn incoherent_package_respects_deadhead_ignore_file() {
     ]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].suppressed);
-}
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 fn hits(dir: &Path, config: ConfigChoice) -> Vec<Finding> {

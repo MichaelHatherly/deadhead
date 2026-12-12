@@ -268,7 +268,10 @@ examples/functions/flags.py:9  duplicate_branches (high)
 A definition whose body does nothing. Fill it in, delete it, or say why it is empty in a
 comment.
 
-A bodyless declaration, such as an interface method, is not empty.
+A bodyless declaration, such as an interface method, is not empty. Neither is a body whose
+work happens in the signature: a constructor's member-initializer list or promoted parameters,
+or the trait bounds of a Rust function taking no arguments, such as
+`fn assert_send_sync<T: Send + Sync>() {}`, which the compiler checks at each call.
 
 deadhead runs this rule from Lua it bundles: [`crates/deadhead-lua/lua/flags/empty_body.lua`](https://github.com/MichaelHatherly/deadhead/blob/main/crates/deadhead-lua/lua/flags/empty_body.lua).
 

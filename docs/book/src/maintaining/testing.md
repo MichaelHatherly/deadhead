@@ -14,7 +14,8 @@ No crate has doctests, so nextest runs every test there is. Install it once with
 
 Each crate links its integration tests as one binary, `tests/it/main.rs`, with one module per
 file and the shared helpers in `tests/it/support`. One binary per crate keeps the link step
-short. A test's name starts with its module, so a filter picks out a file or a single test:
+short. `crates/deadhead-testkit` holds the helpers that the tests and benches of several crates
+share. It is unpublished, and each crate takes it as a dev-dependency only. A test's name starts with its module, so a filter picks out a file or a single test:
 
 ```bash
 cargo nextest run -p deadhead-grammars -E 'test(/^cohesion::/)'
@@ -55,8 +56,8 @@ line above the site, and give the reason a reviewer would accept:
 pub fn with_scopes(mut self, scopes: impl Into<Cow<'static, str>>) -> Self {
 ```
 
-One directive on any member of a cluster accepts the whole finding. Never suppress a
-whole file to pass the gate.
+A clone finding needs a directive at every one of its sites, since each copy is its own
+edit. Never suppress a whole file to pass the gate.
 
 The gate runs with the rest of the suite. Run it alone with
 `cargo nextest run -p deadhead dogfood`. On failure it prints the report `deadhead check` would.

@@ -9,6 +9,7 @@ use super::{fold, name_hash};
 use crate::digest::{CompiledLanguage, FileDigest, digest_file};
 use crate::profile::LanguageProfile;
 use crate::report::Location;
+use deadhead_testkit::fixtures::fixture_sources;
 
 /// A xorshift generator, so the generated corpus is the same on every run.
 pub(crate) struct Rng(pub(crate) u64);
@@ -89,20 +90,9 @@ pub(crate) fn fixture_files(language: &'static str, extension: &'static str) -> 
         .with_scopes(read(".scopes.scm"))
         .with_imports(read(".imports.scm"));
     let compiled = CompiledLanguage::new(profile).unwrap();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../deadhead-grammars/tests/fixtures/corpus")
-        .join(language);
-    let mut paths: Vec<_> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    paths.sort();
-    paths
+    fixture_sources(language, &[extension])
         .iter()
-        .map(|p| {
-            let source = std::fs::read(p).unwrap();
-            digest_file(&compiled, &[], &[], p, &source, 0).unwrap()
-        })
+        .map(|(path, bytes)| digest_file(&compiled, &[], &[], path, bytes, 0).unwrap())
         .collect()
 }
 

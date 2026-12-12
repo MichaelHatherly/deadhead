@@ -14,6 +14,7 @@ use deadhead_core::{
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
+use deadhead_testkit::write_files;
 use tempfile::TempDir;
 
 // --- helpers ------------------------------------------------------------------------
@@ -97,10 +98,7 @@ fn project(toml: &str, queries: &[(&str, &str)], files: &[(&str, &str)]) -> Temp
     for (lang, text) in queries {
         fs::write(pdir.join(format!("{lang}.patterns.scm")), text).unwrap();
     }
-    fs::create_dir_all(root.path().join("src")).unwrap();
-    for (name, text) in files {
-        fs::write(root.path().join("src").join(name), text).unwrap();
-    }
+    write_files(&root.path().join("src"), files);
     root
 }
 

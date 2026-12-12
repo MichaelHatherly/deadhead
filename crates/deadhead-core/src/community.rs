@@ -3,9 +3,10 @@
 //! component's own degree sum. The unit graph and the module graph both read their
 //! neighbourhoods from it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::corpus_graph::{Adjacency, components};
+use crate::first_seen::first_seen_id;
 
 /// A move must beat the current community's gain by more than this to count, so floating
 /// noise between equal gains never moves a node and the lowest label wins a tie.
@@ -100,11 +101,6 @@ impl Louvain<'_> {
 /// Renumbers labels to a contiguous `0..k` in first-seen order, so the result does not
 /// depend on the node ids the optimiser happened to settle on.
 fn relabel(comm: &[usize]) -> Vec<usize> {
-    let mut seen: BTreeMap<usize, usize> = BTreeMap::new();
-    comm.iter()
-        .map(|&c| {
-            let next = seen.len();
-            *seen.entry(c).or_insert(next)
-        })
-        .collect()
+    let mut seen = HashMap::new();
+    comm.iter().map(|&c| first_seen_id(&mut seen, c)).collect()
 }

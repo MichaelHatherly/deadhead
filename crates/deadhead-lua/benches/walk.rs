@@ -11,9 +11,10 @@ use std::hint::black_box;
 use std::path::{Path, PathBuf};
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use deadhead_core::{CompiledLanguage, FileDigest, FlatTree, GrammarSource, NodeId, digest_file};
+use deadhead_core::{CompiledLanguage, FileDigest, FlatTree, GrammarSource, digest_file};
 use deadhead_grammars::Registry;
 use deadhead_lua::{Script, call};
+use deadhead_testkit::tree::{flat_walk, node_reads};
 
 const WALK: &str = r"
 local M = { layout = 3 }
@@ -63,20 +64,11 @@ end
 return M
 ";
 
-fn visit(flat: &FlatTree, n: NodeId) -> usize {
-    let range = flat.byte_range(n);
-    usize::from(flat.kind(n)) + usize::from(flat.is_named(n)) + range.end - range.start
-}
-
-fn rust_range(flat: &FlatTree) -> usize {
-    flat.descendants(flat.root()).map(|n| visit(flat, n)).sum()
-}
-
 fn rust_links(flat: &FlatTree) -> usize {
     let mut acc = 0;
     let mut stack = vec![flat.root()];
     while let Some(n) = stack.pop() {
-        acc += visit(flat, n);
+        acc += node_reads(flat, n);
         let base = stack.len();
         stack.extend(flat.children(n));
         stack[base..].reverse();
@@ -124,7 +116,7 @@ fn walk(c: &mut Criterion) {
     let view = digest.view();
     let flat = view.flat;
     let script = Script::new("walk_bench.lua", WALK);
-    let expected = rust_range(flat);
+    let expected = flat_walk(flat);
     assert_eq!(rust_links(flat), expected);
     for function in ["range", "ids", "links"] {
         let got: usize = call(&script, function, &view, ()).expect("bench walk runs");
@@ -138,7 +130,7 @@ fn walk(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("walk");
     group.throughput(Throughput::Elements(flat.node_count() as u64));
-    group.bench_function("rust_range", |b| b.iter(|| rust_range(black_box(flat))));
+    group.bench_function("rust_range", |b| b.iter(|| flat_walk(black_box(flat))));
     group.bench_function("rust_links", |b| b.iter(|| rust_links(black_box(flat))));
     for function in ["range", "ids", "links"] {
         group.bench_function(format!("lua_{function}"), |b| {

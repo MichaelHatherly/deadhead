@@ -1,15 +1,10 @@
 use crate::support;
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use deadhead_core::{CorpusError, IgnoreSet, SkipReason, SourceLimits, collect_corpus};
+use deadhead_testkit::write;
 use support::grammars::TestGrammars;
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
 
 fn names(root: &Path, files: &[PathBuf]) -> Vec<String> {
     files

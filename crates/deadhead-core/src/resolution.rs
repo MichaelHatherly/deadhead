@@ -106,10 +106,10 @@ pub fn unbound_references(file: &FileDigest) -> Vec<UnboundRef> {
         return Vec::new();
     }
     let caps = file.index().scope_captures();
-    let flat = file.tree();
     let source = file.source();
     let access = linkage(file.language()).and_then(|l| l.access.as_ref());
-    let lookup = UnitLookup::new(file.view());
+    let view = file.view();
+    let lookup = UnitLookup::new(view);
     let mut out = Vec::new();
     for r in caps.references() {
         let id = r.node();
@@ -126,7 +126,7 @@ pub fn unbound_references(file: &FileDigest) -> Vec<UnboundRef> {
         }
         out.push(UnboundRef {
             id,
-            name: reference_name(flat, source, access, id, name),
+            name: reference_name(&view, access, id, name),
             namespace: r.namespace(),
             unit: lookup.containing_callable(&range, None),
         });

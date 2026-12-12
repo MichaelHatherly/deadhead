@@ -3,6 +3,7 @@
 
 use super::RefAnchor;
 use crate::report::{Band, Finding, FindingKind, Location};
+use crate::rules::relational;
 
 /// The coverage percent a match against a public whole library function needs before it
 /// reports `High` and reaches the gate, the default of `[clones] library_gate_coverage`.
@@ -58,21 +59,28 @@ fn evidence_label(matches: &[RefMatch<'_>]) -> String {
     parts.join("; ")
 }
 
-/// One finding for a project site a library covers, the emission both library passes
-/// share. Evidence ranks public before internal, whole functions before blocks, then by
-/// coverage, then by library and site, so the order is fixed.
+/// The library rule a finding reports under: `:library_duplicate`, which gates at its
+/// coverage, or `:library_near_duplicate`, which never gates.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LibraryRule {
+    Duplicate { gate_coverage: usize },
+    NearDuplicate,
+}
+
+/// One `rule` finding for a project site a library covers, the emission both library
+/// passes share. Evidence ranks public before internal, whole functions before blocks,
+/// then by coverage, then by library and site, so the order is fixed.
 ///
 /// The band is the one place publicness and granularity combine. A match against a public
-/// whole library function at or above `gate_coverage` names a function to call instead,
-/// so it reports `High` and reaches the gate; everything else warns. `gate_coverage` is
-/// `None` for a pass that never gates. The value is the best-ranked match's coverage, so
-/// the number and the band always describe the same match.
+/// whole library function at or above the rule's gate coverage names a function to call
+/// instead, so it reports `High` and reaches the gate; everything else warns. The value is
+/// the best-ranked match's coverage, so the number and the band always describe the same
+/// match.
 pub(crate) fn library_finding(
-    metric: &str,
+    rule: LibraryRule,
     site: Location,
     mut matches: Vec<RefMatch<'_>>,
     suppressed: bool,
-    gate_coverage: Option<usize>,
 ) -> Finding {
     matches.sort_by(|x, y| {
         let key = |m: &RefMatch<'_>| (!m.anchor.public, !m.anchor.whole_unit, -m.coverage);
@@ -83,6 +91,12 @@ pub(crate) fn library_finding(
             .then_with(|| x.anchor.line.cmp(&y.anchor.line))
     });
     let best = &matches[0];
+    let (metric, gate_coverage) = match rule {
+        LibraryRule::Duplicate { gate_coverage } => {
+            (relational::LIBRARY_DUPLICATE, Some(gate_coverage))
+        }
+        LibraryRule::NearDuplicate => (relational::LIBRARY_NEAR_DUPLICATE, None),
+    };
     let gates = gate_coverage.is_some_and(|g| {
         best.anchor.public
             && best.anchor.whole_unit

@@ -3,7 +3,6 @@
 use crate::support::digests;
 
 use std::fmt::Write as _;
-use std::fs;
 use std::path::Path;
 
 use deadhead_core::{
@@ -13,6 +12,7 @@ use deadhead_core::{
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
+use deadhead_testkit::write;
 use digests::digest;
 use tempfile::TempDir;
 
@@ -96,11 +96,6 @@ fn distant_definition_counts_a_nested_definition_with_the_unit_holding_it() {
 fn distant_definition_respects_deadhead_ignore() {
     let src = format!("# deadhead-ignore: distant_definition\n{FAR}");
     assert!(only(distant(&src, (3, 5))).suppressed);
-}
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 fn hits(dir: &Path, config: ConfigChoice) -> Vec<Finding> {

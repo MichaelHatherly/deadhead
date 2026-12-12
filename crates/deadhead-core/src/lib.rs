@@ -20,6 +20,7 @@ mod distant_definition;
 mod divisible_package;
 mod file_graph;
 mod file_query;
+mod first_seen;
 mod flags;
 mod flat_tree;
 mod fragments;
@@ -121,6 +122,7 @@ pub use divisible_package::{
     cluster_divisible_packages, movable_children, read_divisible,
 };
 pub use file_graph::{EDGE_NAMES_MAX, FileEdge, FileGraph, ModuleGraph, build_file_graph};
+pub use first_seen::first_seen_id;
 pub use flags::broad_catches;
 pub use flat_tree::{Children, FlatColumns, FlatTree, NodeId};
 pub use fragments::{ExpandedQuery, Fragment, collect_fragments, expand_fragments};
@@ -141,8 +143,9 @@ pub use incoherent_package::{
 pub use libraries::{
     CROSS_BANDS, DEFAULT_LIBRARY_GATE_COVERAGE, DEFAULT_LIBRARY_THRESHOLD, EmptyLibrary,
     IndexOptions, LIBRARY_EVIDENCE_MAX, Library, LibraryDuplicates, LibraryError, LibraryGrain,
-    LibraryIndices, LibraryNearDuplicates, RefAnchor, ReferenceIndex, cluster_library_duplicates,
-    cluster_library_near_duplicates, reference_index, reference_indices,
+    LibraryIndices, LibraryNearDuplicates, LibraryScan, RefAnchor, ReferenceIndex,
+    cluster_library_duplicates, cluster_library_near_duplicates, reference_index,
+    reference_indices,
 };
 pub use linkage::{
     CorpusDef, CorpusPaths, ImportStatement, LINKAGES, Linkage, LinkageCaptures, LinkageModel,
@@ -175,7 +178,7 @@ pub use patterns::{
     index_patterns, pattern_count, pattern_dirs, unmatched_patterns,
 };
 pub use placement::{
-    MIN_MISPLACED_FILES, MIN_MISPLACED_REFS, Misplaced, Reading, cluster_misplaced,
+    MIN_MISPLACED_FILES, MIN_MISPLACED_REFS, Misplaced, Partition, Reading, cluster_misplaced,
 };
 pub use predicates::{
     Declined, FileRun, MatchTest, NATIVE_PREDICATES, Predicate, PredicateArg, PredicateCx,

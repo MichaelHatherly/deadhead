@@ -116,7 +116,7 @@ pub fn append(path: &Path, text: &str) {
     fs::write(path, source).unwrap();
 }
 
-/// Flags every comment containing TODO.
+/// Flags every comment holding a to-do marker.
 pub const TODO_LUA: &str = r#"
 local M = { layout = 3 }
 function M.measure(t)

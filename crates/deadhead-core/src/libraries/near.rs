@@ -5,14 +5,15 @@ use std::collections::{BTreeMap, HashSet};
 
 use rayon::prelude::*;
 
-use super::finding::{RefMatch, coverage_percent, library_finding, sort_library_findings};
-use super::{LibraryGrain, RefAnchor, ReferenceIndex, library_grain, library_pass_runs};
+use super::finding::{
+    LibraryRule, RefMatch, coverage_percent, library_finding, sort_library_findings,
+};
+use super::{LibraryGrain, LibraryScan, RefAnchor, library_grain, library_pass_runs};
 use crate::clones::{
     BandedSide, Histogram, anchor_floor, capped_length, clone_units, cross_candidates,
     histogram_of, lcs_length, multiset_overlap, ratio, sorted_prefix, subtree_nodes, type_overlap,
     unit_subtrees,
 };
-use crate::config::CloneThresholds;
 use crate::corpus_cx::{CorpusCx, CorpusPass};
 use crate::digest::FileDigest;
 use crate::report::{Finding, Location};
@@ -48,6 +49,21 @@ struct ProjectRegion<'a> {
     whole: bool,
     unit_size: usize,
     unit_line: usize,
+}
+
+impl ProjectRegion<'_> {
+    /// The unit enclosing the region, by file and first line.
+    fn unit(&self) -> (&str, usize) {
+        (self.location.file.as_str(), self.unit_line)
+    }
+
+    fn features(&self) -> NearFeatures<'_, '_> {
+        NearFeatures {
+            sequence: &self.sequence,
+            sorted: &self.sorted,
+            histogram: &self.histogram,
+        }
+    }
 }
 
 /// The regions the near pass compares: at the `Unit` grain the whole units the
@@ -133,14 +149,14 @@ impl CorpusPass for LibraryNearDuplicates {
         if !library_pass_runs(cx, relational::LIBRARY_NEAR_DUPLICATE) {
             return Vec::new();
         }
-        cluster_library_near_duplicates(
-            cx.files,
-            cx.references,
-            cx.config.clones(),
-            library_grain(cx.config),
-            library_pass_runs(cx, relational::LIBRARY_DUPLICATE),
-            &|l| cx.in_scope_at(l),
-        )
+        let kept = |l: &Location| cx.in_scope_at(l);
+        let scan = LibraryScan {
+            references: cx.references,
+            clones: cx.config.clones(),
+            kept: &kept,
+        };
+        let exact_runs = library_pass_runs(cx, relational::LIBRARY_DUPLICATE);
+        cluster_library_near_duplicates(cx.files, &scan, exact_runs)
     }
 }
 
@@ -148,13 +164,13 @@ impl CorpusPass for LibraryNearDuplicates {
 /// project region, never across languages. The library side is indexed and the project's
 /// queried against it, size-banded as [`cross_candidates`] proposes and confirmed by an
 /// LCS read against the shorter side, so a library function almost wholly inside one of
-/// yours counts as much as the other way round, at `clones`' library threshold and radius.
-/// The value is coverage of the project's enclosing unit. While `exact_runs`, the
+/// yours counts as much as the other way round, at `scan.clones`' library threshold and
+/// radius. The value is coverage of the project's enclosing unit. While `exact_runs`, the
 /// `:library_duplicate` pass reporting, an exact match is left to it, and so is a region a
 /// library holds exactly and every region of a unit a library holds exactly, unless that
-/// unit's site fails `kept`, the diff scope. At the `Anchor` grain a region inside a unit
-/// that matched whole is dropped, the larger region being the finding, unless that unit's
-/// site fails `kept`, when the region reports in its place.
+/// unit's site fails `scan.kept`, the diff scope. At the `Anchor` grain a region inside a
+/// unit that matched whole is dropped, the larger region being the finding, unless that
+/// unit's site fails `scan.kept`, when the region reports in its place.
 ///
 /// Every finding reports at `Warn`, so this pass never reaches the gate. That is measured:
 /// in Dendro.jl over ten Julia projects, precision on its would-be gate findings was a
@@ -162,84 +178,109 @@ impl CorpusPass for LibraryNearDuplicates {
 /// coincidences. The weaker match test against thousands of library units is why.
 pub fn cluster_library_near_duplicates(
     files: &[FileDigest],
-    references: &[ReferenceIndex],
-    clones: &CloneThresholds,
-    grain: LibraryGrain,
+    scan: &LibraryScan<'_>,
     exact_runs: bool,
-    kept: &dyn Fn(&Location) -> bool,
 ) -> Vec<Finding> {
-    let regions = project_regions(files, clones.min_size, grain);
-    let mut pools: BTreeMap<&str, Vec<(&str, &RefAnchor)>> = BTreeMap::new();
-    for r in references {
-        for a in r.near_candidates() {
-            pools
-                .entry(a.language.as_str())
-                .or_default()
-                .push((r.library(), a));
-        }
-    }
-    let mut by_language: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (i, r) in regions.iter().enumerate() {
-        by_language.entry(r.language).or_default().push(i);
-    }
-    let mut matches: BTreeMap<usize, Vec<RefMatch<'_>>> = BTreeMap::new();
-    for (language, idxs) in &by_language {
-        if let Some(pool) = pools.get(language) {
-            library_pairs(
-                &mut matches,
-                &regions,
-                idxs,
-                pool,
-                clones.library_threshold,
-                clones.radius_factor,
-                !exact_runs,
-            );
-        }
-    }
+    let regions = project_regions(files, scan.clones.min_size, library_grain(scan.clones));
+    let matches = scan.near_matches(&regions, !exact_runs);
     // A region below a unit that matched whole names no separate edit. Approximate matching
     // is not monotone as exact matching is, so this is a reporting choice, not soundness.
     let covered: HashSet<(&str, usize)> = matches
         .keys()
         .map(|&i| &regions[i])
-        .filter(|r| r.whole && kept(&r.location))
-        .map(|r| (r.location.file.as_str(), r.unit_line))
+        .filter(|r| r.whole && (scan.kept)(&r.location))
+        .map(ProjectRegion::unit)
         .collect();
     // A region a library holds exactly is `:library_duplicate`'s, which already names the
     // code to import; a similar library function besides is a second import to weigh. So is
     // every region of a unit held whole while the scope keeps that unit's exact finding; once
     // it does not, the exact pass reports the held regions inside and the rest report here.
     // With the exact pass off nothing names them, so they report here.
-    let held = |r: &ProjectRegion<'_>| {
-        exact_runs
-            && references
-                .iter()
-                .any(|lib| !lib.matching(r.language, r.digest).is_empty())
-    };
+    let held = |r: &ProjectRegion<'_>| exact_runs && scan.holds_exactly(r);
     let exact: HashSet<(&str, usize)> = regions
         .iter()
-        .filter(|r| r.whole && kept(&r.location) && held(r))
-        .map(|r| (r.location.file.as_str(), r.unit_line))
+        .filter(|r| r.whole && (scan.kept)(&r.location) && held(r))
+        .map(ProjectRegion::unit)
         .collect();
     let mut findings: Vec<Finding> = matches
-        .iter()
-        .filter(|&(&i, _)| {
+        .into_iter()
+        .filter(|&(i, _)| {
             let r = &regions[i];
-            let unit = (r.location.file.as_str(), r.unit_line);
+            let unit = r.unit();
             !exact.contains(&unit) && (r.whole || !covered.contains(&unit)) && !held(r)
         })
-        .map(|(&i, found)| {
+        .map(|(i, found)| {
             let r = &regions[i];
-            library_finding(
-                relational::LIBRARY_NEAR_DUPLICATE,
-                r.location.clone(),
-                found.clone(),
-                r.suppressed,
-                None,
-            )
+            let rule = LibraryRule::NearDuplicate;
+            library_finding(rule, r.location.clone(), found, r.suppressed)
         })
         .collect();
     sort_library_findings(&mut findings);
     findings
+}
+
+impl<'a> LibraryScan<'a> {
+    /// Each region's library evidence, over the library anchors of its language.
+    fn near_matches(
+        &self,
+        regions: &[ProjectRegion<'_>],
+        admit_exact: bool,
+    ) -> BTreeMap<usize, Vec<RefMatch<'a>>> {
+        let mut pools: BTreeMap<&str, Vec<(&str, &RefAnchor)>> = BTreeMap::new();
+        for r in self.references {
+            for a in r.near_candidates() {
+                pools
+                    .entry(a.language.as_str())
+                    .or_default()
+                    .push((r.library(), a));
+            }
+        }
+        let mut by_language: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (i, r) in regions.iter().enumerate() {
+            by_language.entry(r.language).or_default().push(i);
+        }
+        let query = NearQuery {
+            regions,
+            threshold: self.clones.library_threshold,
+            radius_factor: self.clones.radius_factor,
+            admit_exact,
+        };
+        let mut matches = BTreeMap::new();
+        for (language, idxs) in &by_language {
+            if let Some(pool) = pools.get(language) {
+                query.library_pairs(&mut matches, idxs, pool);
+            }
+        }
+        matches
+    }
+
+    /// Whether a library holds `r` exactly.
+    fn holds_exactly(&self, r: &ProjectRegion<'_>) -> bool {
+        self.references
+            .iter()
+            .any(|lib| !lib.matching(r.language, r.digest).is_empty())
+    }
+}
+
+/// Each `pool` anchor's node-type histogram and sorted hash prefix, in pool order.
+fn pool_features<'r>(pool: &[(&str, &'r RefAnchor)]) -> (Vec<Histogram<'r>>, Vec<Vec<u64>>) {
+    let histograms = pool
+        .iter()
+        .map(|(_, a)| a.histogram.iter().map(|(t, c)| (t.as_str(), *c)).collect())
+        .collect();
+    let sorted = pool
+        .iter()
+        .map(|(_, a)| sorted_prefix(&a.sequence))
+        .collect();
+    (histograms, sorted)
+}
+
+/// The project regions the near search queries, and the verdict it confirms them by.
+struct NearQuery<'q, 'a> {
+    regions: &'q [ProjectRegion<'a>],
+    threshold: f64,
+    radius_factor: f64,
+    admit_exact: bool,
 }
 
 /// What the cross-corpus verdict reads of one side of a pair.
@@ -273,67 +314,58 @@ fn shorter_side_lcs(
     (ratio(lcs, denom) >= threshold).then_some(lcs)
 }
 
-/// Confirms one language's proposed pairs, by [`shorter_side_lcs`], and records each
-/// region's evidence. A library anchor identical to the region is a candidate only when
-/// `admit_exact`, as it is while no exact pass reports it.
-fn library_pairs<'r>(
-    matches: &mut BTreeMap<usize, Vec<RefMatch<'r>>>,
-    regions: &[ProjectRegion<'_>],
-    idxs: &[usize],
-    pool: &[(&'r str, &'r RefAnchor)],
-    threshold: f64,
-    radius_factor: f64,
-    admit_exact: bool,
-) {
-    let histograms: Vec<Histogram<'_>> = pool
-        .iter()
-        .map(|(_, a)| a.histogram.iter().map(|(t, c)| (t.as_str(), *c)).collect())
-        .collect();
-    let sorted: Vec<Vec<u64>> = pool
-        .iter()
-        .map(|(_, a)| sorted_prefix(&a.sequence))
-        .collect();
-    let query = BandedSide {
-        histograms: idxs.iter().map(|&i| &regions[i].histogram).collect(),
-        sizes: idxs.iter().map(|&i| regions[i].sequence.len()).collect(),
-        sorted: idxs.iter().map(|&i| regions[i].sorted.as_slice()).collect(),
-    };
-    let search = BandedSide {
-        histograms: histograms.iter().collect(),
-        sizes: pool.iter().map(|(_, a)| a.size).collect(),
-        sorted: sorted.iter().map(Vec::as_slice).collect(),
-    };
-    let admit = |q: usize, p: usize| admit_exact || regions[idxs[q]].digest != pool[p].1.hash;
-    let keep = |q: usize, p: usize| {
-        let r = &regions[idxs[q]];
-        let ours = NearFeatures {
-            sequence: &r.sequence,
-            sorted: &r.sorted,
-            histogram: &r.histogram,
+impl NearQuery<'_, '_> {
+    /// Confirms one language's proposed pairs, the regions `idxs` against `pool`, by
+    /// [`shorter_side_lcs`], and records each region's evidence. A library anchor identical
+    /// to the region is a candidate only when `admit_exact`, as it is while no exact pass
+    /// reports it.
+    fn library_pairs<'r>(
+        &self,
+        matches: &mut BTreeMap<usize, Vec<RefMatch<'r>>>,
+        idxs: &[usize],
+        pool: &[(&'r str, &'r RefAnchor)],
+    ) {
+        let regions = self.regions;
+        let (histograms, sorted) = pool_features(pool);
+        let query = BandedSide {
+            histograms: idxs.iter().map(|&i| &regions[i].histogram).collect(),
+            sizes: idxs.iter().map(|&i| regions[i].sequence.len()).collect(),
+            sorted: idxs.iter().map(|&i| regions[i].sorted.as_slice()).collect(),
         };
-        let theirs = NearFeatures {
-            sequence: &pool[p].1.sequence,
-            sorted: &sorted[p],
-            histogram: &histograms[p],
+        let search = BandedSide {
+            histograms: histograms.iter().collect(),
+            sizes: pool.iter().map(|(_, a)| a.size).collect(),
+            sorted: sorted.iter().map(Vec::as_slice).collect(),
         };
-        shorter_side_lcs(&ours, &theirs, threshold).map(|lcs| (q, p, lcs))
-    };
-    let hits = cross_candidates(
-        &query,
-        &search,
-        threshold,
-        radius_factor,
-        &CROSS_BANDS,
-        admit,
-        keep,
-    );
-    for (q, p, lcs) in hits {
-        let (library, anchor) = pool[p];
-        matches.entry(idxs[q]).or_default().push(RefMatch {
-            library,
-            anchor,
-            coverage: coverage_percent(lcs, regions[idxs[q]].unit_size),
-        });
+        let admit =
+            |q: usize, p: usize| self.admit_exact || regions[idxs[q]].digest != pool[p].1.hash;
+        let keep = |q: usize, p: usize| {
+            let theirs = NearFeatures {
+                sequence: &pool[p].1.sequence,
+                sorted: &sorted[p],
+                histogram: &histograms[p],
+            };
+            shorter_side_lcs(&regions[idxs[q]].features(), &theirs, self.threshold)
+                .map(|lcs| (q, p, lcs))
+        };
+        let (threshold, radius) = (self.threshold, self.radius_factor);
+        let hits = cross_candidates(
+            &query,
+            &search,
+            threshold,
+            radius,
+            &CROSS_BANDS,
+            admit,
+            keep,
+        );
+        for (q, p, lcs) in hits {
+            let (library, anchor) = pool[p];
+            matches.entry(idxs[q]).or_default().push(RefMatch {
+                library,
+                anchor,
+                coverage: coverage_percent(lcs, regions[idxs[q]].unit_size),
+            });
+        }
     }
 }
 

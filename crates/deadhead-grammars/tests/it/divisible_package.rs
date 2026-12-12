@@ -5,16 +5,17 @@ use crate::support::digests;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::fs;
 use std::path::Path;
 
 use deadhead_core::{
     AnalyzeRequest, Band, ChildGraph, Config, ConfigChoice, ConfigSources, FileDigest, FileGraph,
     Finding, FindingKind, MIN_DIVISIBLE_DIRS, Reading, analyze, build_file_graph, child_graph,
-    cluster_divisible_packages, corpus_symbols, movable_children, read_divisible, resolve_linkage,
+    cluster_divisible_packages, corpus_symbols, fold_edges, movable_children, read_divisible,
+    resolve_linkage,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
+use deadhead_testkit::write;
 use digests::digest;
 use tempfile::TempDir;
 
@@ -294,16 +295,9 @@ fn divisible_package_drops_a_child_no_folder_could_hold() {
         "shared.rs",
     ];
     let mut adj = vec![BTreeMap::new(); names.len()];
-    let mut link = |i: usize, j: usize| {
-        adj[i].insert(j, 1.0);
-        adj[j].insert(i, 1.0);
-    };
-    link(0, 1);
-    link(2, 3);
-    link(0, 5);
-    for i in 0..5 {
-        link(i, 6);
-    }
+    let to_shared = (0..5).map(|i| (i, 6));
+    let links = [(0, 1), (2, 3), (0, 5)].into_iter().chain(to_shared);
+    fold_edges(&mut adj, links.map(|link| (link, 1.0)));
     let cg = ChildGraph {
         names: names.iter().map(|&n| n.to_owned()).collect(),
         files: (0..names.len()).map(|i| vec![i]).collect(),
@@ -364,11 +358,6 @@ fn divisible_package_marks_a_suppressed_directory_rather_than_dropping_it() {
             .findings,
     );
     assert!(f.suppressed);
-}
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 fn count_divisible(dir: &Path, config: ConfigChoice) -> usize {
