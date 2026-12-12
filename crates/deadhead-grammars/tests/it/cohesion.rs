@@ -5,9 +5,9 @@
 use crate::support::digests;
 
 use deadhead_core::{
-    Band, COHESION_UBIQUITY, CohesionFloor, Config, Finding, FindingKind, MIN_COHESION_FILES,
-    Reading, build_corpus_graph_within, cluster_low_cohesion, corpus_symbols, resolve_linkage,
-    test_files,
+    Band, COHESION_UBIQUITY, CohesionFloor, Config, Finding, FindingKind, IgnoreSet,
+    MIN_COHESION_FILES, Reading, build_corpus_graph_within, cluster_low_cohesion, corpus_symbols,
+    resolve_linkage, test_files,
 };
 use digests::digest;
 
@@ -36,7 +36,11 @@ fn low_cohesion_with(
         cut: 0.95,
         min_files: MIN_COHESION_FILES,
     };
-    let tests = test_files(files.iter().map(|f| (f.language(), f.path())), &[]);
+    let tests = test_files(
+        files.iter().map(|f| (f.language(), f.path())),
+        &[],
+        &IgnoreSet::default(),
+    );
     cluster_low_cohesion(
         &files,
         &tests,
@@ -106,7 +110,11 @@ fn low_cohesion_ranks_a_source_file_without_test_files() {
     let table = corpus_symbols(&files);
     let linkage = resolve_linkage(&files, &table);
     let graph = build_corpus_graph_within(&files, &table, &linkage, COHESION_UBIQUITY);
-    let tests = test_files(files.iter().map(|f| (f.language(), f.path())), &[]);
+    let tests = test_files(
+        files.iter().map(|f| (f.language(), f.path())),
+        &[],
+        &IgnoreSet::default(),
+    );
     let reading = Reading {
         band: (2, 3),
         cut: 0.95,

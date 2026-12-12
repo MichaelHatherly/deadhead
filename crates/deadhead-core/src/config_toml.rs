@@ -45,6 +45,7 @@ impl Config {
             ])),
         );
         out.insert("ignore".into(), strings(self.ignore()));
+        out.insert("tests".into(), strings(self.tests()));
         let limits = self.source_limits();
         out.insert(
             "scan_generated".into(),

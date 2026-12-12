@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use deadhead_core::{is_test_path, test_files};
+use deadhead_core::{IgnoreSet, is_test_path, test_files};
 
 fn test(language: &str, path: &str) -> bool {
     is_test_path(language, Path::new(path))
@@ -64,7 +64,11 @@ fn test_files_reads_each_path_below_its_scan_root() {
         ("julia", PathBuf::from("/home/test/repo/src/a.jl")),
         ("julia", PathBuf::from("/home/test/repo/test/a.jl")),
     ];
-    let got = test_files(files.iter().map(|(l, p)| (*l, p.as_path())), &roots);
+    let got = test_files(
+        files.iter().map(|(l, p)| (*l, p.as_path())),
+        &roots,
+        &IgnoreSet::default(),
+    );
     assert_eq!(got, vec![false, true]);
 }
 
@@ -73,5 +77,21 @@ fn test_files_reads_each_path_below_its_scan_root() {
 fn test_files_reads_a_file_root_by_its_name() {
     let roots = [PathBuf::from("/r/test/expr_test.go")];
     let files = [("go", roots[0].as_path())];
-    assert_eq!(test_files(files, &roots), vec![true]);
+    assert_eq!(test_files(files, &roots, &IgnoreSet::default()), vec![true]);
+}
+
+// A project's own patterns mark more test files, a name or a directory, matched below the
+// scan root as `ignore` patterns are; a language's conventions still apply.
+#[test]
+fn test_files_reads_a_projects_own_test_patterns() {
+    let roots = [PathBuf::from("/r")];
+    let extra = IgnoreSet::new(["*-spec-support.*", "support/"]).unwrap();
+    let files = [
+        ("typescript", PathBuf::from("/r/src/tool-spec-support.ts")),
+        ("typescript", PathBuf::from("/r/src/support/log.ts")),
+        ("typescript", PathBuf::from("/r/src/a.spec.ts")),
+        ("typescript", PathBuf::from("/r/src/tool.ts")),
+    ];
+    let got = test_files(files.iter().map(|(l, p)| (*l, p.as_path())), &roots, &extra);
+    assert_eq!(got, vec![true, true, true, false]);
 }

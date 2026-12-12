@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use deadhead_core::{
-    AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind,
+    AnalyzeRequest, Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind, IgnoreSet,
     MIN_INCOHERENT_DIRS, Reading, analyze, build_corpus_graph, cluster_incoherent_packages,
     corpus_symbols, resolve_linkage, test_files,
 };
@@ -27,7 +27,11 @@ fn incoherent(spec: &[(&str, &str)]) -> Vec<Finding> {
         cut: 0.95,
         min_files: MIN_INCOHERENT_DIRS,
     };
-    let tests = test_files(files.iter().map(|f| (f.language(), f.path())), &[]);
+    let tests = test_files(
+        files.iter().map(|f| (f.language(), f.path())),
+        &[],
+        &IgnoreSet::default(),
+    );
     cluster_incoherent_packages(&files, &tests, &graph, &graph.communities(), &reading).findings
 }
 

@@ -18,6 +18,7 @@ use crate::corpus_graph::{Adjacency, CorpusGraph, build_corpus_graph};
 use crate::digest::FileDigest;
 use crate::digest_cache::DigestCache;
 use crate::file_graph::{FileGraph, build_file_graph};
+use crate::ignore::IgnoreSet;
 use crate::libraries::ReferenceIndex;
 use crate::naturalness::NaturalnessCache;
 use crate::placement::Reading;
@@ -226,12 +227,16 @@ impl<'a> CorpusCx<'a> {
         })
     }
 
-    /// Per file, whether its path follows its language's test convention.
+    /// Per file, whether its path follows its language's test convention or matches one of
+    /// the config's `tests` patterns.
     pub fn test_files(&self) -> &[bool] {
         self.test_files.get_or_init(|| {
+            let project =
+                IgnoreSet::new(self.config.tests()).expect("`tests` patterns compile at load");
             test_files(
                 self.files.iter().map(|f| (f.language(), f.path())),
                 self.roots,
+                &project,
             )
         })
     }

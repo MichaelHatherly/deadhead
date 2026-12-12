@@ -26,7 +26,7 @@ use crate::clones::{DEFAULT_MIN_SIZE, DEFAULT_RADIUS_FACTOR, DEFAULT_THRESHOLD};
 use crate::cohesion::CohesionFloor;
 use crate::corpus::slash_separated;
 use crate::generated::SourceLimits;
-use crate::ignore::separator_glob;
+use crate::ignore::{IgnoreSet, separator_glob};
 use crate::libraries::{Library, expand_home, normalize};
 use crate::patterns::{PatternKind, PatternRule, PatternSpec};
 use crate::profile::{GrammarSource, LanguageProfile, Profiles};
@@ -70,7 +70,7 @@ pub const TOGGLEABLE_RELATIONAL: [&str; 6] = [
 /// The order top-level keys apply in. `[bands]` and `[rules]` check a name against the
 /// scalar rules, and a project's own `[patterns]` and `[scripts]` are among them, so those
 /// land first whatever order the file writes them in.
-const CONFIG_KEY_ORDER: [&str; 17] = [
+const CONFIG_KEY_ORDER: [&str; 18] = [
     "patterns",
     "scripts",
     "languages",
@@ -82,6 +82,7 @@ const CONFIG_KEY_ORDER: [&str; 17] = [
     "low_cohesion",
     "patterns_dir",
     "ignore",
+    "tests",
     "scan_generated",
     "scan_vendored",
     "scan_gitignored",
@@ -249,6 +250,7 @@ pub struct Config {
     patterns_dir: Option<PathBuf>,
     libraries: Vec<Library>,
     ignore: Vec<String>,
+    tests: Vec<String>,
     source_limits: SourceLimits,
     unreferenced_roots: Vec<String>,
     cohesion_floor: CohesionFloor,
@@ -269,6 +271,7 @@ impl Default for Config {
             patterns_dir: None,
             libraries: Vec::new(),
             ignore: Vec::new(),
+            tests: Vec::new(),
             source_limits: SourceLimits::default(),
             unreferenced_roots: Vec::new(),
             cohesion_floor: CohesionFloor::default(),
@@ -470,6 +473,11 @@ impl Config {
     /// Gitignore-style patterns dropping paths from the scan.
     pub fn ignore(&self) -> &[String] {
         &self.ignore
+    }
+
+    /// Gitignore-style patterns marking test files beyond each language's conventions.
+    pub fn tests(&self) -> &[String] {
+        &self.tests
     }
 
     /// Whether the walk reads generated files, and the size past which it reads no file.
@@ -723,6 +731,7 @@ impl Loader {
             "cut" => c.cut = cut(value, key, source)?,
             "patterns_dir" => c.patterns_dir = Some(config_path(value, key, source)?),
             "ignore" => c.ignore = string_list(value, key, source)?,
+            "tests" => c.tests = path_patterns(value, key, source)?,
             "scan_generated" => c.source_limits.scan_generated = boolean(value, key, source)?,
             "scan_vendored" => c.source_limits.scan_vendored = boolean(value, key, source)?,
             "scan_gitignored" => c.source_limits.scan_gitignored = boolean(value, key, source)?,
@@ -1351,6 +1360,14 @@ fn string(value: &Value, key: &str, source: &Path) -> Result<String, ConfigError
             source.display()
         ))
     })
+}
+
+/// An array of gitignore-style patterns, each checked to compile.
+fn path_patterns(value: &Value, key: &str, source: &Path) -> Result<Vec<String>, ConfigError> {
+    let patterns = string_list(value, key, source)?;
+    IgnoreSet::new(&patterns)
+        .map_err(|e| ConfigError::new(format!("`{key}` in {}: {e}", source.display())))?;
+    Ok(patterns)
 }
 
 fn string_list(value: &Value, key: &str, source: &Path) -> Result<Vec<String>, ConfigError> {

@@ -85,6 +85,7 @@ $ deadhead check src
 | --- | --- | --- | --- |
 | `cut` | float, 0 or more | `0.95` | percentile cutoff for corpus-relative flags; above 1, only the absolute bands fire |
 | `ignore` | array of strings | `[]` | gitignore-style patterns for paths the scan leaves out |
+| `tests` | array of strings | `[]` | gitignore-style patterns for paths read as [test files](languages.md#test-files), beside each language's own |
 | `patterns_dir` | string | `.deadhead/patterns` | directory holding the pattern queries, relative to the config file that sets it |
 | `scan_generated` | boolean | `false` | read the files marked as generated instead of skipping them |
 | `scan_vendored` | boolean | `false` | read the files marked as vendored instead of skipping them |

@@ -3,7 +3,7 @@
 use crate::support::digests;
 
 use deadhead_core::{
-    Band, Finding, FindingKind, MIN_SCATTERED_FILES, Reading, build_corpus_graph,
+    Band, Finding, FindingKind, IgnoreSet, MIN_SCATTERED_FILES, Reading, build_corpus_graph,
     cluster_scattered, communities, corpus_symbols, resolve_linkage, test_files,
 };
 use deadhead_lua::LuaHost;
@@ -19,7 +19,11 @@ fn scattered(spec: &[(&str, &str, &str)]) -> Vec<Finding> {
         min_files: MIN_SCATTERED_FILES,
     };
     let comm = communities(&graph.adjacency(true));
-    let tests = test_files(files.iter().map(|f| (f.language(), f.path())), &[]);
+    let tests = test_files(
+        files.iter().map(|f| (f.language(), f.path())),
+        &[],
+        &IgnoreSet::default(),
+    );
     cluster_scattered(&files, &tests, &graph, &comm, &reading).findings
 }
 

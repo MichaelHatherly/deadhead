@@ -6,6 +6,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::ignore::IgnoreSet;
+
 /// One path convention marking a test file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TestPath {
@@ -100,10 +102,12 @@ pub fn is_test_path(language: &str, path: &Path) -> bool {
 
 /// Per file, in order, whether it is a test file: each `(language, path)` read below the
 /// deepest of `roots` holding it, so a test directory above the scan root marks nothing. A
-/// file named as a root is read by its name alone.
+/// file named as a root is read by its name alone. A file matching one of `project`'s
+/// patterns, or sitting in a directory that does, is a test file whatever its language.
 pub fn test_files<'p>(
     files: impl IntoIterator<Item = (&'p str, &'p Path)>,
     roots: &[PathBuf],
+    project: &IgnoreSet,
 ) -> Vec<bool> {
     files
         .into_iter()
@@ -117,7 +121,16 @@ pub fn test_files<'p>(
                 None => path.file_name().map_or(rel, Path::new),
                 Some(_) => rel,
             };
-            is_test_path(language, rel)
+            is_test_path(language, rel) || matches_project(project, rel)
         })
         .collect()
+}
+
+/// Whether `rel`, or a directory above it, matches one of `project`'s patterns.
+fn matches_project(project: &IgnoreSet, rel: &Path) -> bool {
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    (1..=parts.len()).any(|n| project.is_ignored(&parts[..n].join("/"), n < parts.len()))
 }
