@@ -389,7 +389,7 @@ pub fn file_symbols(at: usize, file: &FileDigest) -> Vec<CorpusDef> {
             kind: d.kind(),
             namespace: d.namespace(),
             module_path: module_path_of(regions, &range),
-            unit: lookup.containing_callable(&range, None),
+            unit: lookup.definition_owner(d.node()),
             line: line_of(flat, d.node()),
             visibility: link.map_or(Visibility::Unknown, |l| {
                 (l.visibility)(flat, source, d.node())

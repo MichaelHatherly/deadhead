@@ -387,6 +387,46 @@ fn unreferenced_reads_a_class_bodys_references_as_the_classs() {
     );
 }
 
+// A module-level `const` is a definition: an unused one is dead, and so is a helper only a
+// dead arrow function calls. An exported one, or one another file imports, is alive.
+#[test]
+fn unreferenced_reads_a_module_level_const_as_a_definition_ecmascript() {
+    for (lang, file, user) in [
+        ("javascript", "a.js", "u.js"),
+        ("typescript", "a.ts", "u.ts"),
+    ] {
+        let src = "function helperOfDeadArrow() { return 3; }\n\
+                   const deadArrow = () => helperOfDeadArrow();\nconst deadTable = [7];\n\
+                   export const live = 1;\nconst shared = 2;\nexport { shared };\n\
+                   export function f() { const local = 1; return local; }\n";
+        let uses = "import { shared } from './a';\nexport const g = () => shared;\n";
+        assert_eq!(
+            sites(&[(lang, file, src), (lang, user, uses)]),
+            set(&[
+                (file, "deadArrow"),
+                (file, "deadTable"),
+                (file, "helperOfDeadArrow")
+            ]),
+            "{lang}"
+        );
+    }
+}
+
+// A const's initializer runs when the module loads, so what it names is reached from
+// top-level code even when nothing reads the const. Only a function the const binds is
+// its own.
+#[test]
+fn unreferenced_roots_what_a_consts_initializer_names() {
+    let ts = "function handler() { return 1; }\nconst server = createServer(handler);\n\
+              export const live = 1;\n";
+    assert_eq!(
+        sites(&[("typescript", "a.ts", ts)]),
+        set(&[("a.ts", "server")])
+    );
+    let jl = "export keep\nkeep() = 1\nhelper() = 2\nconst TABLE = helper()\n";
+    assert_eq!(sites(&[("julia", "a.jl", jl)]), set(&[("a.jl", "TABLE")]));
+}
+
 // A type declaration's references are its edges: a live type keeps the types it names
 // alive, and a dead one takes them with it.
 #[test]

@@ -149,6 +149,30 @@ fn corpus_graph_resolves_a_javascript_named_import() {
     assert!(g.has_edge(g.unit("main.js", 0), g.unit("util.js", 0)));
 }
 
+// A call to a function bound to a `const` reaches the arrow's unit, from a function and
+// from another arrow alike.
+#[test]
+fn corpus_graph_resolves_a_call_to_an_arrow_function_const() {
+    for (lang, lib, user) in [
+        ("javascript", "lib.js", "use.js"),
+        ("typescript", "lib.ts", "use.ts"),
+    ] {
+        let g = Built::new(&[
+            (lang, lib, "export const arrowConst = (x) => x;\n"),
+            (
+                lang,
+                user,
+                "import { arrowConst } from './lib';\n\
+                 export function usesArrowConst() { return arrowConst(1); }\n\
+                 export const arrowUser = () => arrowConst(2);\n",
+            ),
+        ]);
+        let target = g.node(lib, "arrowConst");
+        assert!(g.has_edge(g.node(user, "usesArrowConst"), target), "{lang}");
+        assert!(g.has_edge(g.node(user, "arrowUser"), target), "{lang}");
+    }
+}
+
 #[test]
 fn corpus_graph_hides_a_javascript_name_that_is_not_exported() {
     let g = Built::new(&[
