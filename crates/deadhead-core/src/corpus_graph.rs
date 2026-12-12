@@ -105,11 +105,10 @@ pub fn components(adj: &Adjacency, nodes: &[usize]) -> Vec<Vec<usize>> {
         let mut stack = vec![start];
         while let Some(n) = stack.pop() {
             group.push(n);
-            for &j in adj[n].keys() {
-                if inset.contains(&j) && seen.insert(j) {
-                    stack.push(j);
-                }
-            }
+            let unseen = adj[n]
+                .keys()
+                .filter(|&&j| inset.contains(&j) && seen.insert(j));
+            stack.extend(unseen);
         }
         out.push(group);
     }
@@ -197,12 +196,26 @@ pub fn build_corpus_graph_within(
         .map(|(di, _)| di)
         .collect();
 
+    add_reference_weights(&mut graph, table, &resolved, &utility);
+
+    graph.within_edges = within_binding_edges(files, &graph, within_ubiquity);
+    graph
+}
+
+/// Adds each resolved reference `(source node, candidate definitions)` to `graph`'s edges
+/// and file mass, the `cross_cutting` definitions left out.
+fn add_reference_weights(
+    graph: &mut CorpusGraph,
+    table: &SymbolTable,
+    resolved: &[(usize, &Vec<usize>)],
+    cross_cutting: &BTreeSet<usize>,
+) {
     let mut shares: BTreeMap<(usize, usize), f64> = BTreeMap::new();
-    for (src, candidates) in resolved {
+    for &(src, candidates) in resolved {
         let keep: Vec<usize> = candidates
             .iter()
             .copied()
-            .filter(|di| !utility.contains(di))
+            .filter(|di| !cross_cutting.contains(di))
             .collect();
         #[allow(
             clippy::cast_precision_loss,
@@ -226,9 +239,6 @@ pub fn build_corpus_graph_within(
             .entry(table.defs[di].file)
             .or_insert(0.0) += weight;
     }
-
-    graph.within_edges = within_binding_edges(files, &graph, within_ubiquity);
-    graph
 }
 
 /// The callable units across `files`, in file then unit order. `unit` stays the position in

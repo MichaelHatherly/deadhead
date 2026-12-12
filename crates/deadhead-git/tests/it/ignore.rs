@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use deadhead_core::{
-    AnalyzeRequest, ConfigChoice, ConfigSources, IgnoreSet, LeftOut, Repository, SourceLimits,
-    analyze, collect_corpus, left_out,
+    AnalyzeRequest, ConfigChoice, ConfigSources, CorpusWalk, IgnoreSet, LeftOut, Repository,
+    SourceLimits, analyze, left_out,
 };
 use deadhead_git::GitRepository;
 use deadhead_grammars::Registry;
@@ -19,15 +19,13 @@ use support::repo::{commit_all, gitrepo};
 fn walk(root: &Path) -> Vec<String> {
     let repo = GitRepository::discover(root).unwrap();
     let git = repo.ignored_paths().unwrap();
-    let corpus = collect_corpus(
-        &[root],
+    let corpus = CorpusWalk::new(
         &IgnoreSet::default(),
         &SourceLimits::default(),
         &Registry::new(),
-        None,
-        None,
-        Some(git.as_ref()),
     )
+    .with_git(Some(git.as_ref()))
+    .collect(&[root])
     .unwrap();
     names(root, &corpus.files)
 }

@@ -24,7 +24,7 @@ pub use near::{
 use crate::analyze::{AnalyzeError, CompiledSet};
 use crate::clones::{anchor_floor, histogram_of, subtree_nodes, unit_subtrees};
 use crate::config::{CloneThresholds, Config};
-use crate::corpus::collect_corpus;
+use crate::corpus::CorpusWalk;
 use crate::corpus_cx::CorpusCx;
 use crate::digest::{FileDigest, digest_reference};
 use crate::flat_tree::NodeId;
@@ -460,16 +460,9 @@ fn library_paths(
 ) -> Result<Vec<PathBuf>, AnalyzeError> {
     let ignore = IgnoreSet::new(library.ignore())?;
     let limits = SourceLimits::default();
-    let mut paths = collect_corpus(
-        library.roots(),
-        &ignore,
-        &limits,
-        profiles,
-        None,
-        None,
-        None,
-    )?
-    .files;
+    let mut paths = CorpusWalk::new(&ignore, &limits, profiles)
+        .collect(library.roots())?
+        .files;
     paths.retain(|p| dunce::canonicalize(p).map_or(true, |real| !exclude.contains(&real)));
     Ok(paths)
 }

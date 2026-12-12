@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use crate::digest::{CompiledLanguage, DigestKey, FileDigest, decode_digest, encode_digest};
+use crate::digest::{DigestKey, FileDigest, StoredSource, decode_digest, encode_digest};
 use crate::generated::CommentSyntax;
 use crate::reference_cache::user_cache_dir;
 use file_io::{read_at, remove, write_at};
@@ -463,18 +463,12 @@ impl DigestCache {
         }
     }
 
-    /// The digest stored under `entry` for the file at `path` with bytes `source`, or
-    /// `None` when there is none or it does not read back whole.
-    pub(crate) fn load(
-        &self,
-        entry: &blake3::Hash,
-        language: &CompiledLanguage,
-        path: &Path,
-        source: &[u8],
-        key: DigestKey,
-    ) -> Option<FileDigest> {
+    /// The digest stored under `entry`, read back as `file`, or `None` when there is none or
+    /// it does not read back whole.
+    pub(crate) fn load(&self, entry: &blake3::Hash, file: StoredSource<'_>) -> Option<FileDigest> {
+        let path = file.path;
         let found = match self.read_record(entry, DIGEST) {
-            Ok(bytes) => decode_digest(&bytes[HEADER_LEN..], language, path, source, key)
+            Ok(bytes) => decode_digest(&bytes[HEADER_LEN..], file)
                 .map_err(|e| (self.dir.clone(), e.to_string())),
             Err(Missing::Absent) => {
                 self.misses.fetch_add(1, Ordering::Relaxed);

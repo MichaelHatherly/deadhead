@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use fixedbitset::FixedBitSet;
 use serde::{Deserialize, Serialize};
-use tree_sitter::{Language, Node, Point, Tree};
+use tree_sitter::{Language, Node, Point, Tree, TreeCursor};
 
 /// A node's pre-order position in its [`FlatTree`]: the root is 0 and a node's descendants
 /// follow it contiguously.
@@ -42,6 +42,36 @@ fn narrow(value: usize) -> u32 {
     u32::try_from(value).expect("tree-sitter positions fit in u32")
 }
 
+/// Moves `cursor` from a node with no children to the next sibling of it or of its nearest
+/// ancestor that has one, popping each node it leaves from `ancestors`. False once the walk
+/// has climbed past the root.
+fn next_sibling_above(cursor: &mut TreeCursor<'_>, ancestors: &mut Vec<u32>) -> bool {
+    loop {
+        ancestors.pop();
+        if cursor.goto_next_sibling() {
+            return true;
+        }
+        if !cursor.goto_parent() {
+            return false;
+        }
+    }
+}
+
+/// The byte offset each line of `source` starts at, or `None` when one is past `u32`.
+fn line_starts(source: &[u8]) -> Option<Vec<u32>> {
+    let starts = std::iter::once(0)
+        .chain(
+            source
+                .iter()
+                .enumerate()
+                .filter(|&(_, &b)| b == b'\n')
+                .map(|(i, _)| u32::try_from(i + 1).ok())
+                .collect::<Option<Vec<_>>>()?,
+        )
+        .collect();
+    Some(starts)
+}
+
 /// A read-only, column-oriented copy of a tree-sitter [`Tree`]. Node kinds are the grammar's
 /// symbol ids, resolved to names through the tree's [`Language`].
 #[derive(Clone, Debug)]
@@ -71,16 +101,8 @@ impl FlatTree {
         let mut ancestors = vec![builder.push(root, NONE)];
         let mut cursor = tree.walk();
         loop {
-            if !cursor.goto_first_child() {
-                loop {
-                    ancestors.pop();
-                    if cursor.goto_next_sibling() {
-                        break;
-                    }
-                    if !cursor.goto_parent() {
-                        return builder.finish((*tree.language()).clone());
-                    }
-                }
+            if !cursor.goto_first_child() && !next_sibling_above(&mut cursor, &mut ancestors) {
+                return builder.finish((*tree.language()).clone());
             }
             let parent = *ancestors
                 .last()
@@ -280,16 +302,7 @@ impl FlatTree {
         if n == 0 || columns.iter().any(|c| c.len() != n) || stored.named.len() != n {
             return None;
         }
-        let lines: Vec<u32> = std::iter::once(0)
-            .chain(
-                source
-                    .iter()
-                    .enumerate()
-                    .filter(|&(_, &b)| b == b'\n')
-                    .map(|(i, _)| u32::try_from(i + 1).ok())
-                    .collect::<Option<Vec<_>>>()?,
-            )
-            .collect();
+        let lines = line_starts(source)?;
         let point = |byte: u32| {
             let row = lines.partition_point(|&l| l <= byte) - 1;
             [narrow(row), byte - lines[row]]
@@ -309,12 +322,14 @@ impl FlatTree {
                 return None;
             }
             builder.push_raw(
-                stored.kind[i],
                 parent,
-                stored.named.contains(i),
-                [start, end],
-                point(start),
-                point(end),
+                NodeColumns {
+                    kind: stored.kind[i],
+                    named: stored.named.contains(i),
+                    bytes: [start, end],
+                    start: point(start),
+                    end: point(end),
+                },
             );
         }
         Some(builder.finish(language))
@@ -387,6 +402,17 @@ pub(crate) struct StoredTree {
     named: FixedBitSet,
 }
 
+/// A node's columns apart from its links: its kind, namedness, byte span, and start and end
+/// as row and column.
+#[derive(Clone, Copy)]
+struct NodeColumns {
+    kind: u16,
+    named: bool,
+    bytes: [u32; 2],
+    start: [u32; 2],
+    end: [u32; 2],
+}
+
 /// Columns filled in pre-order. `last_child` remembers each parent's latest child so the
 /// next one can be linked in as its sibling.
 struct Builder {
@@ -427,26 +453,26 @@ impl Builder {
         let start = node.start_position();
         let end = node.end_position();
         self.push_raw(
-            node.kind_id(),
             parent,
-            node.is_named(),
-            [narrow(node.start_byte()), narrow(node.end_byte())],
-            [narrow(start.row), narrow(start.column)],
-            [narrow(end.row), narrow(end.column)],
+            NodeColumns {
+                kind: node.kind_id(),
+                named: node.is_named(),
+                bytes: [narrow(node.start_byte()), narrow(node.end_byte())],
+                start: [narrow(start.row), narrow(start.column)],
+                end: [narrow(end.row), narrow(end.column)],
+            },
         )
     }
 
-    /// Appends a node read column by column: its kind, parent, namedness, byte span, and
-    /// start and end as row and column.
-    fn push_raw(
-        &mut self,
-        kind: u16,
-        parent: u32,
-        named: bool,
-        [start_byte, end_byte]: [u32; 2],
-        [start_row, start_col]: [u32; 2],
-        [end_row, end_col]: [u32; 2],
-    ) -> u32 {
+    /// Appends a node under `parent` from its own columns.
+    fn push_raw(&mut self, parent: u32, node: NodeColumns) -> u32 {
+        let NodeColumns {
+            kind,
+            named,
+            bytes: [start_byte, end_byte],
+            start: [start_row, start_col],
+            end: [end_row, end_col],
+        } = node;
         let id = narrow(self.kind.len());
         if parent != NONE {
             let p = parent as usize;

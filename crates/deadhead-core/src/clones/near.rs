@@ -11,12 +11,11 @@ use std::sync::atomic::Ordering;
 use rayon::prelude::*;
 use tracing::info_span;
 
-use super::pair_cache::{PairCache, UnitKey, near_miss_edges};
+use super::pair_cache::{PairCache, PairStores, UnitKey, near_miss_edges};
 use super::prefix_filter::{CrossIndex, PrefixIndex};
 use super::{fold, name_hash, unit_floor, unit_subtrees};
 use crate::corpus_cx::{CorpusCx, CorpusPass};
 use crate::digest::FileDigest;
-use crate::digest_cache::DigestCache;
 use crate::flat_tree::{FlatTree, NodeId};
 use crate::metrics::has_control;
 use crate::query_index::Unit;
@@ -232,8 +231,8 @@ fn file_clone_units<'a>(f: &'a FileDigest, min_size: usize, metric: &str) -> Vec
 }
 
 /// One side of a banded candidate query: each item's node-type histogram, its size, which
-/// decides the band it lands in, and its [`sorted_prefix`], which [`cross_candidates`]
-/// indexes.
+/// decides the band it lands in, and its [`sorted_prefix`], which
+/// [`BandedScan::cross_candidates`] indexes.
 pub struct BandedSide<'s, 'a> {
     pub histograms: Vec<&'s Histogram<'a>>,
     pub sizes: Vec<usize>,
@@ -281,58 +280,11 @@ fn within_l1(a: &[u32], b: &[u32], radius: f64) -> bool {
     true
 }
 
-/// The candidate pairs a banded characteristic-vector radius query proposes, each `(query
-/// index, search index)`, passed to `keep` and gathered where it returns `Some`. `admit` is
-/// asked first and a pair it refuses is never measured: a caller's cheap gates go there, so
-/// the L1 distance runs only on pairs that could still be kept. `offsets`
-/// says which search bands a query band reaches, and `radius_factor` times the query band's
-/// upper size bound is the inclusive L1 radius. The query is exact, a brute-force scan of
-/// each band pool, so every pair within the radius is proposed; it is never a verdict.
-///
-/// The verdict runs inside the scan rather than over a gathered list: a generous radius over
-/// a large corpus proposes hundreds of millions of pairs, far more than the few it keeps.
-/// Results come out bands ascending, queries in item order, hits in pool order, at any
-/// thread count.
-pub fn banded_candidates<T: Send>(
-    query: &BandedSide<'_, '_>,
-    search: &BandedSide<'_, '_>,
-    radius_factor: f64,
-    offsets: &[i32],
-    admit: impl Fn(usize, usize) -> bool + Sync,
-    keep: impl Fn(usize, usize) -> Option<T> + Sync,
-) -> Vec<T> {
-    BandedScan::new(query, search, radius_factor, offsets).run(None, admit, keep)
-}
-
-/// The pairs [`banded_candidates`] keeps, with only the pairs a prefix-filter index proposes
-/// measured: those sharing a token within the shorter side's prefix at `threshold`. That
-/// holds every pair a `keep` can return when `keep` refuses each pair whose
-/// [`multiset_overlap`] falls below `threshold` of the shorter side's capped length, as
-/// the library near pass's verdict does. Results come out in [`banded_candidates`]'s order.
-/// A `threshold` at or below zero keeps pairs sharing no hash at all, which no index over
-/// shared hashes can propose, so then every band pool is scanned whole.
-pub fn cross_candidates<T: Send>(
-    query: &BandedSide<'_, '_>,
-    search: &BandedSide<'_, '_>,
-    threshold: f64,
-    radius_factor: f64,
-    offsets: &[i32],
-    admit: impl Fn(usize, usize) -> bool + Sync,
-    keep: impl Fn(usize, usize) -> Option<T> + Sync,
-) -> Vec<T> {
-    let scan = BandedScan::new(query, search, radius_factor, offsets);
-    if threshold > 0.0 {
-        let index = info_span!("cross_index")
-            .in_scope(|| CrossIndex::new(&query.sorted, &search.sorted, threshold));
-        scan.run(Some(&index), admit, keep)
-    } else {
-        scan.run(None, admit, keep)
-    }
-}
-
-/// What a banded candidate query reads across its pairs: both sides, their histograms as
-/// dense vectors over one vocabulary, the search items by band, and how far a query reaches.
-struct BandedScan<'q> {
+/// A banded characteristic-vector radius query between two sides: both sides, their
+/// histograms as dense vectors over one vocabulary, the search items by band, and how far a
+/// query reaches. `offsets` says which search bands a query band reaches, and
+/// `radius_factor` times the query band's upper size bound is the inclusive L1 radius.
+pub struct BandedScan<'q> {
     query: &'q BandedSide<'q, 'q>,
     search: &'q BandedSide<'q, 'q>,
     radius_factor: f64,
@@ -343,7 +295,7 @@ struct BandedScan<'q> {
 }
 
 impl<'q> BandedScan<'q> {
-    fn new(
+    pub fn new(
         query: &'q BandedSide<'q, 'q>,
         search: &'q BandedSide<'q, 'q>,
         radius_factor: f64,
@@ -358,6 +310,46 @@ impl<'q> BandedScan<'q> {
             qvec: query.histograms.iter().map(|h| dense(h, &vocab)).collect(),
             svec: search.histograms.iter().map(|h| dense(h, &vocab)).collect(),
             sbands: size_bands(&search.sizes),
+        }
+    }
+
+    /// The candidate pairs the query proposes, each `(query index, search index)`, passed to
+    /// `keep` and gathered where it returns `Some`. `admit` is asked first and a pair it
+    /// refuses is never measured: a caller's cheap gates go there, so the L1 distance runs
+    /// only on pairs that could still be kept. The query is exact, a brute-force scan of each
+    /// band pool, so every pair within the radius is proposed; it is never a verdict.
+    ///
+    /// The verdict runs inside the scan rather than over a gathered list: a generous radius
+    /// over a large corpus proposes hundreds of millions of pairs, far more than the few it
+    /// keeps. Results come out bands ascending, queries in item order, hits in pool order, at
+    /// any thread count.
+    pub fn candidates<T: Send>(
+        &self,
+        admit: impl Fn(usize, usize) -> bool + Sync,
+        keep: impl Fn(usize, usize) -> Option<T> + Sync,
+    ) -> Vec<T> {
+        self.run(None, admit, keep)
+    }
+
+    /// The pairs [`Self::candidates`] keeps, with only the pairs a prefix-filter index
+    /// proposes measured: those sharing a token within the shorter side's prefix at
+    /// `threshold`. That holds every pair a `keep` can return when `keep` refuses each pair
+    /// whose [`multiset_overlap`] falls below `threshold` of the shorter side's capped length,
+    /// as the library near pass's verdict does. Results come out in [`Self::candidates`]'s
+    /// order. A `threshold` at or below zero keeps pairs sharing no hash at all, which no
+    /// index over shared hashes can propose, so then every band pool is scanned whole.
+    pub fn cross_candidates<T: Send>(
+        &self,
+        threshold: f64,
+        admit: impl Fn(usize, usize) -> bool + Sync,
+        keep: impl Fn(usize, usize) -> Option<T> + Sync,
+    ) -> Vec<T> {
+        if threshold > 0.0 {
+            let index = info_span!("cross_index")
+                .in_scope(|| CrossIndex::new(&self.query.sorted, &self.search.sorted, threshold));
+            self.run(Some(&index), admit, keep)
+        } else {
+            self.run(None, admit, keep)
         }
     }
 
@@ -536,9 +528,10 @@ impl<'s, 'a> ClassScan<'s, 'a> {
         units: &'s [CloneUnit<'a>],
         classes: &'s KeyClasses,
         fresh: &'s [bool],
-        threshold: f64,
-        radius_factor: f64,
-        pairs: Option<&'s PairCache>,
+        VerdictSettings {
+            threshold,
+            radius_factor,
+        }: VerdictSettings,
     ) -> Self {
         let histograms: Vec<&Histogram<'_>> = (0..classes.keys.len())
             .map(|c| &classes.rep(units, c).histogram)
@@ -549,10 +542,17 @@ impl<'s, 'a> ClassScan<'s, 'a> {
             fresh,
             threshold,
             radius_factor,
-            pairs,
+            pairs: None,
             window: BandWindow::new(units, classes),
             vectors: DenseVectors::new(&histograms),
         }
+    }
+
+    /// This scan counting the LCS lengths it measures in `pairs` when given.
+    #[must_use]
+    pub(super) fn with_pairs(mut self, pairs: Option<&'s PairCache>) -> Self {
+        self.pairs = pairs;
+        self
     }
 
     /// The confirmed pairs `(a, b, similarity)`, `a < b`, of key classes with at least one
@@ -607,7 +607,8 @@ impl<'s, 'a> ClassScan<'s, 'a> {
     fn verdict(&self, q: usize, p: usize) -> Option<(usize, usize, f64)> {
         let (b, pb) = (self.window.band(q), self.window.band(p));
         let below_fresh = pb == b - 1 && self.fresh[p];
-        if p == q || below_fresh || (self.fresh[p] && pb == b && p < q) {
+        let earlier_fresh_peer = self.fresh[p] && pb == b && p < q;
+        if p == q || below_fresh || earlier_fresh_peer {
             return None;
         }
         let radius = self.radius_factor * 2f64.powi(b.min(pb) + 1);
@@ -735,42 +736,58 @@ impl CorpusPass for NearClones {
 /// changes no result.
 pub fn cluster_near_duplicates(
     files: &[FileDigest],
-    min_size: usize,
-    threshold: f64,
-    radius_factor: f64,
+    settings: NearSettings,
     pairs: Option<&PairCache>,
 ) -> Vec<Finding> {
-    let settings = NearSettings {
-        min_size,
-        threshold,
-        radius_factor,
+    let stores = PairStores {
+        memory: pairs,
+        disk: None,
     };
-    cluster_near_duplicates_in(files, settings, pairs, None)
+    cluster_near_duplicates_in(files, settings, stores)
 }
 
 /// What a near-miss scan is tuned by: the unit floor, the similarity cutoff and the
 /// candidate filter's radius factor.
-#[derive(Clone, Copy)]
-pub(crate) struct NearSettings {
-    pub(crate) min_size: usize,
-    pub(crate) threshold: f64,
-    pub(crate) radius_factor: f64,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NearSettings {
+    pub min_size: usize,
+    pub threshold: f64,
+    pub radius_factor: f64,
 }
 
-/// [`cluster_near_duplicates`], reading and writing each language's pairs in `store` when
-/// given.
+impl NearSettings {
+    /// The two settings a pair's verdict reads.
+    pub(super) fn verdict(self) -> VerdictSettings {
+        VerdictSettings {
+            threshold: self.threshold,
+            radius_factor: self.radius_factor,
+        }
+    }
+}
+
+/// What decides one pair's verdict besides its two units: the similarity cutoff and the
+/// candidate filter's radius factor.
+#[derive(Clone, Copy)]
+pub(super) struct VerdictSettings {
+    pub(super) threshold: f64,
+    pub(super) radius_factor: f64,
+}
+
+impl VerdictSettings {
+    /// The settings as bits, which key the pairs a scan keeps.
+    pub(super) fn bits(self) -> (u64, u64) {
+        (self.threshold.to_bits(), self.radius_factor.to_bits())
+    }
+}
+
+/// [`cluster_near_duplicates`], reading and writing each language's pairs in `stores`.
 pub(crate) fn cluster_near_duplicates_in(
     files: &[FileDigest],
-    NearSettings {
-        min_size,
-        threshold,
-        radius_factor,
-    }: NearSettings,
-    pairs: Option<&PairCache>,
-    store: Option<&DigestCache>,
+    settings: NearSettings,
+    stores: PairStores<'_>,
 ) -> Vec<Finding> {
     let units = info_span!("clone_units")
-        .in_scope(|| clone_units(files, min_size, relational::NEAR_DUPLICATE));
+        .in_scope(|| clone_units(files, settings.min_size, relational::NEAR_DUPLICATE));
     let near_pairs = info_span!("near_pairs").entered();
     let mut by_language: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, u) in units.iter().enumerate() {
@@ -778,51 +795,13 @@ pub(crate) fn cluster_near_duplicates_in(
     }
     let edges: Vec<(usize, usize, f64)> = by_language
         .values()
-        .flat_map(|idxs| near_miss_edges(&units, idxs, threshold, radius_factor, pairs, store))
+        .flat_map(|idxs| near_miss_edges(&units, idxs, settings.verdict(), stores))
         .collect();
     drop(near_pairs);
 
-    let mut parent: Vec<usize> = (0..units.len()).collect();
-    for &(a, b, _) in &edges {
-        let (ra, rb) = (
-            union_find::find(&mut parent, a),
-            union_find::find(&mut parent, b),
-        );
-        parent[ra] = rb;
-    }
-    let mut groups: BTreeMap<usize, (BTreeSet<usize>, f64)> = BTreeMap::new();
-    for &(a, b, score) in &edges {
-        let r = union_find::find(&mut parent, a);
-        let (members, weakest) = groups.entry(r).or_insert((BTreeSet::new(), score));
-        members.extend([a, b]);
-        *weakest = weakest.min(score);
-    }
-
-    let mut findings: Vec<Finding> = groups
+    let mut findings: Vec<Finding> = near_groups(units.len(), &edges)
         .into_values()
-        .map(|(members, weakest)| {
-            let mut idxs: Vec<usize> = members.into_iter().collect();
-            idxs.sort_by(|&i, &j| {
-                let (a, b) = (&units[i].location, &units[j].location);
-                (&a.file, a.line).cmp(&(&b.file, b.line))
-            });
-            #[allow(clippy::cast_possible_truncation)] // a percent
-            let value = (100.0 * weakest).round_ties_even() as i64;
-            let mut locations: Vec<Location> =
-                idxs.iter().map(|&i| units[i].location.clone()).collect();
-            let accepted: Vec<bool> = idxs.iter().map(|&i| units[i].suppressed).collect();
-            let suppressed = accept_every(&mut locations, &accepted);
-            Finding {
-                metric: relational::NEAR_DUPLICATE.to_owned(),
-                kind: FindingKind::Flag,
-                value: Some(value),
-                absolute: Band::High,
-                percentile: None,
-                suppressed,
-                locations,
-                distance: None,
-            }
-        })
+        .map(|(members, weakest)| near_finding(&units, members, weakest))
         .collect();
     findings.sort_by(|a, b| {
         b.locations.len().cmp(&a.locations.len()).then_with(|| {
@@ -831,6 +810,52 @@ pub(crate) fn cluster_near_duplicates_in(
         })
     });
     findings
+}
+
+/// The groups `edges` join among `n` units, keyed by their union-find root: each group's
+/// members and the weakest similarity among its edges.
+fn near_groups(n: usize, edges: &[(usize, usize, f64)]) -> BTreeMap<usize, (BTreeSet<usize>, f64)> {
+    let mut parent: Vec<usize> = (0..n).collect();
+    for &(a, b, _) in edges {
+        let (ra, rb) = (
+            union_find::find(&mut parent, a),
+            union_find::find(&mut parent, b),
+        );
+        parent[ra] = rb;
+    }
+    let mut groups: BTreeMap<usize, (BTreeSet<usize>, f64)> = BTreeMap::new();
+    for &(a, b, score) in edges {
+        let r = union_find::find(&mut parent, a);
+        let (members, weakest) = groups.entry(r).or_insert((BTreeSet::new(), score));
+        members.extend([a, b]);
+        *weakest = weakest.min(score);
+    }
+    groups
+}
+
+/// The `:near_duplicate` finding for one group of `units`, its sites in file and line order
+/// and its value the `weakest` similarity as a percent.
+fn near_finding(units: &[CloneUnit<'_>], members: BTreeSet<usize>, weakest: f64) -> Finding {
+    let mut idxs: Vec<usize> = members.into_iter().collect();
+    idxs.sort_by(|&i, &j| {
+        let (a, b) = (&units[i].location, &units[j].location);
+        (&a.file, a.line).cmp(&(&b.file, b.line))
+    });
+    #[allow(clippy::cast_possible_truncation)] // a percent
+    let value = (100.0 * weakest).round_ties_even() as i64;
+    let mut locations: Vec<Location> = idxs.iter().map(|&i| units[i].location.clone()).collect();
+    let accepted: Vec<bool> = idxs.iter().map(|&i| units[i].suppressed).collect();
+    let suppressed = accept_every(&mut locations, &accepted);
+    Finding {
+        metric: relational::NEAR_DUPLICATE.to_owned(),
+        kind: FindingKind::Flag,
+        value: Some(value),
+        absolute: Band::High,
+        percentile: None,
+        suppressed,
+        locations,
+        distance: None,
+    }
 }
 
 #[cfg(test)]
@@ -851,7 +876,11 @@ mod tests {
             (0..n).map(|_| rng.below(4) == 0).collect(),
         ];
         for fresh in masks {
-            let scan = ClassScan::new(units, &classes, &fresh, threshold, radius_factor, None);
+            let settings = VerdictSettings {
+                threshold,
+                radius_factor,
+            };
+            let scan = ClassScan::new(units, &classes, &fresh, settings);
             assert_eq!(
                 scan.confirmed_pairs(),
                 scan.window_pairs(),
@@ -873,7 +902,11 @@ mod tests {
         }
         let classes = KeyClasses::new(&units, &(0..units.len()).collect::<Vec<_>>());
         let fresh = vec![true; classes.keys.len()];
-        let found = ClassScan::new(&units, &classes, &fresh, 0.85, 0.5, None).confirmed_pairs();
+        let settings = VerdictSettings {
+            threshold: 0.85,
+            radius_factor: 0.5,
+        };
+        let found = ClassScan::new(&units, &classes, &fresh, settings).confirmed_pairs();
         assert!(found.len() > 20, "{}", found.len());
     }
 

@@ -9,7 +9,7 @@ use tracing::info_span;
 
 use crate::baseline::WithheldRank;
 use crate::clones::{
-    ExactClusters, ModulePlacement, NearSettings, PairCache, cluster_near_duplicates_in,
+    ExactClusters, ModulePlacement, PairCache, PairStores, cluster_near_duplicates_in,
     exact_clusters, rank_clones,
 };
 use crate::community::communities;
@@ -315,15 +315,13 @@ impl<'a> CorpusCx<'a> {
     /// The `:near_duplicate` clusters, ranked, before any diff scoping.
     pub fn near_clones(&self) -> &[Finding] {
         self.near_clones.get_or_init(|| {
-            let c = self.config.clones();
             let findings = {
                 let _span = info_span!("near_clones").entered();
-                let settings = NearSettings {
-                    min_size: c.min_size,
-                    threshold: c.threshold,
-                    radius_factor: c.radius_factor,
+                let stores = PairStores {
+                    memory: self.pairs(),
+                    disk: self.pair_store,
                 };
-                cluster_near_duplicates_in(self.files, settings, self.pairs(), self.pair_store)
+                cluster_near_duplicates_in(self.files, self.config.clones().near(), stores)
             };
             self.ranked(findings)
         })

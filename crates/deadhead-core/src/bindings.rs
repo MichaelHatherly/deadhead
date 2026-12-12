@@ -162,16 +162,25 @@ impl Role {
             _ if name.starts_with('_') => return Some(Self::Helper),
             _ => {}
         }
-        if let Some(rest) = name.strip_prefix("reference") {
-            let namespace = match rest {
-                "" => Namespace::Values,
-                ".type" => Namespace::Types,
-                ".member" => Namespace::Members,
-                _ => return None,
-            };
-            return Some(Self::Reference { namespace });
+        match name.strip_prefix("reference") {
+            Some(rest) => Self::reference(rest),
+            None => Self::definition(name.strip_prefix("definition.")?),
         }
-        let rest = name.strip_prefix("definition.")?;
+    }
+
+    /// The `@reference<rest>` role: a bare reference, or one in the types or members.
+    fn reference(rest: &str) -> Option<Self> {
+        let namespace = match rest {
+            "" => Namespace::Values,
+            ".type" => Namespace::Types,
+            ".member" => Namespace::Members,
+            _ => return None,
+        };
+        Some(Self::Reference { namespace })
+    }
+
+    /// The `@definition.<rest>` role, its namespace read off a `type.` or `member.` prefix.
+    fn definition(rest: &str) -> Option<Self> {
         let (namespace, suffix) = if let Some(kind) = rest.strip_prefix("type.") {
             (Namespace::Types, kind)
         } else if let Some(kind) = rest.strip_prefix("member.") {

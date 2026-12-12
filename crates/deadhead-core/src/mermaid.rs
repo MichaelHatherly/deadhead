@@ -819,13 +819,7 @@ pub fn mermaid_clones(cx: &CorpusCx<'_>, granularity: Granularity) -> String {
     let mut out = header(&CLONE_CLASSES);
     let t = cx.config.clones();
     let mut clusters = cluster_duplicates(cx.files, t.min_size);
-    clusters.extend(cluster_near_duplicates(
-        cx.files,
-        t.min_size,
-        t.threshold,
-        t.radius_factor,
-        cx.pairs(),
-    ));
+    clusters.extend(cluster_near_duplicates(cx.files, t.near(), cx.pairs()));
     clusters.retain(|f| !f.suppressed);
     match granularity {
         Granularity::Unit => clones_unit(&mut out, &clusters, cx.roots()),

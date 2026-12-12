@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use deadhead_core::{
-    BUILTIN_RULES, Band, Config, ConfigSources, DEFAULT_MIN_SIZE, GrammarSource, Hosted, IgnoreSet,
-    Library, Loaded, MatchTest, Overrides, PatternKind, Predicate, PredicateArg, PredicateRegistry,
-    RELATIONAL_BANDS, Rule, RuleError, RuleKind, ScriptHost, ScriptPass, ScriptSpec, ScriptStage,
-    SkippedScript, SourceLimits, UnitScope, builtin_rules, collect_corpus, discover_config,
-    resolve_profiles, resolve_rules, script_predicates, script_rules, xdg_config_path,
+    BUILTIN_RULES, Band, Config, ConfigSources, CorpusWalk, DEFAULT_MIN_SIZE, GrammarSource,
+    Hosted, IgnoreSet, Library, Loaded, MatchTest, Overrides, PatternKind, Predicate, PredicateArg,
+    PredicateRegistry, RELATIONAL_BANDS, Rule, RuleError, RuleKind, ScriptHost, ScriptPass,
+    ScriptSpec, ScriptStage, SkippedScript, SourceLimits, UnitScope, builtin_rules,
+    discover_config, resolve_profiles, resolve_rules, script_predicates, script_rules,
+    xdg_config_path,
 };
 use deadhead_lua::LuaHost;
 use deadhead_testkit::write;
@@ -558,16 +559,9 @@ fn a_top_level_ignore_excludes_paths_from_collection() {
     let config = load(root.path(), "ignore = [\"vendor/\"]\n").config;
     assert_eq!(config.ignore(), ["vendor/"]);
     let set = IgnoreSet::new(config.ignore()).unwrap();
-    let corpus = collect_corpus(
-        &[root.path()],
-        &set,
-        &SourceLimits::default(),
-        &TestGrammars::new(),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let corpus = CorpusWalk::new(&set, &SourceLimits::default(), &TestGrammars::new())
+        .collect(&[root.path()])
+        .unwrap();
     assert_eq!(corpus.files, [root.path().join("m.jl")]);
 }
 

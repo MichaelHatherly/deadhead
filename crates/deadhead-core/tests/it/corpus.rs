@@ -2,7 +2,7 @@ use crate::support;
 
 use std::path::{Path, PathBuf};
 
-use deadhead_core::{CorpusError, IgnoreSet, SkipReason, SourceLimits, collect_corpus};
+use deadhead_core::{CorpusError, CorpusWalk, IgnoreSet, SkipReason, SourceLimits};
 use deadhead_testkit::write;
 use support::grammars::TestGrammars;
 
@@ -15,16 +15,9 @@ fn names(root: &Path, files: &[PathBuf]) -> Vec<String> {
 
 fn collect(root: &Path, ignore: &[&str]) -> Vec<String> {
     let set = IgnoreSet::new(ignore).unwrap();
-    let corpus = collect_corpus(
-        &[root],
-        &set,
-        &SourceLimits::default(),
-        &TestGrammars::new(),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let corpus = CorpusWalk::new(&set, &SourceLimits::default(), &TestGrammars::new())
+        .collect(&[root])
+        .unwrap();
     names(root, &corpus.files)
 }
 
@@ -51,16 +44,9 @@ fn ignore_is_a_no_op_for_a_single_named_file() {
     let file = dir.path().join("v.jl");
     write(&file, "f() = 1\n");
     let set = IgnoreSet::new(["*.jl"]).unwrap();
-    let corpus = collect_corpus(
-        &[&file],
-        &set,
-        &SourceLimits::default(),
-        &TestGrammars::new(),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let corpus = CorpusWalk::new(&set, &SourceLimits::default(), &TestGrammars::new())
+        .collect(&[&file])
+        .unwrap();
     assert_eq!(corpus.files, [file]);
 }
 
@@ -81,30 +67,16 @@ fn an_unparseable_file_is_skipped_not_collected() {
     write(&dir.path().join("b.tsx"), "x\n");
     write(&dir.path().join("a.jl"), "x = 1\n");
     let set = IgnoreSet::new(["b.tsx"]).unwrap();
-    let corpus = collect_corpus(
-        &[dir.path()],
-        &set,
-        &SourceLimits::default(),
-        &TestGrammars::new(),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let corpus = CorpusWalk::new(&set, &SourceLimits::default(), &TestGrammars::new())
+        .collect(&[dir.path()])
+        .unwrap();
     assert_eq!(names(dir.path(), &corpus.files), ["a.jl"]);
     assert_eq!(names(dir.path(), &corpus.skipped), ["a.tsx"]);
 
     let named = dir.path().join("a.tsx");
-    let corpus = collect_corpus(
-        &[&named],
-        &set,
-        &SourceLimits::default(),
-        &TestGrammars::new(),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let corpus = CorpusWalk::new(&set, &SourceLimits::default(), &TestGrammars::new())
+        .collect(&[&named])
+        .unwrap();
     assert_eq!(corpus.files, [] as [std::path::PathBuf; 0]);
     assert_eq!(corpus.skipped, [named]);
 }
@@ -115,16 +87,9 @@ fn a_root_named_twice_is_collected_once() {
     let file = dir.path().join("a.jl");
     write(&file, "x = 1\n");
     let set = IgnoreSet::default();
-    let corpus = collect_corpus(
-        &[dir.path(), file.as_path()],
-        &set,
-        &SourceLimits::default(),
-        &TestGrammars::new(),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let corpus = CorpusWalk::new(&set, &SourceLimits::default(), &TestGrammars::new())
+        .collect(&[dir.path(), file.as_path()])
+        .unwrap();
     assert_eq!(corpus.files, [file]);
 }
 
@@ -134,16 +99,9 @@ fn overlapping_roots_collect_a_file_once_under_its_first_spelling() {
     let file = dir.path().join("src/a.jl");
     write(&file, "x = 1\n");
     let set = IgnoreSet::default();
-    let corpus = collect_corpus(
-        &[dir.path().to_owned(), dir.path().join("src/../src")],
-        &set,
-        &SourceLimits::default(),
-        &TestGrammars::new(),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let corpus = CorpusWalk::new(&set, &SourceLimits::default(), &TestGrammars::new())
+        .collect(&[dir.path().to_owned(), dir.path().join("src/../src")])
+        .unwrap();
     assert_eq!(corpus.files, [file]);
 }
 
@@ -155,51 +113,22 @@ fn a_named_file_needs_a_language() {
     let set = IgnoreSet::default();
     let grammars = TestGrammars::new();
     assert!(matches!(
-        collect_corpus(
-            &[&file],
-            &set,
-            &SourceLimits::default(),
-            &grammars,
-            None,
-            None,
-            None
-        ),
+        CorpusWalk::new(&set, &SourceLimits::default(), &grammars).collect(&[&file]),
         Err(CorpusError::UnknownLanguage { .. })
     ));
-    let forced = collect_corpus(
-        &[&file],
-        &set,
-        &SourceLimits::default(),
-        &grammars,
-        Some("julia"),
-        None,
-        None,
-    )
-    .unwrap();
+    let forced = CorpusWalk::new(&set, &SourceLimits::default(), &grammars)
+        .with_language(Some("julia"))
+        .collect(&[&file])
+        .unwrap();
     assert_eq!(forced.files, [file]);
     assert!(matches!(
-        collect_corpus(
-            &[dir.path().join("missing.jl")],
-            &set,
-            &SourceLimits::default(),
-            &grammars,
-            None,
-            None,
-            None
-        ),
+        CorpusWalk::new(&set, &SourceLimits::default(), &grammars)
+            .collect(&[dir.path().join("missing.jl")]),
         Err(CorpusError::NoSuchPath { .. })
     ));
     let none: [&Path; 0] = [];
     assert!(matches!(
-        collect_corpus(
-            &none,
-            &set,
-            &SourceLimits::default(),
-            &grammars,
-            None,
-            None,
-            None
-        ),
+        CorpusWalk::new(&set, &SourceLimits::default(), &grammars).collect(&none),
         Err(CorpusError::NoPaths)
     ));
 }
@@ -253,16 +182,9 @@ fn a_directory_holding_another_repository_is_left_out() {
 
 fn collect_limited(root: &Path, limits: &SourceLimits) -> (Vec<String>, Vec<(String, SkipReason)>) {
     let set = IgnoreSet::default();
-    let corpus = collect_corpus(
-        &[root],
-        &set,
-        limits,
-        &TestGrammars::new(),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let corpus = CorpusWalk::new(&set, limits, &TestGrammars::new())
+        .collect(&[root])
+        .unwrap();
     let skipped = corpus
         .skipped_files
         .into_iter()
@@ -479,16 +401,9 @@ fn a_named_file_is_read_however_it_is_marked() {
         ..SourceLimits::default()
     };
     let set = IgnoreSet::default();
-    let corpus = collect_corpus(
-        &[&file],
-        &set,
-        &limits,
-        &TestGrammars::new(),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let corpus = CorpusWalk::new(&set, &limits, &TestGrammars::new())
+        .collect(&[&file])
+        .unwrap();
     assert_eq!(corpus.files, [file]);
     assert_eq!(corpus.skipped_files, [] as [deadhead_core::SkippedFile; 0]);
 }
@@ -506,16 +421,10 @@ fn the_digest_cache_keeps_a_files_marker_verdict() {
     let walk = |cache: &DigestCache| {
         let set = IgnoreSet::default();
         let limits = SourceLimits::default();
-        let corpus = collect_corpus(
-            &[&root],
-            &set,
-            &limits,
-            &TestGrammars::new(),
-            None,
-            Some(cache),
-            None,
-        )
-        .unwrap();
+        let corpus = CorpusWalk::new(&set, &limits, &TestGrammars::new())
+            .with_cache(Some(cache))
+            .collect(&[&root])
+            .unwrap();
         let skipped: Vec<String> = names(
             &root,
             &corpus

@@ -11,9 +11,9 @@ use std::thread::{self, JoinHandle};
 
 use deadhead_core::{
     Analysis, AnalyzeError, AnalyzeRequest, BandPair, Config, ConfigChoice, ConfigSources,
-    DEFAULT_CUT, DigestCache, Finding, Findings, Focus, GrammarSource, Granularity, GraphKind,
-    IgnoreSet, LeftOut, Location, MIN_PASS_READINGS, MIN_RANK_SAMPLES, Repository, RuleKind,
-    ScriptStage, SkippedFile, SourceLimits, Withheld, cognitive_complexity_lines, collect_corpus,
+    CorpusWalk, DEFAULT_CUT, DigestCache, Finding, Findings, Focus, GrammarSource, Granularity,
+    GraphKind, IgnoreSet, LeftOut, Location, MIN_PASS_READINGS, MIN_RANK_SAMPLES, Repository,
+    RuleKind, ScriptStage, SkippedFile, SourceLimits, Withheld, cognitive_complexity_lines,
     deepest_nesting_line, directive_example, left_out, metric_doc, rank_floor, relative_slashed,
     resolve_profiles,
 };
@@ -260,16 +260,11 @@ impl Space<'_> {
     /// dropped.
     fn listed_but_for_ignore(&self, dir: &Path) -> bool {
         let limits = SourceLimits::default();
-        collect_corpus(
-            &[dir],
-            &IgnoreSet::default(),
-            &limits,
-            &self.registry,
-            None,
-            None,
-            None,
-        )
-        .is_ok_and(|c| !(c.files.is_empty() && c.skipped.is_empty() && c.skipped_files.is_empty()))
+        CorpusWalk::new(&IgnoreSet::default(), &limits, &self.registry)
+            .collect(&[dir])
+            .is_ok_and(|c| {
+                !(c.files.is_empty() && c.skipped.is_empty() && c.skipped_files.is_empty())
+            })
     }
 
     /// The findings with a site under one of `scopes`, and the files left out under them,

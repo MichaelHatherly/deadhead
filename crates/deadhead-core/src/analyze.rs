@@ -25,12 +25,13 @@ use crate::config::{
     Config, ConfigError, ConfigSources, ConfigWarning, IgnoredConfig, Overrides, discover_config,
     resolve_profiles, resolve_rules,
 };
-use crate::corpus::{CorpusError, collect_corpus};
+use crate::corpus::{Corpus, CorpusError, CorpusWalk};
 use crate::corpus_cx::{CorpusCache, CorpusCx, CorpusPass};
 use crate::dependency_cycle::DependencyCycle;
 use crate::diff::{Repository, RepositoryError};
 use crate::digest::{
-    CompiledLanguage, DigestError, DigestKey, FileDigest, QueryCache, digest_file, digest_key,
+    CompiledLanguage, DigestError, DigestKey, FileDigest, QueryCache, StoredSource, digest_file,
+    digest_key,
 };
 use crate::digest_cache::DigestCache;
 use crate::distant_definition::DistantDefinition;
@@ -39,7 +40,9 @@ use crate::generated::SkippedFile;
 use crate::hub::Hub;
 use crate::ignore::{IgnoreError, IgnoreSet};
 use crate::incoherent_package::IncoherentPackage;
-use crate::libraries::{EmptyLibrary, LibraryDuplicates, LibraryNearDuplicates, reference_indices};
+use crate::libraries::{
+    EmptyLibrary, LibraryDuplicates, LibraryIndices, LibraryNearDuplicates, reference_indices,
+};
 use crate::metrics::{UNUSED_PARAMETER, unjudged_parameter_list};
 use crate::naturalness::Unnatural;
 use crate::patterns::{PatternQuery, PatternSource, PatternSpec, pattern_dirs, unmatched_patterns};
@@ -412,8 +415,13 @@ impl PreparedScan {
         let names = self.rules.iter().map(|r| r.name());
         let entry = cache.entry_key(&key, names, &self.pass_names);
         let (path, slot) = &self.entries[file];
-        let loaded = info_span!("cache_load")
-            .in_scope(|| cache.load(&entry, &self.languages[*slot], path, bytes, key));
+        let stored = StoredSource {
+            path,
+            source: bytes,
+            language: &self.languages[*slot],
+            key,
+        };
+        let loaded = info_span!("cache_load").in_scope(|| cache.load(&entry, stored));
         if let Some(digest) = loaded {
             return Ok((digest, DigestSource::Cache));
         }
@@ -434,38 +442,14 @@ pub fn prepare_scan(
     let config_span = info_span!("config").entered();
     let mut warnings = Vec::new();
     let config = resolve_config(request, &mut warnings)?;
-    let Scripted {
-        mut rules,
-        passes: scripted_passes,
-        predicates,
-        skipped: mut skipped_scripts,
-        declined_rules,
-        opted_in: mut opted_in_scripts,
-    } = load_scripts(request, &config)?;
+    let mut scripted = load_scripts(request, &config)?;
     let profiles = resolve_profiles(&config, grammars)?;
     drop(config_span);
-    let ignore = IgnoreSet::new(config.ignore())?;
-    let limits = config.source_limits();
-    let corpus = info_span!("walk").in_scope(|| {
-        let git = match request.repository {
-            Some(repo) if !limits.scan_gitignored => Some(repo.ignored_paths()?),
-            _ => None,
-        };
-        collect_corpus(
-            &request.roots,
-            &ignore,
-            &limits,
-            &profiles,
-            request.language.as_deref(),
-            request.digest_cache.filter(|_| !request.checkout),
-            git.as_deref(),
-        )
-        .map_err(AnalyzeError::from)
-    })?;
+    let corpus = walk_corpus(request, &config, &profiles)?;
     let patterns = PatternSource {
         dirs: resolve_pattern_dirs(request, &config),
         specs: config.patterns().to_vec(),
-        registry: Arc::clone(&predicates),
+        registry: Arc::clone(&scripted.predicates),
     };
     let compiled = CompiledSet {
         patterns: Some(&patterns),
@@ -475,27 +459,19 @@ pub fn prepare_scan(
     let (languages, entries) = info_span!("compile")
         .in_scope(|| assign_languages(&corpus.files, request, &profiles, compiled))?;
     queries.remember(&languages);
-    let declined = declined_patterns(&languages, &predicates);
-    rules.retain(|r| declined.iter().all(|d| d.rule != r.name()));
-    let declined_patterns: BTreeSet<String> = declined.iter().map(|d| d.rule.clone()).collect();
-    skipped_scripts.extend(declined);
-    skipped_scripts.sort();
-    opted_in_scripts.sort();
-    let skipped_warnings = skipped_scripts.iter().cloned();
-    warnings.extend(skipped_warnings.map(AnalyzeWarning::SkippedScript));
-    let opted_in_warnings = opted_in_scripts.iter().cloned();
-    warnings.extend(opted_in_warnings.map(AnalyzeWarning::OptedInScript));
+    let declined_patterns = scripted.decline(declined_patterns(&languages, &scripted.predicates));
+    warnings.extend(scripted.warnings());
     // A declined rule is still declared, so a directive naming it is no typo.
     let mut named = pass_names(&config);
-    named.extend(declined_rules);
+    named.extend(scripted.declined_rules);
     named.extend(declined_patterns.iter().cloned());
     Ok(PreparedScan {
         pass_names: named,
         config,
-        rules,
-        passes: scripted_passes,
-        skipped_scripts,
-        opted_in_scripts,
+        rules: scripted.rules,
+        passes: scripted.passes,
+        skipped_scripts: scripted.skipped,
+        opted_in_scripts: scripted.opted_in,
         warnings,
         paths: corpus.files,
         skipped: corpus.skipped,
@@ -503,6 +479,29 @@ pub fn prepare_scan(
         languages,
         entries,
         declined_patterns,
+    })
+}
+
+/// The request's corpus, walked under `config`'s ignore patterns and source limits with
+/// the languages `profiles` claims.
+fn walk_corpus(
+    request: &AnalyzeRequest<'_>,
+    config: &Config,
+    profiles: &impl GrammarSource,
+) -> Result<Corpus, AnalyzeError> {
+    let ignore = IgnoreSet::new(config.ignore())?;
+    let limits = config.source_limits();
+    info_span!("walk").in_scope(|| {
+        let git = match request.repository {
+            Some(repo) if !limits.scan_gitignored => Some(repo.ignored_paths()?),
+            _ => None,
+        };
+        CorpusWalk::new(&ignore, &limits, profiles)
+            .with_language(request.language.as_deref())
+            .with_cache(request.digest_cache.filter(|_| !request.checkout))
+            .with_git(git.as_deref())
+            .collect(&request.roots)
+            .map_err(AnalyzeError::from)
     })
 }
 
@@ -547,6 +546,35 @@ struct Scripted {
     /// The per-file scripted rules among `skipped`, which a directive may still name.
     declined_rules: Vec<String>,
     opted_in: Vec<OptedInScript>,
+}
+
+impl Scripted {
+    /// Leaves out the pattern rules a `declined` predicate holds back, listing each among the
+    /// skipped scripts, and returns their names. Sorts both script lists for the report.
+    fn decline(&mut self, declined: Vec<SkippedScript>) -> BTreeSet<String> {
+        self.rules
+            .retain(|r| declined.iter().all(|d| d.rule != r.name()));
+        let names = declined.iter().map(|d| d.rule.clone()).collect();
+        self.skipped.extend(declined);
+        self.skipped.sort();
+        self.opted_in.sort();
+        names
+    }
+
+    /// A warning for each script the host declined, then each it ran on an opt-in.
+    fn warnings(&self) -> impl Iterator<Item = AnalyzeWarning> + '_ {
+        let skipped = self
+            .skipped
+            .iter()
+            .cloned()
+            .map(AnalyzeWarning::SkippedScript);
+        let opted_in = self
+            .opted_in
+            .iter()
+            .cloned()
+            .map(AnalyzeWarning::OptedInScript);
+        skipped.chain(opted_in)
+    }
 }
 
 fn load_scripts(request: &AnalyzeRequest<'_>, config: &Config) -> Result<Scripted, RuleError> {
@@ -615,7 +643,7 @@ fn run(
         cache: None,
         pair_store: request.digest_cache,
     };
-    score_digests(request, grammars, scan, &files, cache)
+    scan.score(request, grammars, &files, cache)
 }
 
 /// Where a scan's corpus passes start from: what a warm caller kept in memory, and the
@@ -626,113 +654,119 @@ struct CorpusStart<'a> {
     pair_store: Option<&'a DigestCache>,
 }
 
-/// The corpus stages of [`analyze`] over `files`, one digest per file of `scan` in its
-/// order: the baseline, every file's findings, the corpus passes and the diff scope. The
-/// corpus passes start from what `cache` holds when given. Runs on the current
-/// rayon pool.
-pub fn analyze_digests(
-    request: &AnalyzeRequest<'_>,
-    grammars: &impl GrammarSource,
-    scan: PreparedScan,
-    files: &[FileDigest],
-    cache: Option<&CorpusCache>,
-) -> Result<Analysis, AnalyzeError> {
-    let start = CorpusStart {
-        cache,
-        pair_store: None,
-    };
-    score_digests(request, grammars, scan, files, start)
+impl PreparedScan {
+    /// The corpus stages of [`analyze`] over `files`, one digest per file of this scan in
+    /// its order: the baseline, every file's findings, the corpus passes and the diff scope.
+    /// The corpus passes start from what `cache` holds when given. Runs on the current rayon
+    /// pool.
+    pub fn analyze_digests(
+        self,
+        request: &AnalyzeRequest<'_>,
+        grammars: &impl GrammarSource,
+        files: &[FileDigest],
+        cache: Option<&CorpusCache>,
+    ) -> Result<Analysis, AnalyzeError> {
+        let start = CorpusStart {
+            cache,
+            pair_store: None,
+        };
+        self.score(request, grammars, files, start)
+    }
+
+    /// [`Self::analyze_digests`], its corpus passes starting from `start`.
+    fn score(
+        mut self,
+        request: &AnalyzeRequest<'_>,
+        grammars: &impl GrammarSource,
+        files: &[FileDigest],
+        start: CorpusStart<'_>,
+    ) -> Result<Analysis, AnalyzeError> {
+        assert_eq!(files.len(), self.len(), "one digest per file of the scan");
+        let unknown = files.iter().flat_map(|f| f.suppressions().warnings.iter());
+        let libraries = self.library_references(request, grammars, files)?;
+        let empty = libraries.empty.into_iter();
+        let warnings = unknown.cloned().map(AnalyzeWarning::UnknownMetric);
+        self.warnings
+            .extend(warnings.chain(empty.map(AnalyzeWarning::EmptyLibrary)));
+        let baseline_span = info_span!("baseline").entered();
+        let baseline = corpus_baseline(files, &self.rules);
+        let ranking = baseline.ranking(self.config.cut());
+        let mut withheld = ranking.withheld();
+        drop(baseline_span);
+        let scope = Scope::requested(request, files)?;
+        let mut findings = every_file_finding(files, &self.rules, &ranking, scope.as_ref());
+        let cx = CorpusCx::new(files, &self.config, &self.rules)
+            .with_references(&libraries.indices)
+            .with_roots(&request.roots)
+            .with_cache(start.cache)
+            .with_pair_store(start.pair_store)
+            .with_scope(scope.as_ref());
+        findings.extend(corpus_findings(&cx, &self.passes, scope.as_ref())?);
+        withheld.extend(cx.withheld());
+        let covered = covered_clones(&cx);
+        let ran = ran_patterns(&self.config, &self.declined_patterns);
+        let unmatched = info_span!("unmatched_patterns")
+            .in_scope(|| unmatched_patterns(files.iter().map(|f| f.index().patterns()), &ran));
+        let findings = info_span!("sort").in_scope(|| Findings::new(findings, unmatched));
+        Ok(Analysis {
+            findings: findings
+                .with_skipped_scripts(self.skipped_scripts)
+                .with_opted_in_scripts(self.opted_in_scripts)
+                .with_skipped_files(self.skipped_files)
+                .with_unjudged_parameters(unjudged_parameters(files, &self.rules, scope.as_ref())),
+            warnings: self.warnings,
+            skipped: self.skipped,
+            withheld,
+            covered,
+        })
+    }
+
+    /// The configured libraries indexed for a scan of `files`, and each library that holds
+    /// no file.
+    fn library_references(
+        &self,
+        request: &AnalyzeRequest<'_>,
+        grammars: &impl GrammarSource,
+        files: &[FileDigest],
+    ) -> Result<LibraryIndices, AnalyzeError> {
+        let profiles = resolve_profiles(&self.config, grammars)?;
+        let languages: BTreeSet<&str> = files.iter().map(FileDigest::language).collect();
+        info_span!("reference_indices").in_scope(|| {
+            reference_indices(
+                &self.config,
+                &self.paths,
+                &languages,
+                &profiles,
+                &request.reference_cache,
+            )
+        })
+    }
 }
 
-/// [`analyze_digests`], its corpus passes starting from `start`.
-fn score_digests(
-    request: &AnalyzeRequest<'_>,
-    grammars: &impl GrammarSource,
-    scan: PreparedScan,
+/// Every file's own findings against `ranking`, kept to `scope`, in corpus order.
+fn every_file_finding(
     files: &[FileDigest],
-    start: CorpusStart<'_>,
-) -> Result<Analysis, AnalyzeError> {
-    assert_eq!(files.len(), scan.len(), "one digest per file of the scan");
-    let PreparedScan {
-        config,
-        rules,
-        passes: scripted_passes,
-        skipped_scripts,
-        opted_in_scripts,
-        declined_patterns,
-        mut warnings,
-        paths,
-        skipped,
-        skipped_files,
-        ..
-    } = scan;
-    for f in files {
-        let unknown = f.suppressions().warnings.iter().cloned();
-        warnings.extend(unknown.map(AnalyzeWarning::UnknownMetric));
-    }
-    let profiles = resolve_profiles(&config, grammars)?;
-    let languages: BTreeSet<&str> = files.iter().map(FileDigest::language).collect();
-    let libraries = info_span!("reference_indices").in_scope(|| {
-        reference_indices(
-            &config,
-            &paths,
-            &languages,
-            &profiles,
-            &request.reference_cache,
-        )
-    })?;
-    warnings.extend(
-        libraries
-            .empty
-            .into_iter()
-            .map(AnalyzeWarning::EmptyLibrary),
-    );
-    let references = libraries.indices;
-
-    let baseline_span = info_span!("baseline").entered();
-    let baseline = corpus_baseline(files, &rules);
-    let ranking = baseline.ranking(config.cut());
-    let mut withheld = ranking.withheld();
-    drop(baseline_span);
-
-    let scope = Scope::requested(request, files)?;
-
-    let mut findings: Vec<Finding> = info_span!("file_findings").in_scope(|| {
+    rules: &[Arc<dyn Rule>],
+    ranking: &Ranking<'_>,
+    scope: Option<&Scope>,
+) -> Vec<Finding> {
+    info_span!("file_findings").in_scope(|| {
         files
             .par_iter()
-            .map(|f| file_findings(f, &rules, &ranking, scope.as_ref()))
+            .map(|f| file_findings(f, rules, ranking, scope))
             .collect::<Vec<_>>()
             .concat()
-    });
-    let cx = CorpusCx::new(files, &config, &rules)
-        .with_references(&references)
-        .with_roots(&request.roots)
-        .with_cache(start.cache)
-        .with_pair_store(start.pair_store)
-        .with_scope(scope.as_ref());
-    findings.extend(corpus_findings(&cx, &scripted_passes, scope.as_ref())?);
-    withheld.extend(cx.withheld());
-    let covered = covered_clones(&cx);
-    let ran: Vec<PatternSpec> = config
+    })
+}
+
+/// The config's pattern rules no declined predicate held back, the ones the scan ran.
+fn ran_patterns(config: &Config, declined: &BTreeSet<String>) -> Vec<PatternSpec> {
+    config
         .patterns()
         .iter()
-        .filter(|p| !declined_patterns.contains(&p.name))
+        .filter(|p| !declined.contains(&p.name))
         .cloned()
-        .collect();
-    let unmatched = info_span!("unmatched_patterns")
-        .in_scope(|| unmatched_patterns(files.iter().map(|f| f.index().patterns()), &ran));
-    let findings = info_span!("sort").in_scope(|| Findings::new(findings, unmatched));
-    Ok(Analysis {
-        findings: findings
-            .with_skipped_scripts(skipped_scripts)
-            .with_opted_in_scripts(opted_in_scripts)
-            .with_skipped_files(skipped_files)
-            .with_unjudged_parameters(unjudged_parameters(files, &rules, scope.as_ref())),
-        warnings,
-        skipped,
-        withheld,
-        covered,
-    })
+        .collect()
 }
 
 /// The parameter lists `unused_parameter` left unjudged for a parse error, at the list's

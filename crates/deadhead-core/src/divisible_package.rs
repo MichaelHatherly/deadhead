@@ -91,6 +91,47 @@ pub struct DirectoryReading {
     pub candidates: Vec<FolderCandidate>,
 }
 
+impl DirectoryReading {
+    /// The locations of `dir`'s finding: the directory, then each candidate folder whose ratio
+    /// reaches `warn`, each site the earliest file by path its children contract.
+    fn locations(&self, dir: &str, paths: &[String], fg: &FileGraph, warn: usize) -> Vec<Location> {
+        let cg = &self.graph;
+        let site = |children: &[usize], label: String| {
+            let node = children
+                .iter()
+                .map(|&c| cg.files[c][0])
+                .min_by(|&a, &b| paths[a].cmp(&paths[b]))
+                .unwrap_or(0);
+            Location {
+                label,
+                ..Location::new(paths[node].as_str(), fg.first_line[node], "")
+            }
+        };
+        let folders: Vec<&FolderCandidate> = self
+            .candidates
+            .iter()
+            .filter(|c| hundredths(c.ratio) >= warn)
+            .collect();
+        let placed: usize = folders.iter().map(|c| c.members.len()).sum();
+        let all: Vec<usize> = (0..cg.names.len()).collect();
+        let mut locations = vec![site(
+            &all,
+            format!("{dir}, {placed} of {} children placed", cg.names.len()),
+        )];
+        for folder in folders {
+            locations.push(site(
+                &folder.members,
+                format!(
+                    "{} children, {}% internal",
+                    folder.members.len(),
+                    hundredths(folder.ratio)
+                ),
+            ));
+        }
+        locations
+    }
+}
+
 /// The `:divisible_package` pass, off by default.
 pub struct DivisiblePackage;
 
@@ -212,27 +253,12 @@ fn folder_candidates(adj: &Adjacency, labels: &[usize], keep: &[usize]) -> Vec<F
         if group.len() < MIN_DIVISIBLE_GROUP {
             continue;
         }
-        let set: BTreeSet<usize> = group.iter().copied().collect();
-        let (mut inside, mut crossing) = (0.0, 0.0);
-        for &i in group {
-            for (j, &w) in &adj[i] {
-                if set.contains(j) {
-                    inside += w / 2.0;
-                } else {
-                    crossing += w;
-                }
-            }
-        }
-        let total = inside + crossing;
-        if total <= 0.0 {
+        let Some(ratio) = internal_ratio(adj, group) else {
             continue;
-        }
+        };
         let mut members: Vec<usize> = group.iter().map(|&i| keep[i]).collect();
         members.sort_unstable();
-        out.push(FolderCandidate {
-            members,
-            ratio: inside / total,
-        });
+        out.push(FolderCandidate { members, ratio });
     }
     out.sort_by(|a, b| {
         b.ratio
@@ -240,6 +266,24 @@ fn folder_candidates(adj: &Adjacency, labels: &[usize], keep: &[usize]) -> Vec<F
             .then_with(|| a.members.cmp(&b.members))
     });
     out
+}
+
+/// The share of `group`'s reference weight over `adj` that stays inside it, or `None` when
+/// its members carry no reference.
+fn internal_ratio(adj: &Adjacency, group: &[usize]) -> Option<f64> {
+    let set: BTreeSet<usize> = group.iter().copied().collect();
+    let (mut inside, mut crossing) = (0.0, 0.0);
+    for &i in group {
+        for (j, &w) in &adj[i] {
+            if set.contains(j) {
+                inside += w / 2.0;
+            } else {
+                crossing += w;
+            }
+        }
+    }
+    let total = inside + crossing;
+    (total > 0.0).then(|| inside / total)
 }
 
 /// One directory's reading, or `None` when the question does not apply to it: below
@@ -338,45 +382,11 @@ pub fn cluster_divisible_packages(
     let paths = file_paths(files);
     let mut scored = Vec::new();
     for dir in corpus_directories(&paths) {
-        let Some(DirectoryReading {
-            graph: cg,
-            candidates,
-        }) = read_divisible(&paths, fg, dir)
-        else {
+        let Some(read) = read_divisible(&paths, fg, dir) else {
             continue;
         };
-        let site = |children: &[usize], label: String| {
-            let node = children
-                .iter()
-                .map(|&c| cg.files[c][0])
-                .min_by(|&a, &b| paths[a].cmp(&paths[b]))
-                .unwrap_or(0);
-            Location {
-                label,
-                ..Location::new(paths[node].as_str(), fg.first_line[node], "")
-            }
-        };
-        let folders: Vec<&FolderCandidate> = candidates
-            .iter()
-            .filter(|c| hundredths(c.ratio) >= reading.band.0)
-            .collect();
-        let placed: usize = folders.iter().map(|c| c.members.len()).sum();
-        let all: Vec<usize> = (0..cg.names.len()).collect();
-        let mut locations = vec![site(
-            &all,
-            format!("{dir}, {placed} of {} children placed", cg.names.len()),
-        )];
-        for folder in folders {
-            locations.push(site(
-                &folder.members,
-                format!(
-                    "{} children, {}% internal",
-                    folder.members.len(),
-                    hundredths(folder.ratio)
-                ),
-            ));
-        }
-        scored.push((hundredths(candidates[0].ratio), locations));
+        let locations = read.locations(dir, &paths, fg, reading.band.0);
+        scored.push((hundredths(read.candidates[0].ratio), locations));
     }
     directory_findings(
         relational::DIVISIBLE_PACKAGE,

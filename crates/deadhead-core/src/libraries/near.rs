@@ -10,9 +10,8 @@ use super::finding::{
 };
 use super::{LibraryGrain, LibraryScan, RefAnchor, library_grain, library_pass_runs};
 use crate::clones::{
-    BandedSide, Histogram, anchor_floor, capped_length, clone_units, cross_candidates,
-    histogram_of, lcs_length, multiset_overlap, ratio, sorted_prefix, subtree_nodes, type_overlap,
-    unit_subtrees,
+    BandedScan, BandedSide, Histogram, anchor_floor, capped_length, clone_units, histogram_of,
+    lcs_length, multiset_overlap, ratio, sorted_prefix, subtree_nodes, type_overlap, unit_subtrees,
 };
 use crate::corpus_cx::{CorpusCx, CorpusPass};
 use crate::digest::FileDigest;
@@ -162,10 +161,11 @@ impl CorpusPass for LibraryNearDuplicates {
 
 /// Project code a library implements approximately, one `:library_near_duplicate` per
 /// project region, never across languages. The library side is indexed and the project's
-/// queried against it, size-banded as [`cross_candidates`] proposes and confirmed by an
-/// LCS read against the shorter side, so a library function almost wholly inside one of
-/// yours counts as much as the other way round, at `scan.clones`' library threshold and
-/// radius. The value is coverage of the project's enclosing unit. While `exact_runs`, the
+/// queried against it, size-banded as [`BandedScan::cross_candidates`] proposes and
+/// confirmed by an LCS read against the shorter side, so a library function almost wholly
+/// inside one of yours counts as much as the other way round, at `scan.clones`' library
+/// threshold and radius. The value is coverage of the project's enclosing unit. While
+/// `exact_runs`, the
 /// `:library_duplicate` pass reporting, an exact match is left to it, and so is a region a
 /// library holds exactly and every region of a unit a library holds exactly, unless that
 /// unit's site fails `scan.kept`, the diff scope. At the `Anchor` grain a region inside a
@@ -293,8 +293,8 @@ struct NearFeatures<'f, 'a> {
 /// `|LCS|` of two sides when it reaches `threshold` of the shorter side's capped length,
 /// where the within-corpus test reads the longer: a library function almost wholly inside
 /// one of yours is still a re-implementation. The bounds and the verdict divide by that one
-/// denominator, so neither can be retuned without the other, and [`cross_candidates`]
-/// proposes pairs by the multiset bound read against it.
+/// denominator, so neither can be retuned without the other, and
+/// [`BandedScan::cross_candidates`] proposes pairs by the multiset bound read against it.
 fn shorter_side_lcs(
     ours: &NearFeatures<'_, '_>,
     theirs: &NearFeatures<'_, '_>,
@@ -348,16 +348,8 @@ impl NearQuery<'_, '_> {
             shorter_side_lcs(&regions[idxs[q]].features(), &theirs, self.threshold)
                 .map(|lcs| (q, p, lcs))
         };
-        let (threshold, radius) = (self.threshold, self.radius_factor);
-        let hits = cross_candidates(
-            &query,
-            &search,
-            threshold,
-            radius,
-            &CROSS_BANDS,
-            admit,
-            keep,
-        );
+        let hits = BandedScan::new(&query, &search, self.radius_factor, &CROSS_BANDS)
+            .cross_candidates(self.threshold, admit, keep);
         for (q, p, lcs) in hits {
             let (library, anchor) = pool[p];
             matches.entry(idxs[q]).or_default().push(RefMatch {
@@ -372,8 +364,8 @@ impl NearQuery<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clones::CloneUnit;
     use crate::clones::test_corpus::{Rng, fixture_files, generated, unit};
-    use crate::clones::{CloneUnit, banded_candidates};
 
     fn features<'u, 'a>(u: &'u CloneUnit<'a>) -> NearFeatures<'u, 'a> {
         NearFeatures {
@@ -405,18 +397,11 @@ mod tests {
             shorter_side_lcs(&features(&project[q]), &features(&library[p]), threshold)
                 .map(|lcs| (q, p, lcs))
         };
+        let banded = BandedScan::new(&query, &search, radius_factor, &CROSS_BANDS);
         if scan {
-            banded_candidates(&query, &search, radius_factor, &CROSS_BANDS, admit, keep)
+            banded.candidates(admit, keep)
         } else {
-            cross_candidates(
-                &query,
-                &search,
-                threshold,
-                radius_factor,
-                &CROSS_BANDS,
-                admit,
-                keep,
-            )
+            banded.cross_candidates(threshold, admit, keep)
         }
     }
 
