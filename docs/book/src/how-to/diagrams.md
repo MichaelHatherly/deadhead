@@ -19,7 +19,12 @@ flowchart LR
   checkout_py -->|16.0| money_py
 ```
 
-Each node is a file and each arrow a weighted count of the references between two files. A
+Each node is a file. An arrow weighs the references from one file's functions to the
+functions of another, a reference matching several definitions split evenly between them.
+The view draws only those. It leaves out a reference from top-level code, one to a type,
+class or constant that binds no function, and one to a cross-cutting definition: one that more than 5% of the units
+able to see it name, and more than three. Two files joined only by types or by a shared
+helper draw no arrow, so the map shows where behaviour pulls, not every dependency. A
 subgraph is a community, the grouping `misplaced` and `scattered` read, titled with its number
 and the file most of its units sit in. A file is labelled by its path below the scanned
 directory. A misplaced or scattered node carries a class of that name.
