@@ -4,6 +4,7 @@
 #![allow(dead_code, reason = "each test binary uses a different part")]
 
 use std::fmt::Write as _;
+use std::sync::LazyLock;
 
 use super::queries as Q;
 use deadhead_core::{FileView, FlatTree, QueryIndex};
@@ -28,47 +29,70 @@ impl Indexed {
     }
 }
 
-/// `source` parsed in `language` and indexed with `query`, and with `scopes` when given.
+/// A language and the queries a source is indexed with.
+struct Grammar<'q> {
+    name: &'static str,
+    language: tree_sitter::Language,
+    query: &'q str,
+    scopes: Option<&'q str>,
+}
+
+impl Grammar<'_> {
+    fn index(&self, source: &str) -> Indexed {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&self.language).unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        let flat = FlatTree::from_tree(&tree);
+        let query = Q::concept(&self.language, self.query);
+        let scopes = self.scopes.map(|s| Q::scopes(&self.language, s));
+        let index = QueryIndex::build(&tree, &flat, query, scopes, source);
+        Indexed {
+            language: self.name,
+            flat,
+            index,
+            source: source.to_owned(),
+        }
+    }
+}
+
+/// `source` parsed in `language` and indexed with `query`, with no scopes query.
 pub fn index(
     name: &'static str,
     language: &tree_sitter::Language,
     query: &str,
-    scopes: Option<&str>,
     source: &str,
 ) -> Indexed {
-    let mut parser = tree_sitter::Parser::new();
-    parser.set_language(language).unwrap();
-    let tree = parser.parse(source, None).unwrap();
-    let flat = FlatTree::from_tree(&tree);
-    let query = Q::concept(language, query);
-    let scopes = scopes.map(|s| Q::scopes(language, s));
-    let index = QueryIndex::build(&tree, &flat, query, scopes, source);
-    Indexed {
-        language: name,
-        flat,
-        index,
-        source: source.to_owned(),
-    }
+    let grammar = Grammar {
+        name,
+        language: language.clone(),
+        query,
+        scopes: None,
+    };
+    grammar.index(source)
 }
 
+static JULIA: LazyLock<Grammar<'static>> = LazyLock::new(|| Grammar {
+    name: "julia",
+    language: tree_sitter_julia::LANGUAGE.into(),
+    query: JULIA_QUERY,
+    scopes: Some(JULIA_SCOPES),
+});
+
+static PYTHON: LazyLock<Grammar<'static>> = LazyLock::new(|| Grammar {
+    name: "python",
+    language: tree_sitter_python::LANGUAGE.into(),
+    query: PYTHON_QUERY,
+    scopes: Some(PYTHON_SCOPES),
+});
+
+/// `source` indexed with the bundled Julia queries.
 pub fn julia(source: &str) -> Indexed {
-    index(
-        "julia",
-        &tree_sitter_julia::LANGUAGE.into(),
-        JULIA_QUERY,
-        Some(JULIA_SCOPES),
-        source,
-    )
+    JULIA.index(source)
 }
 
+/// `source` indexed with the bundled Python queries.
 pub fn python(source: &str) -> Indexed {
-    index(
-        "python",
-        &tree_sitter_python::LANGUAGE.into(),
-        PYTHON_QUERY,
-        Some(PYTHON_SCOPES),
-        source,
-    )
+    PYTHON.index(source)
 }
 
 /// Julia source for `n` small functions of one to three parameters, each holding one

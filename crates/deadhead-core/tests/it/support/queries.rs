@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
-use deadhead_core::{CompiledLanguage, ConceptQuery, LanguageProfile, ScopesQuery};
+use deadhead_core::{
+    CompiledLanguage, ConceptQuery, LanguageProfile, QueryIndexError, ScopesQuery,
+};
 
 /// Leaks one value per key, so the cache can hand out `&'static` references.
 fn cached<T: Sync>(
@@ -39,15 +41,23 @@ fn key(language: &tree_sitter::Language, query: &str) -> String {
 
 /// `query` compiled for `language`, keyed by both.
 pub fn concept(language: &tree_sitter::Language, query: &str) -> &'static ConceptQuery {
-    cached(&CONCEPTS, &key(language, query), || {
-        ConceptQuery::new(language, query).unwrap()
-    })
+    compiled_query(&CONCEPTS, language, query, ConceptQuery::new)
 }
 
 /// The scopes query `query` compiled for `language`, keyed by both.
 pub fn scopes(language: &tree_sitter::Language, query: &str) -> &'static ScopesQuery {
-    cached(&SCOPES, &key(language, query), || {
-        ScopesQuery::new(language, query).unwrap()
+    compiled_query(&SCOPES, language, query, ScopesQuery::new)
+}
+
+/// `query` compiled by `compile` for `language`, once per `cache`, language and query.
+fn compiled_query<T: Sync>(
+    cache: &'static LazyLock<Mutex<HashMap<String, &'static T>>>,
+    language: &tree_sitter::Language,
+    query: &str,
+    compile: fn(&tree_sitter::Language, &str) -> Result<T, QueryIndexError>,
+) -> &'static T {
+    cached(cache, &key(language, query), || {
+        compile(language, query).unwrap()
     })
 }
 

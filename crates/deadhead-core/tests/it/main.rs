@@ -2,10 +2,12 @@
 
 mod support {
     pub mod agreement;
+    pub mod bug_marker;
     pub mod grammars;
     pub mod indexed;
     pub mod pipeline;
     pub mod queries;
+    pub mod scripts;
 }
 
 mod analyze;

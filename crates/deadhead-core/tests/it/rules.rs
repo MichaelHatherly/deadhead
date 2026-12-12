@@ -3,43 +3,13 @@ use crate::support;
 use std::sync::Arc;
 
 use deadhead_core::{
-    BUILTIN_RULES, Band, ConceptName, FindingKind, Measure, NodeId, OPTIONAL_RULES,
-    RELATIONAL_METRICS, Rule, RuleCx, RuleError, RuleKind, UnitScope, applies, builtin_rules,
-    cyclomatic, fan_out, measure_file, metric_names, rules_of_kind,
+    BUILTIN_RULES, Band, FindingKind, Measure, NodeId, OPTIONAL_RULES, RELATIONAL_METRICS, Rule,
+    RuleCx, RuleError, RuleKind, UnitScope, applies, builtin_rules, cyclomatic, fan_out,
+    measure_file, metric_names, rules_of_kind,
 };
 use deadhead_lua::LuaHost;
+use support::bug_marker::BugMarker;
 use support::indexed::julia;
-
-/// A user flag rule: every comment holding `BUG`.
-struct BugMarker;
-
-impl Rule for BugMarker {
-    fn name(&self) -> &'static str {
-        "bug_marker"
-    }
-
-    fn kind(&self) -> RuleKind {
-        RuleKind::Flag {
-            severity: Band::High,
-        }
-    }
-
-    fn scope(&self) -> UnitScope {
-        UnitScope::Any
-    }
-
-    fn measure(&self, cx: &RuleCx<'_>) -> Result<Measure, RuleError> {
-        let view = cx.view();
-        Ok(Measure::Hits(
-            view.index[ConceptName::Comment]
-                .nodes()
-                .iter()
-                .copied()
-                .filter(|&n| view.flat.text(n, view.source).contains("BUG"))
-                .collect(),
-        ))
-    }
-}
 
 /// A scalar rule that measures one value whatever the file holds, so its length is wrong
 /// for any file without exactly one unit.
@@ -217,7 +187,7 @@ fn a_user_rule_measures_like_a_builtin_flag() {
     let i = julia("function f()\n    # BUG: broken\n    return 1\nend\n");
     let view = i.view();
     let mut rules = builtin_rules(&LuaHost::default()).unwrap();
-    rules.push(Arc::new(BugMarker));
+    rules.push(Arc::new(BugMarker(Band::High)));
     let measures = measure_file(&view, &rules).unwrap();
     let Measure::Hits(hits) = &measures[rules.len() - 1] else {
         panic!("a flag measures hits");

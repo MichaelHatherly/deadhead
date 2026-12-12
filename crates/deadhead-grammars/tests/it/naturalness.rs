@@ -18,12 +18,8 @@ use digests::digest;
 use tempfile::TempDir;
 
 /// `streams` interned into one table.
-// deadhead-ignore: duplicate -- interns nested token streams, as its twin does through a different table
-fn interned<'a>(table: &mut TokenTable<'a>, streams: &[&[&'a str]]) -> Vec<Vec<u32>> {
-    streams
-        .iter()
-        .map(|s| s.iter().map(|t| table.intern(t)).collect())
-        .collect()
+fn interned(table: &mut TokenTable, streams: &[&[&str]]) -> Vec<Vec<u32>> {
+    streams.iter().map(|s| table.intern_all(s)).collect()
 }
 
 fn model(streams: &[Vec<u32>]) -> NGramModel {

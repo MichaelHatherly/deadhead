@@ -31,8 +31,20 @@ impl Indexed {
     }
 }
 
-fn edge(a: &str, b: &str) -> ((String, String), usize) {
-    ((a.to_owned(), b.to_owned()), 1)
+/// Asserts the reference edges of the Julia `src`, each `(referrer, definition, count)`.
+fn assert_edges(src: &str, expected: &[(&str, &str, usize)]) {
+    let expected: BTreeMap<_, _> = expected
+        .iter()
+        .map(|&(a, b, w)| ((a.to_owned(), b.to_owned()), w))
+        .collect();
+    assert_eq!(julia(src).edges(), expected, "{src}");
+}
+
+/// Asserts that `one()` and `two()`, each reading `reference` below `definition`, each
+/// draw one reference edge to `target`.
+fn assert_both_readers_point_at(definition: &str, reference: &str, target: &str) {
+    let src = format!("{definition}\none() = {reference}\ntwo() = {reference}\n");
+    assert_edges(&src, &[("one", target, 1), ("two", target, 1)]);
 }
 
 fn names(groups: &[&[&str]]) -> Vec<Vec<String>> {
@@ -44,30 +56,21 @@ fn names(groups: &[&[&str]]) -> Vec<Vec<String>> {
 
 #[test]
 fn a_reference_edge_points_from_the_referrer_to_the_definition() {
-    let i = julia("helper() = 1\none() = helper()\ntwo() = helper()\n");
     // Both callers name `helper`, and neither names the other.
-    assert_eq!(
-        i.edges(),
-        BTreeMap::from([edge("one", "helper"), edge("two", "helper")])
-    );
+    assert_both_readers_point_at("helper() = 1", "helper()", "helper");
 }
 
 #[test]
 fn a_file_scope_definition_is_a_reference_edge_target_of_its_own() {
-    let i = julia("const X = 1\none() = X\ntwo() = X\n");
     // `X` is a unit but not a callable; here it is the node both readers point at.
-    assert_eq!(
-        i.edges(),
-        BTreeMap::from([edge("one", "X"), edge("two", "X")])
-    );
+    assert_both_readers_point_at("const X = 1", "X", "X");
 }
 
 #[test]
 fn a_reference_edge_counts_every_reference() {
-    let i = julia("helper() = 1\nboth() = helper() + helper()\n");
-    assert_eq!(
-        i.edges(),
-        BTreeMap::from([(("both".to_owned(), "helper".to_owned()), 2)])
+    assert_edges(
+        "helper() = 1\nboth() = helper() + helper()\n",
+        &[("both", "helper", 2)],
     );
 }
 
@@ -101,8 +104,9 @@ fn binding_groups_split_a_file_into_independent_concerns_python() {
 
 #[test]
 fn binding_groups_join_a_cohesive_file() {
-    let i = julia("h(x) = x + 1\nf1(p) = h(p)\nf2(p) = h(p) + h(p)\nf3(p) = h(f1(p))\n");
-    assert!(i.cohesive());
+    assert!(
+        julia("h(x) = x + 1\nf1(p) = h(p)\nf2(p) = h(p) + h(p)\nf3(p) = h(f1(p))\n").cohesive()
+    );
 }
 
 #[test]
@@ -119,8 +123,7 @@ fn binding_groups_ubiquity_drop_separates_concerns_sharing_a_utility() {
 #[test]
 fn binding_groups_pair_a_nested_callable_with_its_enclosing_one() {
     // `inner` names nothing `outer` names, so only the nesting joins them.
-    let i = julia("function outer(x)\n    inner(y) = y\n    return 1\nend\n");
-    assert!(i.cohesive());
+    assert!(julia("function outer(x)\n    inner(y) = y\n    return 1\nend\n").cohesive());
 }
 
 #[test]

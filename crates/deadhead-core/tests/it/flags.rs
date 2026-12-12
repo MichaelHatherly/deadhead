@@ -190,9 +190,13 @@ fn stub_markers_julia() {
 
 #[test]
 fn stub_markers_match_whole_words_in_any_case() {
-    assert_eq!(jl(stub_markers, "# todo: later\nx = 1\n"), 1);
-    assert_eq!(jl(stub_markers, "# hack_around and TODOS\nx = 1\n"), 0);
-    assert_eq!(jl(stub_markers, "# (XXX)\nx = 1\n"), 1);
+    for (src, want) in [
+        ("# todo: later\nx = 1\n", 1),
+        ("# hack_around and TODOS\nx = 1\n", 0),
+        ("# (XXX)\nx = 1\n", 1),
+    ] {
+        assert_eq!(jl(stub_markers, src), want, "{src}");
+    }
 }
 
 // A word boundary is read by Unicode: a letter in any script continues the word, and
@@ -309,23 +313,26 @@ fn unused_parameters_need_a_scopes_query() {
         "python",
         &tree_sitter_python::LANGUAGE.into(),
         query,
-        None,
         "def f(a, b):\n    return a + b\n",
     );
     assert_eq!(i.hits(unused_parameters), 0);
 }
 
+// A local nothing reads is a leftover.
 #[test]
-fn unused_locals_julia() {
+fn unused_locals_flag_a_local_nothing_reads_julia() {
     let unused = |src| jl(unused_locals, src);
-    // A local nothing reads is a leftover.
     assert_eq!(
         unused("function f()\n    x = 1\n    y = 2\n    return x\nend\n"),
         1
     );
     assert_eq!(unused("function f()\n    x = 1\n    return x\nend\n"), 0);
+}
 
-    // Reassignment is one variable, flagged once when never read.
+// Reassignment is one variable, flagged once when never read.
+#[test]
+fn unused_locals_read_a_reassignment_as_one_variable_julia() {
+    let unused = |src| jl(unused_locals, src);
     assert_eq!(
         unused("function f()\n    x = 1\n    x = 2\n    return 3\nend\n"),
         1
@@ -334,8 +341,12 @@ fn unused_locals_julia() {
         unused("function f()\n    x = 1\n    x = 2\n    return x\nend\n"),
         0
     );
+}
 
-    // An unused loop binding is flagged; the underscore convention escapes.
+// An unused loop binding is flagged; the underscore convention escapes.
+#[test]
+fn unused_locals_flag_a_loop_binding_but_not_an_underscore_julia() {
+    let unused = |src| jl(unused_locals, src);
     assert_eq!(
         unused("function f(n)\n    for i in 1:n\n        g()\n    end\n    return n\nend\n"),
         1
@@ -348,11 +359,18 @@ fn unused_locals_julia() {
         unused("function f()\n    _tmp = g()\n    return 1\nend\n"),
         0
     );
+}
 
-    // A top-level binding belongs to `unreferenced`, not here.
-    assert_eq!(unused("x = 1\n"), 0);
+// A top-level binding belongs to `unreferenced`, not here.
+#[test]
+fn unused_locals_leave_a_top_level_binding_out_julia() {
+    assert_eq!(jl(unused_locals, "x = 1\n"), 0);
+}
 
-    // Assignment-shaped non-bindings never flag: a keyword argument, a NamedTuple field.
+// Assignment-shaped non-bindings never flag: a keyword argument, a NamedTuple field.
+#[test]
+fn unused_locals_skip_assignment_shaped_non_bindings_julia() {
+    let unused = |src| jl(unused_locals, src);
     assert_eq!(
         unused("function f(xs)\n    sort!(xs; by = abs)\n    return xs\nend\n"),
         0
@@ -361,10 +379,14 @@ fn unused_locals_julia() {
         unused("function f()\n    return (added = true, cur = 1)\nend\n"),
         0
     );
+}
 
-    // Rebinding an enclosing local from a nested scope is the same variable.
+// Rebinding an enclosing local from a nested scope is the same variable.
+#[test]
+fn unused_locals_read_a_nested_rebinding_as_the_same_variable_julia() {
     assert_eq!(
-        unused(
+        jl(
+            unused_locals,
             "function f(xs)\n    best = 0\n    for x in xs\n        best = x\n    end\n    return best\nend\n"
         ),
         0
