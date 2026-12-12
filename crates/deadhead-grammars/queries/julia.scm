@@ -199,3 +199,7 @@
 ; A string's literal text, which a clone reads as part of the one literal node.
 ([(string_literal) (command_literal) (prefixed_string_literal) (prefixed_command_literal)]
   [(content) (escape_sequence)] @literal_text)
+
+; A write to a variable or place, which changes state rather than yielding a value. Julia's
+; `assignment` node also holds a keyword argument and a named-tuple field.
+[(assignment) (compound_assignment_expression)] @assignment

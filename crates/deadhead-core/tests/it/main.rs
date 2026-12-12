@@ -1,12 +1,12 @@
 //! Every integration test of deadhead-core, one module per file, linked as one binary.
 
 mod support {
-    pub mod agreement;
+    pub use deadhead_testkit::{agreement, queries};
+
     pub mod bug_marker;
     pub mod grammars;
     pub mod indexed;
     pub mod pipeline;
-    pub mod queries;
     pub mod scripts;
 }
 

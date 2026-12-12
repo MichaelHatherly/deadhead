@@ -12,8 +12,8 @@ use std::path::Path;
 use crate::support::digests;
 
 use deadhead_core::{
-    Band, Config, ConfigChoice, ConfigSources, FileDigest, Finding, FindingKind, NearSettings,
-    Vocabulary, cluster_duplicates, cluster_near_duplicates, cluster_reimplementations,
+    Band, Config, ConfigChoice, ConfigSources, CorpusCx, FileDigest, Finding, FindingKind,
+    NearSettings, Vocabulary, cluster_near_duplicates, cluster_reimplementations,
     reimpl_candidates, reimpl_score, reimpl_units, subtokens,
 };
 use tempfile::TempDir;
@@ -54,17 +54,35 @@ function sum_lengths(items)
 end
 ";
 
-/// The reimplementation findings over `spec` at a minimum size of 5 and a threshold of 0.1,
-/// with no clone findings to defer to.
+/// A config at a clone floor of 5 and a reimplementation threshold of `threshold`, with
+/// `clones` added to its `[clones]` table.
+fn reimpl_config(threshold: f64, clones: &str) -> Config {
+    let toml =
+        format!("[clones]\nmin_size = 5\n{clones}[reimplementation]\nthreshold = {threshold}\n");
+    Config::from_toml(&toml, Path::new("c.toml"))
+        .unwrap()
+        .config
+}
+
+/// The reimplementation findings over `files` under `config`, unranked.
+fn reimplementations_under(files: &[FileDigest], config: &Config) -> Vec<Finding> {
+    cluster_reimplementations(&CorpusCx::new(files, config, &[]))
+}
+
+/// The reimplementation findings over `files` at a clone floor of 5 and `threshold`.
+fn reimplementations_at(files: &[FileDigest], threshold: f64) -> Vec<Finding> {
+    reimplementations_under(files, &reimpl_config(threshold, ""))
+}
+
+/// The reimplementation findings over `spec` at a clone floor of 5 and a threshold of 0.1.
 fn reimplementations(spec: &[(&str, &str, &str)]) -> Vec<Finding> {
-    cluster_reimplementations(&digests::digest(spec), 5, 0.1, &[])
+    reimplementations_at(&digests::digest(spec), 0.1)
 }
 
 fn set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-// deadhead-ignore: duplicate -- a one-line field projection, as its twin is over an unrelated type
 fn units_named(f: &Finding) -> BTreeSet<String> {
     f.locations.iter().map(|l| l.unit.clone()).collect()
 }
@@ -204,7 +222,7 @@ fn cluster_reimplementations_flags_vocabulary_twins() {
         ("julia", "b.jl", FETCH_RETRYING),
         ("julia", "c.jl", BACKGROUND),
     ]);
-    let findings = cluster_reimplementations(&files, 5, 0.3, &[]);
+    let findings = reimplementations_at(&files, 0.3);
     assert_eq!(findings.len(), 1, "{findings:?}");
     let f = &findings[0];
     assert_eq!(f.metric, "reimplementation");
@@ -280,7 +298,7 @@ fn cluster_reimplementations_skips_pairs_far_apart_in_size() {
     let sizes: Vec<usize> = reimpl_units(&files, 5).iter().map(|u| u.size).collect();
     assert!(2 * sizes[0] < sizes[1], "{sizes:?}");
     assert_eq!(
-        cluster_reimplementations(&files, 5, 0.1, &[]),
+        reimplementations_at(&files, 0.1),
         [] as [deadhead_core::Finding; 0]
     );
 }
@@ -307,13 +325,15 @@ fn cluster_reimplementations_defers_to_clone_findings() {
     };
     let clones = cluster_near_duplicates(&files, settings, None);
     assert!(!clones.is_empty(), "the pair is a near-miss clone");
+    let near = reimpl_config(0.1, "threshold = 0.8\nradius_factor = 0.5\n");
     assert_eq!(
-        cluster_reimplementations(&files, 5, 0.1, &clones),
+        reimplementations_under(&files, &near),
         [] as [deadhead_core::Finding; 0]
     );
     // Without the handoff the pair would fire.
+    let exact_only = reimpl_config(0.1, "threshold = 1.0\n");
     assert_ne!(
-        cluster_reimplementations(&files, 5, 0.1, &[]),
+        reimplementations_under(&files, &exact_only),
         [] as [deadhead_core::Finding; 0]
     );
 }
@@ -336,7 +356,7 @@ fn cluster_reimplementations_marks_a_suppressed_pair() {
         ("julia", "b.jl", &src("fetch_b", "2 + 2")),
         ("julia", "c.jl", BACKGROUND),
     ]);
-    let findings = cluster_reimplementations(&files, 5, 0.1, &[]);
+    let findings = reimplementations_at(&files, 0.1);
     assert!(!findings.is_empty(), "suppressed is marked, never dropped");
     assert!(findings.iter().all(|f| f.suppressed));
 }
@@ -529,10 +549,7 @@ fn the_rank_orders_reimplementation_pairs_without_rescoring_them() {
     let d = dir.path();
     let files = two_families(d);
     let config = enabled();
-    let c = config.clones();
-    let mut clones = cluster_duplicates(&files, c.min_size);
-    clones.extend(cluster_near_duplicates(&files, c.near(), None));
-    let before = cluster_reimplementations(&files, c.min_size, config.reimpl_threshold(), &clones);
+    let before = reimplementations_under(&files, &config);
     assert_eq!(before.len(), 2);
 
     let after = reimpl_findings(d, ConfigChoice::Given(config));

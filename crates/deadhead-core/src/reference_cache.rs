@@ -16,10 +16,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::libraries::{IndexOptions, Library, LibraryGrain, RefAnchor, ReferenceIndex};
 use crate::profile::GrammarSource;
 
-/// The on-disk layout. Bumped whenever [`RefAnchor`] or [`ReferenceIndex`] changes shape;
+/// The on-disk layout. Bumped whenever [`RefAnchor`] or [`ReferenceIndex`] changes shape or
+/// meaning, which the deadhead version alone would miss between releases;
 /// it goes into the cache key and into the entry itself, so an entry written to a layout
 /// this deadhead does not know is both missed on lookup and refused on read.
-pub const REFERENCE_FORMAT: u32 = 1;
+pub const REFERENCE_FORMAT: u32 = 2;
 
 /// The bytes an entry opens with. A file that does not start with these is not an index,
 /// so reading stops before anything is sized from its content.

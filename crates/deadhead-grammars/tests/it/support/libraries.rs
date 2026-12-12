@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use deadhead_testkit::chain_body;
-pub use deadhead_testkit::julia::chain;
+pub use deadhead_testkit::julia::{chain, guards};
 
 /// [`chain`] in Python.
 pub fn pychain(name: &str, n: usize) -> String {
@@ -30,16 +30,6 @@ pub fn nested_chain(name: &str, n: usize, pad: usize) -> String {
         s,
         "        return {name}{n}\n    end\n    return {name}x\nend\n"
     );
-    s
-}
-
-/// A function of `n` guard clauses, a shape unlike [`chain`].
-pub fn guards(name: &str, n: usize) -> String {
-    let mut s = format!("function {name}({name}0)\n");
-    for i in 1..=n {
-        let _ = writeln!(s, "    if {name}0 > {i}\n        return {i}\n    end");
-    }
-    s.push_str("    return 0\nend\n");
     s
 }
 

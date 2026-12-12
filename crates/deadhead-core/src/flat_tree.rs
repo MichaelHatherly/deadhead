@@ -45,7 +45,6 @@ fn link(raw: u32) -> Option<NodeId> {
 
 /// Tree-sitter keeps byte offsets, rows and columns as `u32`, so the widening it does on the
 /// way out of its API narrows back without loss.
-// deadhead-ignore: near_duplicate -- one-line checked cast, each with its own invariant message
 fn narrow(value: usize) -> u32 {
     u32::try_from(value).expect("tree-sitter positions fit in u32")
 }

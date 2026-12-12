@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use tracing::info_span;
+use tracing::{Span, info_span};
 
 use crate::baseline::WithheldRank;
 use crate::clones::{
@@ -217,14 +217,33 @@ impl<'a> CorpusCx<'a> {
         }
     }
 
+    /// `cluster`'s findings under the reading of `band` and `min_files`, its withheld rank
+    /// kept for [`Self::withheld`].
+    pub fn rank(
+        &self,
+        band: BandPair,
+        min_files: usize,
+        cluster: impl FnOnce(&Self, &Reading) -> Ranked,
+    ) -> Vec<Finding> {
+        self.keep_withheld(cluster(self, &self.reading(band, min_files)))
+    }
+
     /// The corpus unit graph over [`Self::linkage`], cross-cutting references dropped.
-    // deadhead-ignore: duplicate -- lazy getters over different graphs
     pub fn unit_graph(&self) -> &CorpusGraph {
-        self.unit_graph.get_or_init(|| {
-            let (symbols, linkage) = (self.symbols(), self.linkage());
-            let _span = info_span!("unit_graph").entered();
-            build_corpus_graph(self.files, symbols, linkage)
-        })
+        self.unit_graph
+            .get_or_init(|| self.over_linkage(info_span!("unit_graph"), build_corpus_graph))
+    }
+
+    /// `build` over the files, [`Self::symbols`] and [`Self::linkage`], inside `span`. The
+    /// span is entered only once both are read, so their own spans do not nest in it.
+    fn over_linkage<G>(
+        &self,
+        span: Span,
+        build: fn(&[FileDigest], &SymbolTable, &ResolvedLinkage) -> G,
+    ) -> G {
+        let (symbols, linkage) = (self.symbols(), self.linkage());
+        let _span = span.entered();
+        build(self.files, symbols, linkage)
     }
 
     /// Per file, whether its path follows its language's test convention or matches one of
@@ -272,13 +291,9 @@ impl<'a> CorpusCx<'a> {
     }
 
     /// The corpus file graph over [`Self::linkage`], every reference kept.
-    // deadhead-ignore: duplicate -- lazy getters over different graphs
     pub fn file_graph(&self) -> &FileGraph {
-        self.file_graph.get_or_init(|| {
-            let (symbols, linkage) = (self.symbols(), self.linkage());
-            let _span = info_span!("file_graph").entered();
-            build_file_graph(self.files, symbols, linkage)
-        })
+        self.file_graph
+            .get_or_init(|| self.over_linkage(info_span!("file_graph"), build_file_graph))
     }
 
     /// Where each file sits in [`Self::file_graph`]'s directory contraction and its
@@ -329,7 +344,7 @@ impl<'a> CorpusCx<'a> {
 
     /// `findings` ranked by [`rank_clones`], which reads the module graph only when there
     /// is a cluster to rank.
-    fn ranked(&self, mut findings: Vec<Finding>) -> Vec<Finding> {
+    pub(crate) fn ranked(&self, mut findings: Vec<Finding>) -> Vec<Finding> {
         if !findings.is_empty() {
             rank_clones(&mut findings, self.module_placement());
         }
@@ -337,8 +352,9 @@ impl<'a> CorpusCx<'a> {
     }
 }
 
-/// A pass over the whole corpus, the relational metrics no single file answers. A pass
-/// gated by a `[rules]` key reads the config and returns nothing when it is off. It marks
+/// A pass over the whole corpus, the relational metrics no single file answers. `analyze`
+/// runs a pass in [`OPT_IN_RELATIONAL`](crate::config::OPT_IN_RELATIONAL) only when its
+/// `[rules]` key turns it on. A pass marks
 /// its own suppressed findings from the files' directives; `analyze` scopes what it
 /// returns to the diff.
 pub trait CorpusPass: Send + Sync {

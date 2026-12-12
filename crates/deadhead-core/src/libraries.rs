@@ -33,7 +33,7 @@ use crate::ignore::IgnoreSet;
 use crate::linkage::{CorpusPaths, linkage};
 use crate::profile::GrammarSource;
 use crate::reference_cache::{ReferenceCache, load_reference, reference_key, store_reference};
-use crate::report::Location;
+use crate::report::{Finding, Location};
 use crate::resolution::{DeclaredLinkage, SymbolTable, corpus_symbols, public_surface};
 use crate::rules::relational;
 
@@ -374,15 +374,21 @@ pub struct LibraryIndices {
     pub empty: Vec<EmptyLibrary>,
 }
 
-/// One [`ReferenceIndex`] per library `config` names, with the scanned `corpus` excluded
-/// from each, and each library holding no file in one of the corpus's `languages`. Empty
+/// The corpus a scan reads the libraries against: its files, which no library indexes, and
+/// the languages they hold.
+pub struct ScannedCorpus<'a> {
+    pub paths: &'a [PathBuf],
+    pub languages: BTreeSet<&'a str>,
+}
+
+/// One [`ReferenceIndex`] per library `config` names, with the `scanned` files excluded
+/// from each, and each library holding no file in one of the scanned languages. Empty
 /// when no library is configured, or when `[rules]` turned both library passes off:
 /// indexing is the dominant cost of a cross-corpus scan, so a project running neither pass
 /// pays none of it.
 pub fn reference_indices(
     config: &Config,
-    corpus: &[PathBuf],
-    languages: &BTreeSet<&str>,
+    scanned: &ScannedCorpus<'_>,
     profiles: &impl GrammarSource,
     cache: &ReferenceCache,
 ) -> Result<LibraryIndices, AnalyzeError> {
@@ -391,7 +397,8 @@ pub fn reference_indices(
     if !running || config.libraries().is_empty() {
         return Ok(LibraryIndices::default());
     }
-    let exclude: HashSet<PathBuf> = corpus
+    let exclude: HashSet<PathBuf> = scanned
+        .paths
         .iter()
         .filter_map(|p| dunce::canonicalize(p).ok())
         .collect();
@@ -405,17 +412,17 @@ pub fn reference_indices(
     let mut out = LibraryIndices::default();
     for library in config.libraries() {
         let paths = library_paths(library, profiles, options.exclude)?;
-        let scanned = |p: &PathBuf| {
+        let in_scan = |p: &PathBuf| {
             profiles
                 .for_path(p)
-                .is_some_and(|l| languages.contains(&*l.name))
+                .is_some_and(|l| scanned.languages.contains(&*l.name))
         };
-        if !paths.iter().any(scanned) {
+        if !paths.iter().any(in_scan) {
             let all = library_paths(library, profiles, &HashSet::new())?;
             out.empty.push(EmptyLibrary {
                 library: library.name().to_owned(),
                 roots: library.roots().to_vec(),
-                scanned: all.iter().filter(|p| scanned(p)).count(),
+                scanned: all.iter().filter(|p| in_scan(p)).count(),
             });
         }
         out.indices
@@ -430,14 +437,42 @@ pub(crate) fn library_pass_runs(cx: &CorpusCx<'_>, rule: &str) -> bool {
     !cx.references.is_empty() && cx.config.rule_enabled(rule, true)
 }
 
-/// What both library passes match the project against: the indexed libraries, the clone
-/// thresholds, and `kept`, the diff scope a site must fall in to stand for the regions inside
+/// `cluster`'s findings over `cx` when the library pass reporting `rule` runs, else none.
+pub(crate) fn run_library_pass(
+    cx: &CorpusCx<'_>,
+    rule: &str,
+    cluster: fn(&CorpusCx<'_>) -> Vec<Finding>,
+) -> Vec<Finding> {
+    if library_pass_runs(cx, rule) {
+        cluster(cx)
+    } else {
+        Vec::new()
+    }
+}
+
+/// What both library passes match the project against: the indexed libraries and the clone
+/// thresholds of `cx`, whose diff scope a site must fall in to stand for the regions inside
 /// it.
 #[derive(Clone, Copy)]
-pub struct LibraryScan<'a> {
+pub(crate) struct LibraryScan<'a> {
     pub references: &'a [ReferenceIndex],
     pub clones: &'a CloneThresholds,
-    pub kept: &'a (dyn Fn(&Location) -> bool + Sync),
+    cx: &'a CorpusCx<'a>,
+}
+
+impl<'a> LibraryScan<'a> {
+    pub(crate) fn new(cx: &'a CorpusCx<'a>) -> Self {
+        Self {
+            references: cx.references,
+            clones: cx.config.clones(),
+            cx,
+        }
+    }
+
+    /// Whether the site `l` falls in the diff scope.
+    pub(crate) fn kept(&self, l: &Location) -> bool {
+        self.cx.in_scope_at(l)
+    }
 }
 
 /// The grain the near pass and the index it reads agree on, resolved in one place so a

@@ -3,18 +3,18 @@
 
 use crate::support::digests;
 use crate::support::findings::{at, only, scanned};
+use crate::support::passes::{pass_findings, reading};
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use deadhead_core::{
     Band, ChildGraph, Config, ConfigChoice, ConfigSources, FileDigest, FileGraph, Finding,
-    FindingKind, MIN_DIVISIBLE_DIRS, Reading, build_file_graph, child_graph,
-    cluster_divisible_packages, corpus_symbols, fold_edges, movable_children, read_divisible,
-    resolve_linkage,
+    FindingKind, MIN_DIVISIBLE_DIRS, build_file_graph, child_graph, cluster_divisible_packages,
+    corpus_symbols, fold_edges, movable_children, read_divisible, resolve_linkage,
 };
 use deadhead_testkit::write;
-use digests::digest;
+use digests::digest_julia;
 use tempfile::TempDir;
 
 /// How [`layout`] builds a directory: groups of files referencing only their own group,
@@ -121,23 +121,11 @@ fn layout(dir: &str, spec: &Layout, entry: &str) -> Vec<(String, String)> {
 
 /// The digested corpus, its paths and its file graph.
 fn corpus(sources: &[(String, String)]) -> (Vec<FileDigest>, Vec<String>, FileGraph) {
-    let spec: Vec<_> = sources
-        .iter()
-        .map(|(p, s)| ("julia", p.as_str(), s.as_str()))
-        .collect();
-    let files = digest(&spec);
+    let files = digest_julia(sources);
     let table = corpus_symbols(&files);
     let fg = build_file_graph(&files, &table, &resolve_linkage(&files, &table));
     let paths = sources.iter().map(|(p, _)| p.clone()).collect();
     (files, paths, fg)
-}
-
-fn reading(band: (usize, usize), min_files: usize) -> Reading {
-    Reading {
-        band,
-        cut: 0.95,
-        min_files,
-    }
 }
 
 fn default_band() -> (usize, usize) {
@@ -145,8 +133,13 @@ fn default_band() -> (usize, usize) {
 }
 
 fn divisible(spec: &Layout) -> Vec<Finding> {
-    let (files, _, fg) = corpus(&layout("pkg", spec, "mod.jl"));
-    cluster_divisible_packages(&files, &fg, &reading(default_band(), MIN_DIVISIBLE_DIRS)).findings
+    divisible_default(&corpus(&layout("pkg", spec, "mod.jl")).0)
+}
+
+/// `:divisible_package` over `files` under the default band.
+fn divisible_default(files: &[FileDigest]) -> Vec<Finding> {
+    let reading = reading(default_band(), MIN_DIVISIBLE_DIRS);
+    pass_findings(files, &reading, cluster_divisible_packages)
 }
 
 fn sizes(sizes: &[usize]) -> Layout {
@@ -334,8 +327,12 @@ fn divisible_package_fires_on_the_corpus_rank_alone_with_no_proposal() {
         sources.extend(layout(&format!("pkg{i}"), &spec, &format!("mod{i}.jl")));
     }
     sources.extend(layout("clean", &sizes(&[8, 8, 8]), "mod6.jl"));
-    let (files, _, fg) = corpus(&sources);
-    let f = only(cluster_divisible_packages(&files, &fg, &reading((101, 102), 6)).findings);
+    let (files, _, _) = corpus(&sources);
+    let f = only(pass_findings(
+        &files,
+        &reading((101, 102), 6),
+        cluster_divisible_packages,
+    ));
     assert_eq!(f.absolute, Band::Ok);
     assert_eq!(f.percentile, Some(1.0));
     assert_eq!(f.value, Some(100));
@@ -354,11 +351,8 @@ fn divisible_package_marks_a_suppressed_directory_rather_than_dropping_it() {
     anchor
         .1
         .insert_str(0, "# deadhead-ignore-file: divisible_package\n");
-    let (files, _, fg) = corpus(&sources);
-    let f = only(
-        cluster_divisible_packages(&files, &fg, &reading(default_band(), MIN_DIVISIBLE_DIRS))
-            .findings,
-    );
+    let (files, _, _) = corpus(&sources);
+    let f = only(divisible_default(&files));
     assert!(f.suppressed);
 }
 

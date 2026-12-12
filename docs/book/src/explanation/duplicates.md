@@ -17,7 +17,7 @@ a call, and each stays within one language.
 deadhead hashes each subtree by its node types and ignores the text, so renaming a variable or
 changing a literal leaves the hash alone. A string literal hashes and counts as one node
 whatever its text and escapes hold; an interpolation inside it is code and keeps its own
-shape. Fragments that match this way are Type-2 clones in the clone-detection literature, and
+shape. Comments drop out altogether, so a copy that gained a note is still a copy. Fragments that match this way are Type-2 clones in the clone-detection literature, and
 they are what copy-paste-then-rename produces.
 
 The same mechanism works at two scales. A whole function can be the copy, or one block, an
@@ -41,8 +41,18 @@ unrelated code, while a whole function with control flow is already a meaningful
 function with no control flow at all, a dispatch stub or a forwarding overload, is
 boilerplate too, so its body has to clear the block floor. The signature does not count
 toward it: a typed signature such as `pub fn get(&self, n: usize) -> Option<&usize>` is a
-dozen named nodes on its own, and its size follows the types rather than the logic. Set `min_size` under `[clones]` lower to
-widen the net, or higher to look only at large clones.
+dozen named nodes on its own, and its size follows the types rather than the logic.
+
+A function or block that is one statement with no control flow never anchors, whatever its
+size. A test whose body is one call over a table of literal cases shares its shape with every
+other table of that length, and two error returns building the same struct differ only in
+their data. A copy of such a statement still reports inside a larger clone around it.
+
+A lookup table never anchors either: a function or block that is one `match` or `switch`
+mapping each case to a value, with no call, operator, assignment or other control inside.
+Two maps from an enum's variants to their names differ only in the literals the hash leaves
+out. Set
+`min_size` under `[clones]` lower to widen the net, or higher to look only at large clones.
 
 ## Near-misses
 

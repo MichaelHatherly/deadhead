@@ -1,13 +1,13 @@
 //! `:misplaced` over inline corpora. Ports Dendro.jl's `test/placement.jl`.
 
 use crate::support::digests;
+use crate::support::passes::{pass_findings, reading};
 
 use std::fs;
 
 use deadhead_core::{
-    AnalyzeRequest, Config, ConfigChoice, Finding, IgnoreSet, MIN_MISPLACED_FILES,
-    MIN_MISPLACED_REFS, Partition, Reading, build_corpus_graph, cluster_misplaced, corpus_symbols,
-    resolve_linkage, test_files,
+    AnalyzeRequest, Config, ConfigChoice, Finding, MIN_MISPLACED_FILES, MIN_MISPLACED_REFS,
+    cluster_misplaced,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
@@ -15,26 +15,10 @@ use digests::digest;
 use tempfile::TempDir;
 
 fn misplaced(spec: &[(&str, &str, &str)], min_refs: f64) -> Vec<Finding> {
-    let files = digest(spec);
-    let table = corpus_symbols(&files);
-    let graph = build_corpus_graph(&files, &table, &resolve_linkage(&files, &table));
-    let reading = Reading {
-        band: (60, 80),
-        cut: 0.95,
-        min_files: MIN_MISPLACED_FILES,
-    };
-    let tests = test_files(
-        files.iter().map(|f| (f.language(), f.path())),
-        &[],
-        &IgnoreSet::default(),
-    );
-    let part = Partition {
-        files: &files,
-        tests: &tests,
-        graph: &graph,
-        comm: &graph.communities(),
-    };
-    cluster_misplaced(&part, &table, &reading, min_refs).findings
+    let reading = reading((60, 80), MIN_MISPLACED_FILES);
+    pass_findings(&digest(spec), &reading, |cx, reading| {
+        cluster_misplaced(cx, reading, min_refs)
+    })
 }
 
 const MOD: (&str, &str, &str) = ("julia", "mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n");

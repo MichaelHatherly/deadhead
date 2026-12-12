@@ -5,6 +5,7 @@
 // deadhead-ignore-file: dependency_cycle -- deadhead-core is one crate whose modules all `use crate::`, and untangling its cuts is a redesign; every pass names `Finding`, so this file stays in the tangle
 use std::cmp::{Ordering, Reverse};
 use std::ops::{Index, RangeInclusive};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -17,7 +18,7 @@ use crate::metrics::severity;
 use crate::query_index::{ConceptName, Unit};
 use crate::rules::{FileMeasures, Measure, Rule, RuleKind, applies};
 use crate::scoring::{fires, reading};
-use crate::scripts::{OptedInScript, SkippedScript};
+use crate::scripts::{ScriptNote, ScriptNoteKind};
 use crate::suppress::{Directive, is_suppressed, line_of};
 use crate::units::FileView;
 
@@ -192,8 +193,8 @@ fn cmp_percentile(a: Option<f64>, b: Option<f64>) -> Ordering {
 pub struct Findings {
     items: Vec<Finding>,
     unmatched: Vec<String>,
-    skipped_scripts: Vec<SkippedScript>,
-    opted_in_scripts: Vec<OptedInScript>,
+    skipped_scripts: Vec<ScriptNote>,
+    opted_in_scripts: Vec<ScriptNote>,
     skipped_files: Vec<SkippedFile>,
     unjudged_parameters: Vec<Location>,
 }
@@ -216,26 +217,26 @@ impl Findings {
     /// The same findings, listing `skipped` as the scripted rules that did not run, sorted
     /// by rule.
     #[must_use]
-    pub fn with_skipped_scripts(mut self, mut skipped: Vec<SkippedScript>) -> Self {
+    pub fn with_skipped_scripts(mut self, mut skipped: Vec<ScriptNote>) -> Self {
         skipped.sort();
         self.skipped_scripts = skipped;
         self
     }
 
-    pub fn skipped_scripts(&self) -> &[SkippedScript] {
+    pub fn skipped_scripts(&self) -> &[ScriptNote] {
         &self.skipped_scripts
     }
 
     /// The same findings, listing `opted_in` as the scripted rules that ran only under a
     /// run-wide opt-in, sorted by rule.
     #[must_use]
-    pub fn with_opted_in_scripts(mut self, mut opted_in: Vec<OptedInScript>) -> Self {
+    pub fn with_opted_in_scripts(mut self, mut opted_in: Vec<ScriptNote>) -> Self {
         opted_in.sort();
         self.opted_in_scripts = opted_in;
         self
     }
 
-    pub fn opted_in_scripts(&self) -> &[OptedInScript] {
+    pub fn opted_in_scripts(&self) -> &[ScriptNote] {
         &self.opted_in_scripts
     }
 
@@ -345,13 +346,44 @@ struct FindingsJson {
     findings: Vec<Finding>,
     unmatched: Vec<String>,
     #[serde(default)]
-    skipped_scripts: Vec<SkippedScript>,
+    skipped_scripts: Vec<ScriptNoteJson>,
     #[serde(default)]
-    opted_in_scripts: Vec<OptedInScript>,
+    opted_in_scripts: Vec<ScriptNoteJson>,
     #[serde(default)]
     skipped_files: Vec<SkippedFile>,
     #[serde(default)]
     unjudged_parameters: Vec<Location>,
+}
+
+/// The wire form of a [`ScriptNote`], whose kind the list holding it names.
+#[derive(Serialize, Deserialize)]
+struct ScriptNoteJson {
+    rule: String,
+    script: PathBuf,
+    reason: String,
+}
+
+impl From<ScriptNote> for ScriptNoteJson {
+    fn from(n: ScriptNote) -> Self {
+        Self {
+            rule: n.rule,
+            script: n.script,
+            reason: n.reason,
+        }
+    }
+}
+
+impl ScriptNoteJson {
+    fn notes(json: Vec<Self>, kind: ScriptNoteKind) -> Vec<ScriptNote> {
+        json.into_iter()
+            .map(|n| ScriptNote {
+                rule: n.rule,
+                script: n.script,
+                reason: n.reason,
+                kind,
+            })
+            .collect()
+    }
 }
 
 impl From<Findings> for FindingsJson {
@@ -360,8 +392,8 @@ impl From<Findings> for FindingsJson {
             schema: SCHEMA_VERSION,
             findings: fs.items,
             unmatched: fs.unmatched,
-            skipped_scripts: fs.skipped_scripts,
-            opted_in_scripts: fs.opted_in_scripts,
+            skipped_scripts: fs.skipped_scripts.into_iter().map(Into::into).collect(),
+            opted_in_scripts: fs.opted_in_scripts.into_iter().map(Into::into).collect(),
             skipped_files: fs.skipped_files,
             unjudged_parameters: fs.unjudged_parameters,
         }
@@ -379,8 +411,14 @@ impl TryFrom<FindingsJson> for Findings {
             ));
         }
         Ok(Self::new(json.findings, json.unmatched)
-            .with_skipped_scripts(json.skipped_scripts)
-            .with_opted_in_scripts(json.opted_in_scripts)
+            .with_skipped_scripts(ScriptNoteJson::notes(
+                json.skipped_scripts,
+                ScriptNoteKind::Skipped,
+            ))
+            .with_opted_in_scripts(ScriptNoteJson::notes(
+                json.opted_in_scripts,
+                ScriptNoteKind::OptedIn,
+            ))
             .with_skipped_files(json.skipped_files)
             .with_unjudged_parameters(json.unjudged_parameters))
     }

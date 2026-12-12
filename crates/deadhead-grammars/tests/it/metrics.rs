@@ -167,84 +167,99 @@ fn cpp_rvalue_reference_is_no_short_circuit() {
 
 #[test]
 fn npath_counts_a_branch_or_loop_as_two_paths() {
-    let cases = [
-        ("c", "int f(int x){ if(x>0){a();} }", 2),
-        ("c", "int f(int x){ if(x>0){a();}else{b();} }", 2),
-        ("c", "int f(int x){ while(x>0){a();} }", 2),
-        ("c", "int f(int x){ return x>0?a():b(); }", 2),
-        ("php", "<?php function f($x){ return $x>0?a():b(); }", 2),
-        (
-            "php",
-            "<?php function f($xs){ foreach($xs as $x){ g($x); } }",
-            2,
-        ),
-    ];
-    assert_metric(Indexed::only_metric, npath, &cases);
+    assert_metric(
+        Indexed::only_metric,
+        npath,
+        &[
+            ("c", "int f(int x){ if(x>0){a();} }", 2),
+            ("c", "int f(int x){ if(x>0){a();}else{b();} }", 2),
+            ("c", "int f(int x){ while(x>0){a();} }", 2),
+            ("c", "int f(int x){ return x>0?a():b(); }", 2),
+            ("php", "<?php function f($x){ return $x>0?a():b(); }", 2),
+            (
+                "php",
+                "<?php function f($xs){ foreach($xs as $x){ g($x); } }",
+                2,
+            ),
+        ],
+    );
 }
 
 #[test]
 fn npath_counts_each_arm_of_a_switch() {
-    let cases = [
-        (
-            "c",
-            "int f(int x){ switch(x){case 1:a();break;case 2:b();break;default:c();} }",
-            3,
-        ),
-        (
-            "go",
-            "func f(x int){ switch x { case 1: a(); default: b() } }",
-            2,
-        ),
-        (
-            "java",
-            "class C{ void f(int x){ switch(x){ case 1: a(); break; default: b(); } } }",
-            2,
-        ),
-        (
-            "javascript",
-            "function f(x){ switch(x){ case 1: a(); break; default: b(); } }",
-            2,
-        ),
-        ("rust", "fn f(x: i32){ match x { 1 => a(), _ => b() } }", 2),
-    ];
-    assert_metric(Indexed::only_metric, npath, &cases);
+    assert_metric(
+        Indexed::only_metric,
+        npath,
+        &[
+            (
+                "c",
+                "int f(int x){ switch(x){case 1:a();break;case 2:b();break;default:c();} }",
+                3,
+            ),
+            (
+                "go",
+                "func f(x int){ switch x { case 1: a(); default: b() } }",
+                2,
+            ),
+            (
+                "java",
+                "class C{ void f(int x){ switch(x){ case 1: a(); break; default: b(); } } }",
+                2,
+            ),
+            (
+                "javascript",
+                "function f(x){ switch(x){ case 1: a(); break; default: b(); } }",
+                2,
+            ),
+            ("rust", "fn f(x: i32){ match x { 1 => a(), _ => b() } }", 2),
+        ],
+    );
 }
 
 #[test]
 fn npath_counts_a_short_circuit_as_a_path() {
-    let cases = [("c", "int f(int x){ if(x>0&&x<9){a();} }", 3)];
-    assert_metric(Indexed::only_metric, npath, &cases);
+    assert_metric(
+        Indexed::only_metric,
+        npath,
+        &[("c", "int f(int x){ if(x>0&&x<9){a();} }", 3)],
+    );
 }
 
 #[test]
 fn npath_counts_each_handler_of_a_try() {
-    let cases = [
-        ("cpp", "int f(){ try{a();}catch(...){b();} return 0; }", 2),
-        (
-            "java",
-            "class C{ void f(){ try{a();}catch(Exception e){b();}finally{c();} } }",
-            3,
-        ),
-        ("typescript", "function f(){ try{a();}catch(e){b();} }", 2),
-    ];
-    assert_metric(Indexed::only_metric, npath, &cases);
+    assert_metric(
+        Indexed::only_metric,
+        npath,
+        &[
+            ("cpp", "int f(){ try{a();}catch(...){b();} return 0; }", 2),
+            (
+                "java",
+                "class C{ void f(){ try{a();}catch(Exception e){b();}finally{c();} } }",
+                3,
+            ),
+            ("typescript", "function f(){ try{a();}catch(e){b();} }", 2),
+        ],
+    );
 }
 
 #[test]
 fn npath_counts_each_link_of_an_else_if_chain() {
-    let cases = [
-        (
-            "go",
-            "func f(x int){ if x>0 {a()} else if x<0 {b()} else {c()} }",
-            3,
-        ),
-        (
-            "rust",
-            "fn f(x: i32){ if x>0 { a(); } else if x<0 { b(); } else { c(); } }",
-            3,
-        ),
-    ];
-    assert_metric(Indexed::only_metric, npath, &cases);
+    assert_metric(
+        Indexed::only_metric,
+        npath,
+        &[
+            (
+                "go",
+                "func f(x int){ if x>0 {a()} else if x<0 {b()} else {c()} }",
+                3,
+            ),
+            (
+                "rust",
+                "fn f(x: i32){ if x>0 { a(); } else if x<0 { b(); } else { c(); } }",
+                3,
+            ),
+        ],
+    );
 }
 
 /// Asserts each three-way switch, whose second case holds an `if`, scores a cognitive
@@ -261,7 +276,7 @@ fn cognitive_complexity_scores_a_switch_once_not_per_case() {
     // SonarSource adds one for the switch and nothing per case, and the switch nests what
     // its cases hold. Each is a three-way switch whose second case holds an `if`: switch(1)
     // + if(1 + 1 nesting) = 3. Cyclomatic still counts each case but the default as a path.
-    let cases = [
+    assert_switch_scores(&[
         (
             "c",
             "int f(int x, int y){ switch(x){ case 1: a(); break; case 2: if (y) { b(); } break; default: c(); } return 0; }\n",
@@ -292,14 +307,13 @@ fn cognitive_complexity_scores_a_switch_once_not_per_case() {
             "function f(x: number, y: boolean){ switch(x){ case 1: a(); break; case 2: if (y) { b(); } break; default: c(); } }\n",
             4,
         ),
-    ];
-    assert_switch_scores(&cases);
+    ]);
 }
 
 // Bash's `case`, Go's brace-light `switch` and Ruby's `case`/`when` score the same way.
 #[test]
 fn cognitive_complexity_scores_a_case_statement_once_not_per_branch() {
-    let cases = [
+    assert_switch_scores(&[
         (
             "bash",
             "f() {\n  case \"$1\" in\n    a) echo a ;;\n    b) if [ -n \"$2\" ]; then echo b; fi ;;\n    *) echo c ;;\n  esac\n}\n",
@@ -315,14 +329,13 @@ fn cognitive_complexity_scores_a_case_statement_once_not_per_branch() {
             "def f(x, y)\n  case x\n  when 1\n    a\n  when 2\n    if y\n      b\n    end\n  else\n    c\n  end\nend\n",
             4,
         ),
-    ];
-    assert_switch_scores(&cases);
+    ]);
 }
 
 // A pattern match scores as the switch above does, arm for case.
 #[test]
 fn cognitive_complexity_scores_a_match_once_not_per_arm() {
-    let cases = [
+    assert_switch_scores(&[
         (
             "php",
             "<?php\nfunction f($x, $y){ return match($x){ 1 => a(), 2 => $y ? b() : d(), default => c() }; }\n",
@@ -343,8 +356,7 @@ fn cognitive_complexity_scores_a_match_once_not_per_arm() {
             "fn f(x: i32, y: bool){ match x { 1 => a(), 2 => if y { b() }, _ => c() } }\n",
             4,
         ),
-    ];
-    assert_switch_scores(&cases);
+    ]);
 }
 
 // A switch is itself a decision that pays the nesting it sits under: if(1) + switch(2).
@@ -363,24 +375,27 @@ fn a_switch_pays_the_nesting_it_sits_under() {
 // The default arm is no decision in any spelling; a guarded wildcard still is.
 #[test]
 fn a_default_arm_is_no_decision() {
-    let defaults = [
-        (
-            "java",
-            "class C { int f(int x){ return switch (x) { case 1 -> 1; case 2, 3 -> 2; default -> 3; }; } }\n",
-            3,
-        ),
-        (
-            "ruby",
-            "def f(x, y)\n  case x\n  in 1 then 1\n  in _ if y then 2\n  in _ then 3\n  end\nend\n",
-            3,
-        ),
-        (
-            "rust",
-            "fn f(x: i32, y: bool) -> i32 { match x { 1 => 1, _ if y => 2, _ => 3 } }\n",
-            3,
-        ),
-    ];
-    assert_metric(Indexed::only_metric, cyclomatic, &defaults);
+    assert_metric(
+        Indexed::only_metric,
+        cyclomatic,
+        &[
+            (
+                "java",
+                "class C { int f(int x){ return switch (x) { case 1 -> 1; case 2, 3 -> 2; default -> 3; }; } }\n",
+                3,
+            ),
+            (
+                "ruby",
+                "def f(x, y)\n  case x\n  in 1 then 1\n  in _ if y then 2\n  in _ then 3\n  end\nend\n",
+                3,
+            ),
+            (
+                "rust",
+                "fn f(x: i32, y: bool) -> i32 { match x { 1 => 1, _ if y => 2, _ => 3 } }\n",
+                3,
+            ),
+        ],
+    );
 }
 
 // A Rust match is exhaustive, so its last arm is the default however it is spelled: a match
@@ -646,32 +661,35 @@ fn language_profiles_read_the_same_scalars_and_flags() {
 
 #[test]
 fn parameter_count_counts_each_name_of_a_grouped_declaration() {
-    let cases = [
-        ("go", "func f(a, b, c, d, e, g int) int { return a }\n", 6),
-        (
-            "go",
-            "func f(a int, b int, c int, d int, e int, g int) {}\n",
-            6,
-        ),
-        ("go", "func f(a, b int, c string, rest ...int) {}\n", 4),
-        // An unnamed parameter names nothing, and still takes a place.
-        ("go", "func f(int, string) {}\n", 2),
-        // A function-typed parameter's own list is not this signature's.
-        ("go", "func f(cb func(x, y int), z int) {}\n", 2),
-        (
-            "c",
-            "int f(int a, int *b, void (*cb)(int x, int y)) { return a; }",
-            3,
-        ),
-        // The receiver is none; the destructured pair takes one place.
-        ("rust", "fn f(&self, (a, b): (i32, i32), c: i32) {}", 2),
-        (
-            "typescript",
-            "function f({ a, b }: P, cb: (x: number, y: number) => void) {}",
-            2,
-        ),
-    ];
-    assert_metric(Indexed::first_metric, parameter_count, &cases);
+    assert_metric(
+        Indexed::first_metric,
+        parameter_count,
+        &[
+            ("go", "func f(a, b, c, d, e, g int) int { return a }\n", 6),
+            (
+                "go",
+                "func f(a int, b int, c int, d int, e int, g int) {}\n",
+                6,
+            ),
+            ("go", "func f(a, b int, c string, rest ...int) {}\n", 4),
+            // An unnamed parameter names nothing, and still takes a place.
+            ("go", "func f(int, string) {}\n", 2),
+            // A function-typed parameter's own list is not this signature's.
+            ("go", "func f(cb func(x, y int), z int) {}\n", 2),
+            (
+                "c",
+                "int f(int a, int *b, void (*cb)(int x, int y)) { return a; }",
+                3,
+            ),
+            // The receiver is none; the destructured pair takes one place.
+            ("rust", "fn f(&self, (a, b): (i32, i32), c: i32) {}", 2),
+            (
+                "typescript",
+                "function f({ a, b }: P, cb: (x: number, y: number) => void) {}",
+                2,
+            ),
+        ],
+    );
 }
 
 #[test]
@@ -686,14 +704,17 @@ fn parameter_count_reads_a_go_method_signature_not_its_receiver() {
 
 #[test]
 fn parameter_count_skips_a_marker_that_names_no_parameter() {
-    let cases = [
-        ("python", "def f(self, a, /, b, *, c):\n    return a\n", 3),
-        ("python", "def f(a, /):\n    return a\n", 1),
-        ("c", "int f(void) { return 0; }", 0),
-        ("cpp", "int f(void) { return 0; }", 0),
-        ("c", "int f(void *p) { return 0; }", 1),
-    ];
-    assert_metric(Indexed::first_metric, parameter_count, &cases);
+    assert_metric(
+        Indexed::first_metric,
+        parameter_count,
+        &[
+            ("python", "def f(self, a, /, b, *, c):\n    return a\n", 3),
+            ("python", "def f(a, /):\n    return a\n", 1),
+            ("c", "int f(void) { return 0; }", 0),
+            ("cpp", "int f(void) { return 0; }", 0),
+            ("c", "int f(void *p) { return 0; }", 1),
+        ],
+    );
 }
 
 #[test]
@@ -755,21 +776,24 @@ fn parameter_count_reads_no_receiver_where_python_has_none() {
 
 #[test]
 fn parameter_count_skips_a_methods_receiver() {
-    let cases = [
-        ("rust", "impl A { fn m(&self, a: i32) -> i32 { a } }", 1),
-        (
-            "rust",
-            "impl A { fn m(mut self: Box<Self>, a: i32) -> i32 { a } }",
-            1,
-        ),
-        (
-            "typescript",
-            "function f(this: A, a: number) { return a; }",
-            1,
-        ),
-        ("java", "class A { int m(A this, int a) { return a; } }", 1),
-    ];
-    assert_metric(Indexed::widest_metric, parameter_count, &cases);
+    assert_metric(
+        Indexed::widest_metric,
+        parameter_count,
+        &[
+            ("rust", "impl A { fn m(&self, a: i32) -> i32 { a } }", 1),
+            (
+                "rust",
+                "impl A { fn m(mut self: Box<Self>, a: i32) -> i32 { a } }",
+                1,
+            ),
+            (
+                "typescript",
+                "function f(this: A, a: number) { return a; }",
+                1,
+            ),
+            ("java", "class A { int m(A this, int a) { return a; } }", 1),
+        ],
+    );
 }
 
 #[test]
@@ -797,89 +821,98 @@ fn parameter_count_stops_at_rubys_keyword_region() {
 fn parameter_count_reads_the_definitions_own_list() {
     // A function type in a generic bound or a return type, and a nested callable, carry
     // parameter lists of their own ahead of or in place of the signature's.
-    let cases = [
-        (
-            "typescript",
-            "function f<F extends (x: number, y: number, z: number) => void>(cb: F) {}",
-            1,
-        ),
-        (
-            "typescript",
-            "function f<F extends (...args: any[]) => any>(a: F, b: number) {}",
-            2,
-        ),
-        ("typescript", "const f = x => g((p, q) => p);", 1),
-        ("javascript", "const f = x => g((p, q) => p);", 1),
-        ("javascript", "const f = (x) => x;", 1),
-        (
-            "cpp",
-            "std::function<void(int, int, int)> f(int a) { return nullptr; }",
-            1,
-        ),
-        (
-            "cpp",
-            "int g(std::function<void(int x, int y)> cb, void (*)(int p, int q)) { return 0; }",
-            2,
-        ),
-        ("c", "int (*f(int a, int b))(int x) { return 0; }", 2),
-        (
-            "rust",
-            "fn f<F: Fn(i32, i32, i32) -> i32>(f: F) -> i32 { 0 }",
-            1,
-        ),
-        ("rust", "fn f(g: impl Fn(u8, u8), h: fn(u8) -> u8) {}", 2),
-        // A definition written without a list has none, whatever list a nested one holds.
-        ("ruby", "def f\n  x = 1\n  def g(a)\n    a\n  end\nend\n", 0),
-        ("ruby", "def f\n  [1].map { |a, b| a }\nend\n", 0),
-    ];
-    assert_metric(Indexed::first_metric, parameter_count, &cases);
+    assert_metric(
+        Indexed::first_metric,
+        parameter_count,
+        &[
+            (
+                "typescript",
+                "function f<F extends (x: number, y: number, z: number) => void>(cb: F) {}",
+                1,
+            ),
+            (
+                "typescript",
+                "function f<F extends (...args: any[]) => any>(a: F, b: number) {}",
+                2,
+            ),
+            ("typescript", "const f = x => g((p, q) => p);", 1),
+            ("javascript", "const f = x => g((p, q) => p);", 1),
+            ("javascript", "const f = (x) => x;", 1),
+            (
+                "cpp",
+                "std::function<void(int, int, int)> f(int a) { return nullptr; }",
+                1,
+            ),
+            (
+                "cpp",
+                "int g(std::function<void(int x, int y)> cb, void (*)(int p, int q)) { return 0; }",
+                2,
+            ),
+            ("c", "int (*f(int a, int b))(int x) { return 0; }", 2),
+            (
+                "rust",
+                "fn f<F: Fn(i32, i32, i32) -> i32>(f: F) -> i32 { 0 }",
+                1,
+            ),
+            ("rust", "fn f(g: impl Fn(u8, u8), h: fn(u8) -> u8) {}", 2),
+            // A definition written without a list has none, whatever list a nested one holds.
+            ("ruby", "def f\n  x = 1\n  def g(a)\n    a\n  end\nend\n", 0),
+            ("ruby", "def f\n  [1].map { |a, b| a }\nend\n", 0),
+        ],
+    );
 }
 
 #[test]
 fn local_count_across_languages() {
-    let cases = [
-        (
-            "python",
-            "def f():\n    a = 1\n    b = 2\n    return a + b\n",
-            2,
-        ),
-        (
-            "javascript",
-            "function f() { const a = 1, b = 2; return a + b; }",
-            2,
-        ),
-        (
-            "rust",
-            "fn f() -> i32 {\n  let a = 1;\n  let b = 2;\n  a + b\n}\n",
-            2,
-        ),
-        // PHP's scopes query captures no local bindings, so the count is zero.
-        (
-            "php",
-            "<?php function f() { $x = 1; $y = 2; return $x + $y; }",
-            0,
-        ),
-    ];
-    assert_metric(Indexed::first_metric, local_count, &cases);
+    assert_metric(
+        Indexed::first_metric,
+        local_count,
+        &[
+            (
+                "python",
+                "def f():\n    a = 1\n    b = 2\n    return a + b\n",
+                2,
+            ),
+            (
+                "javascript",
+                "function f() { const a = 1, b = 2; return a + b; }",
+                2,
+            ),
+            (
+                "rust",
+                "fn f() -> i32 {\n  let a = 1;\n  let b = 2;\n  a + b\n}\n",
+                2,
+            ),
+            // PHP's scopes query captures no local bindings, so the count is zero.
+            (
+                "php",
+                "<?php function f() { $x = 1; $y = 2; return $x + $y; }",
+                0,
+            ),
+        ],
+    );
 }
 
 #[test]
 fn fan_out_across_languages() {
-    let cases = [
-        ("python", "def f(x):\n    a(x)\n    obj.b(x)\n    a(x)\n", 2),
-        ("javascript", "function f(x) { a(x); obj.b(x); a(x); }", 2),
-        ("go", "func f() {\n  g()\n  x.M()\n}\n", 2),
-        ("java", "class C { void f() { g(); h(); g(); } }", 2),
-        ("c", "int f() { g(); s.h(); return 0; }", 2),
-        ("cpp", "void f() { g(); x.m(); std::h(); }", 3),
-        ("rust", "fn f() { g(); x.m(); a::b::h(); }", 3),
-        ("ruby", "def f\n  g(1)\n  x.m(1)\nend\n", 2),
-        ("php", "<?php function f() { g(); $x->m(); A\\h(); }", 3),
-        ("bash", "f() {\n  echo hi\n  grep foo bar\n}\n", 2),
-        // The method name is the callee; the receiver is not part of the fan.
-        ("python", "def f(x, y):\n    x.push(1)\n    y.push(2)\n", 1),
-    ];
-    assert_metric(Indexed::first_metric, fan_out, &cases);
+    assert_metric(
+        Indexed::first_metric,
+        fan_out,
+        &[
+            ("python", "def f(x):\n    a(x)\n    obj.b(x)\n    a(x)\n", 2),
+            ("javascript", "function f(x) { a(x); obj.b(x); a(x); }", 2),
+            ("go", "func f() {\n  g()\n  x.M()\n}\n", 2),
+            ("java", "class C { void f() { g(); h(); g(); } }", 2),
+            ("c", "int f() { g(); s.h(); return 0; }", 2),
+            ("cpp", "void f() { g(); x.m(); std::h(); }", 3),
+            ("rust", "fn f() { g(); x.m(); a::b::h(); }", 3),
+            ("ruby", "def f\n  g(1)\n  x.m(1)\nend\n", 2),
+            ("php", "<?php function f() { g(); $x->m(); A\\h(); }", 3),
+            ("bash", "f() {\n  echo hi\n  grep foo bar\n}\n", 2),
+            // The method name is the callee; the receiver is not part of the fan.
+            ("python", "def f(x, y):\n    x.push(1)\n    y.push(2)\n", 1),
+        ],
+    );
 }
 
 #[test]

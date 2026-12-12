@@ -10,19 +10,10 @@ use std::fs;
 use std::path::Path;
 
 use assert_cmd::Command;
+use deadhead_testkit::julia::guards;
 use repo::{commit_all, gitrepo};
 use support::{Cli, deepfn, modsrc, padding, s};
 use tempfile::TempDir;
-
-/// A function with `n` sequential `if` guards, so a cyclomatic count of `n + 1` and no
-/// flags.
-fn guards(name: &str, n: usize) -> String {
-    let mut body = String::new();
-    for i in 1..=n {
-        writeln!(body, "    if {name}0 > {i}\n        return {i}\n    end").unwrap();
-    }
-    format!("function {name}({name}0)\n{body}    return 0\nend\n")
-}
 
 fn dir_with(file: &str, text: &str) -> TempDir {
     let dir = TempDir::new().unwrap();

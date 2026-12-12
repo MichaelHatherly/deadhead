@@ -30,12 +30,7 @@ pub struct Unreferenced;
 
 impl CorpusPass for Unreferenced {
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        cluster_unreferenced(
-            cx.files,
-            cx.symbols(),
-            cx.linkage(),
-            cx.config.unreferenced_roots(),
-        )
+        cluster_unreferenced(cx)
     }
 }
 
@@ -190,16 +185,12 @@ pub(crate) fn reachable(adj: &[Vec<usize>], roots: &[usize]) -> Vec<bool> {
 
 /// Top-level definitions no path reaches from the corpus's public surface, reported as
 /// `:unreferenced`, one `:high` flag per definition, in file and line order. Reachability
-/// follows [`reach_graph`]; an unreached definition is necessarily private. `roots` names
-/// entry points reached from outside the scan, which `[unreferenced] roots` sets. Marked
+/// follows [`reach_graph`]; an unreached definition is necessarily private. The config's
+/// roots name entry points reached from outside the scan, which `[unreferenced] roots` sets. Marked
 /// suppressed when its line carries a `deadhead-ignore: unreferenced` directive.
-pub fn cluster_unreferenced(
-    files: &[FileDigest],
-    table: &SymbolTable,
-    linkage_of: &ResolvedLinkage,
-    roots: &[String],
-) -> Vec<Finding> {
-    let (adj, starts) = reach_graph(files, table, linkage_of, roots);
+pub fn cluster_unreferenced(cx: &CorpusCx<'_>) -> Vec<Finding> {
+    let (files, table) = (cx.files, cx.symbols());
+    let (adj, starts) = reach_graph(files, table, cx.linkage(), cx.config.unreferenced_roots());
     let seen = reachable(&adj, &starts);
     let mut findings: Vec<Finding> = table
         .defs

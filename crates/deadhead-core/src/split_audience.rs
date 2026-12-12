@@ -11,11 +11,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::corpus_cx::{CorpusCx, CorpusPass};
-use crate::corpus_graph::{Adjacency, components};
-use crate::digest::FileDigest;
+use crate::corpus_graph::{Adjacency, components, fold_edges};
 use crate::placement::{Reading, file_paths, label_path};
 use crate::report::{Finding, Location};
-use crate::resolution::{ResolvedLinkage, SymbolTable};
+use crate::resolution::SymbolTable;
 use crate::rules::relational;
 use crate::scoring::{Ranked, Scored, scored_findings};
 
@@ -46,13 +45,11 @@ pub struct SplitAudience;
 
 impl CorpusPass for SplitAudience {
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        let reading = cx.reading(cx.config.relational().split_audience, MIN_AUDIENCE_FILES);
-        cx.keep_withheld(cluster_split_audience(
-            cx.files,
-            cx.symbols(),
-            cx.linkage(),
-            &reading,
-        ))
+        cx.rank(
+            cx.config.relational().split_audience,
+            MIN_AUDIENCE_FILES,
+            cluster_split_audience,
+        )
     }
 }
 
@@ -119,14 +116,11 @@ pub fn audience_components(
     }
     // Star-link each consumer's definitions to its first: the components are the same as
     // the clique's and the edge count stays linear.
+    let star = by_consumer
+        .values()
+        .flat_map(|members| members[1..].iter().map(|&m| ((members[0], m), 1.0)));
     let mut adj: Adjacency = vec![BTreeMap::new(); dis.len()];
-    for members in by_consumer.values() {
-        let base = members[0];
-        for &m in &members[1..] {
-            adj[base].insert(m, 1.0);
-            adj[m].insert(base, 1.0);
-        }
-    }
+    fold_edges(&mut adj, star);
     let nodes: Vec<usize> = (0..dis.len()).collect();
     components(&adj, &nodes)
         .into_iter()
@@ -152,12 +146,8 @@ pub fn audience_components(
 /// [`MIN_SPLIT_GROUPS`] is never reported but stays in the scored population. Only fewer
 /// than [`MIN_AUDIENCE_UNITS`] units or fewer than [`MIN_SPLIT_CONSUMERS`] consumer files
 /// leave a file out of it.
-pub fn cluster_split_audience(
-    files: &[FileDigest],
-    table: &SymbolTable,
-    linkage: &ResolvedLinkage,
-    reading: &Reading,
-) -> Ranked {
+pub fn cluster_split_audience(cx: &CorpusCx<'_>, reading: &Reading) -> Ranked {
+    let (files, table, linkage) = (cx.files, cx.symbols(), cx.linkage());
     let paths = file_paths(files);
     let mut scored = Vec::new();
     for (fi, f) in files.iter().enumerate() {

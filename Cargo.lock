@@ -644,6 +644,9 @@ version = "0.2.0"
 dependencies = [
  "deadhead-core",
  "deadhead-lua",
+ "git2",
+ "tempfile",
+ "tree-sitter",
 ]
 
 [[package]]

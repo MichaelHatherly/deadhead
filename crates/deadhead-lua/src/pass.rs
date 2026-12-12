@@ -28,7 +28,6 @@ pub struct LuaPass {
 impl LuaPass {
     /// The pass `spec` declares, its script run once on this thread, so a script that does
     /// not compile, targets another layout or defines no `run` fails before any file is read.
-    // deadhead-ignore: duplicate -- one constructor per script kind; the shared work is load_checked
     pub fn load(spec: &ScriptSpec) -> Result<Self, RuleError> {
         Ok(Self {
             script: load_checked(spec, RUN, RuleError::pass)?,

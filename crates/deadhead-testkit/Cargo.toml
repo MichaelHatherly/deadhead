@@ -10,6 +10,9 @@ publish.workspace = true
 [dependencies]
 deadhead-core.workspace = true
 deadhead-lua.workspace = true
+git2.workspace = true
+tempfile.workspace = true
+tree-sitter.workspace = true
 
 [lints]
 workspace = true

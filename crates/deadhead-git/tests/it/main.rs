@@ -1,7 +1,7 @@
 //! Every integration test of deadhead-git, one module per file, linked as one binary.
 
 mod support {
-    pub mod repo;
+    pub use deadhead_testkit::repo;
 }
 
 mod gate;

@@ -81,7 +81,7 @@ impl SubtreeHashes {
                 .unwrap_or_else(|| name_hash(tree.kind_name(node)));
             let mut s = 1u32;
             for c in tree.named_children(node) {
-                if index.is_function(c) || index[ConceptName::LiteralText].contains(c) {
+                if outside_clone(index, c) {
                     continue;
                 }
                 h = fold(h, hash[c.index()]);
@@ -102,6 +102,15 @@ impl SubtreeHashes {
     pub fn size(&self, n: NodeId) -> usize {
         self.size[n.index()] as usize
     }
+}
+
+/// Whether a clone leaves `node` and its subtree out of its hash, size and sequence: a
+/// nested callable, its own unit; a string's literal text, so the literal's value drops
+/// out; or a comment, which is no code.
+fn outside_clone(index: &QueryIndex, node: NodeId) -> bool {
+    index.is_function(node)
+        || index[ConceptName::LiteralText].contains(node)
+        || index[ConceptName::Comment].contains(node)
 }
 
 /// A hash per grammar symbol id, of the symbol's name. Two ids a grammar gives one name
@@ -155,32 +164,102 @@ pub fn subtree_nodes(view: &FileView<'_>, roots: &[NodeId]) -> Vec<NodeId> {
         while let Some(n) = stack.pop() {
             out.push(n);
             let first = stack.len();
-            stack.extend(view.flat.named_children(n).filter(|&c| {
-                !view.index.is_function(c) && !view.index[ConceptName::LiteralText].contains(c)
-            }));
+            stack.extend(
+                view.flat
+                    .named_children(n)
+                    .filter(|&c| !outside_clone(view.index, c)),
+            );
             stack[first..].reverse();
         }
     }
     out
 }
 
-/// The size floor for a whole function to anchor a clone. A function with no control flow
-/// is boilerplate that coincides across unrelated code, a dispatch stub or a forwarding
-/// overload rather than a meaningful unit, so its body clears the block floor instead of
-/// the function floor: the floor adds the signature's named nodes, which grow with the
-/// parameter and return types rather than with the logic. This only raises the bar; it
-/// never exempts.
-pub fn unit_floor(view: &FileView<'_>, node: NodeId, min_size: usize) -> usize {
-    if has_control(view, node) {
-        min_size
+/// The size floor for a whole function to anchor a clone, or `None` if it never anchors. A
+/// function with no control flow is boilerplate that coincides across unrelated code, a
+/// dispatch stub or a forwarding overload rather than a meaningful unit, so its body clears
+/// the block floor instead of the function floor: the floor adds the signature's named
+/// nodes, which grow with the parameter and return types rather than with the logic. A
+/// control-free body of one statement is a lone statement and never anchors, nor does a
+/// body that is one lookup table.
+pub fn unit_floor(view: &FileView<'_>, node: NodeId, min_size: usize) -> Option<usize> {
+    if view
+        .function_body(node)
+        .is_some_and(|b| is_lookup_table(view, b))
+    {
+        None
+    } else if has_control(view, node) {
+        Some(min_size)
+    } else if view
+        .function_body(node)
+        .is_some_and(|b| holds_one_statement(view, b))
+    {
+        None
     } else {
-        2 * min_size + signature_size(view, node)
+        Some(2 * min_size + signature_size(view, node))
+    }
+}
+
+/// Whether `body` is one lookup table: a lone multiway branch that maps each case to a
+/// value. Two such tables with as many rows share their shape and none of their logic.
+fn is_lookup_table(view: &FileView<'_>, body: NodeId) -> bool {
+    holds_one_statement(view, body) && maps_cases_to_values(view, body)
+}
+
+/// Whether `block` holds a lookup table or its rows, as Python's `match` holds its cases.
+fn in_lookup_table(view: &FileView<'_>, block: NodeId) -> bool {
+    is_lookup_table(view, block)
+        || view.flat.parent(block).is_some_and(|p| {
+            view.index[ConceptName::Multiway].contains(p) && maps_cases_to_values(view, p)
+        })
+}
+
+/// Whether `node` holds one multiway branch and no call, operator, assignment or control
+/// besides the branch and its arms.
+fn maps_cases_to_values(view: &FileView<'_>, node: NodeId) -> bool {
+    let ix = view.index;
+    let logic = [
+        ConceptName::Decision,
+        ConceptName::Nesting,
+        ConceptName::ShortCircuit,
+        ConceptName::Call,
+        ConceptName::BinaryExpr,
+        ConceptName::Assignment,
+    ];
+    let mut branches = 0;
+    view.own_nodes(node).all(|n| {
+        if ix[ConceptName::Multiway].contains(n) {
+            branches += 1;
+            true
+        } else {
+            ix[ConceptName::Arm].contains(n) || !logic.iter().any(|&c| ix[c].contains(n))
+        }
+    }) && branches == 1
+}
+
+/// Whether `body` is one statement: an expression, a short function's body, or a body
+/// whose sole statement, comments aside, is that statement. Go's block holding its
+/// statement list is read through to the list.
+fn holds_one_statement(view: &FileView<'_>, body: NodeId) -> bool {
+    if !view.index[ConceptName::Body].contains(body) {
+        return true;
+    }
+    let comment = &view.index[ConceptName::Comment];
+    let mut statements = view
+        .flat
+        .named_children(body)
+        .filter(|&c| !comment.contains(c));
+    match (statements.next(), statements.next()) {
+        (Some(only), None) if view.index[ConceptName::Body].contains(only) => {
+            holds_one_statement(view, only)
+        }
+        (_, None) => true,
+        _ => false,
     }
 }
 
 /// The named nodes of a function outside its body, nested callables left out. Zero for a
-/// function with no body to set apart. Counted directly, never as the whole less the body:
-/// a body that is itself a callable, a curried arrow's, is left out of the whole.
+/// function with no body to set apart.
 fn signature_size(view: &FileView<'_>, node: NodeId) -> usize {
     view.function_body(node).map_or(0, |body| {
         let inside = body.get()..view.flat.subtree_end(body);
@@ -195,16 +274,26 @@ fn signature_size(view: &FileView<'_>, node: NodeId) -> usize {
 /// nor a block. A block must clear twice the function floor: a short block of boilerplate
 /// coincides across unrelated code, while a whole function with control flow is already a
 /// meaningful unit. Expressions and lone statements never anchor, so a recurring call
-/// shape is not a finding. A body that is all its enclosing body holds, such as Go's
-/// statement list in its block, is the same block and does not anchor twice.
+/// shape is not a finding. Neither does a function or block that is one statement without
+/// control flow, or a block that is one lookup table. A body that is all its enclosing body
+/// holds, such as Go's statement list in its block, is the same block and does not anchor
+/// twice.
 pub fn anchor_floor(view: &FileView<'_>, node: NodeId, min_size: usize) -> Option<usize> {
     if view.index.is_function(node) {
-        Some(unit_floor(view, node, min_size))
-    } else if view.index[ConceptName::Body].contains(node) && !fills_enclosing_body(view, node) {
+        unit_floor(view, node, min_size)
+    } else if view.index[ConceptName::Body].contains(node)
+        && !fills_enclosing_body(view, node)
+        && carries_logic(view, node)
+    {
         Some(2 * min_size)
     } else {
         None
     }
+}
+
+/// Whether `block` holds control flow or more than one statement, and no lookup table.
+fn carries_logic(view: &FileView<'_>, block: NodeId) -> bool {
+    !in_lookup_table(view, block) && (has_control(view, block) || !holds_one_statement(view, block))
 }
 
 /// Whether `node`'s parent is a body holding nothing else but comments.

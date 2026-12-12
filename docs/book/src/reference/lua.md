@@ -251,7 +251,7 @@ The concepts are:
 | control flow | `decision`, `continuation`, `arm`, `multiway`, `nesting`, `short_circuit`, `conditional`, `loop`, `switch`, `ternary`, `case`, `terminal`, `jump_target`, `label`, `goto`, `conditional_block`, `conditional_attribute`, `return` |
 | exceptions | `try`, `catch`, `broad_catch`, `finally` |
 | callables | `short_function`, `parameter`, `parameter_name`, `keyword_boundary`, `parameter_marker`, `receiver`, `body`, `statements`, `trivial_body`, `def_name`, `init`, `requires_body`, `stub_body`, `outer_name`, `forwards_parameters` |
-| expressions | `call`, `callee`, `binary_expr`, `operator`, `name`, `literal_text` |
+| expressions | `call`, `callee`, `binary_expr`, `operator`, `name`, `literal_text`, `assignment` |
 | file layout | `comment`, `toplevel`, `declaration`, `binder` |
 
 ### Units and bindings

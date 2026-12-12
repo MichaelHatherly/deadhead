@@ -41,7 +41,6 @@ impl Default for Registry {
 
 impl GrammarSource for Registry {
     /// The language's base profile. A dialect shares its name and is reached by extension.
-    // deadhead-ignore: duplicate -- one-line lookup by name; the overlay and the registry hold different lists
     fn language(&self, name: &str) -> Option<&LanguageProfile> {
         self.profiles.iter().find(|p| p.name == name)
     }

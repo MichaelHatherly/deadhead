@@ -8,20 +8,19 @@ use crate::support::findings::{assert_none, owned_pairs};
 use std::collections::BTreeSet;
 
 use deadhead_core::{
-    Band, Finding, FindingKind, cluster_unreferenced, corpus_symbols, resolve_linkage,
+    Band, Config, CorpusCx, Finding, FindingKind, cluster_unreferenced, corpus_symbols,
+    resolve_linkage,
 };
 use deadhead_lua::LuaHost;
 use digests::digest;
 
-fn unreferenced_with(spec: &[(&str, &str, &str)], roots: &[String]) -> Vec<Finding> {
+fn unreferenced_with(spec: &[(&str, &str, &str)], config: &Config) -> Vec<Finding> {
     let files = digest(spec);
-    let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
-    cluster_unreferenced(&files, &table, &linkage, roots)
+    cluster_unreferenced(&CorpusCx::new(&files, config, &[]))
 }
 
 fn unreferenced(spec: &[(&str, &str, &str)]) -> Vec<Finding> {
-    unreferenced_with(spec, &[])
+    unreferenced_with(spec, &Config::default())
 }
 
 /// [`unreferenced`] over the one Julia file `a.jl`.
@@ -748,7 +747,11 @@ fn unreferenced_roots_the_entry_points_a_config_names() {
         ENTRY_SRC,
         &["connect", "serve", "helper", "dead"],
     );
-    let flagged = unreferenced_with(&[("julia", "a.jl", ENTRY_SRC)], &["connect".to_owned()]);
+    let toml = "[unreferenced]\nroots = [\"connect\"]\n";
+    let config = Config::from_toml(toml, std::path::Path::new("c.toml"))
+        .unwrap()
+        .config;
+    let flagged = unreferenced_with(&[("julia", "a.jl", ENTRY_SRC)], &config);
     let units: Vec<&str> = flagged
         .iter()
         .map(|f| f.locations[0].unit.as_str())

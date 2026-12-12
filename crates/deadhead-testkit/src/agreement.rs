@@ -1,5 +1,4 @@
-//! Checks a `FlatTree` node for node against the native tree it was flattened from. Shared
-//! with deadhead-grammars' all-language test through `#[path]`.
+//! Checks a `FlatTree` node for node against the native tree it was flattened from.
 
 use std::collections::HashMap;
 

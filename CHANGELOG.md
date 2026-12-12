@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Clone detection leaves comments out of a clone's hash and size, so copies differing only
+  in their comments are duplicates, and comments no longer carry a short function past the
+  clone floor. `duplicate`, `near_duplicate` and `reimplementation` counts move.
+- A function or block that is one statement without control flow no longer anchors a clone,
+  so tests over tables of literal cases and single-call error returns of the same shape stop
+  reporting as duplicates. A component returning one element tree is such a statement too.
+  `duplicate`, `near_duplicate` and `reimplementation` counts move.
+- A function or block that is one lookup table, a lone `match` or `switch` mapping each case
+  to a value with no call, operator or assignment in it, no longer anchors a clone. Two
+  enum-to-name maps with as many variants hashed alike once literal text left the hash.
+  `duplicate` counts move.
 - Clone detection reads a string literal as one node whatever its text and escapes hold, so
   copies differing only in a literal's line breaks are duplicates, and a long multi-line
   literal no longer carries a block past the clone floor. `duplicate`, `near_duplicate` and

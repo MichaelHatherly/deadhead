@@ -119,7 +119,6 @@ pub fn flag_subject(metric: &str, label: &str) -> String {
 /// A clone cluster's module-graph spread, how far apart its copies sit, empty for every
 /// other finding. A community is a group of directories that reference one another, so
 /// copies in one read as neighbours and copies across communities as distant.
-// deadhead-ignore: duplicate -- same distance buckets, worded for the editor here and the CLI in deadhead-core
 fn spread(f: &Finding) -> &'static str {
     match f.distance {
         None => "",

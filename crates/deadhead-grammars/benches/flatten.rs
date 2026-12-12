@@ -18,22 +18,12 @@ struct Source<'r> {
 }
 
 fn sources<'r>(registry: &'r Registry, root: &Path) -> Vec<Source<'r>> {
-    let mut files = Vec::new();
-    let mut dirs = vec![root.to_path_buf()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).expect("bench directory is readable") {
-            let path = entry.expect("directory entry is readable").path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if let Some(profile) = registry.for_path(&path) {
-                files.push((path, profile));
-            }
-        }
-    }
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    files
+    let mut paths = bench::files_under(root);
+    paths.sort();
+    paths
         .into_iter()
-        .filter_map(|(path, profile)| {
+        .filter_map(|path| {
+            let profile = registry.for_path(&path)?;
             let text = std::fs::read_to_string(path).ok()?;
             Some(Source { profile, text })
         })

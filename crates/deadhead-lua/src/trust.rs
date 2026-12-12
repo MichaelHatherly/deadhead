@@ -196,7 +196,6 @@ impl TrustStore {
         self.roots.iter().map(|(r, s)| (r.as_path(), s))
     }
 
-    // deadhead-ignore: duplicate -- two-level map lookups over unrelated types coincide in shape
     fn recorded(&self, root: &Path, key: &str) -> Option<&str> {
         self.roots.get(root)?.get(key).map(String::as_str)
     }

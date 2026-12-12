@@ -25,7 +25,6 @@ impl LuaPredicate {
     /// The predicate `spec` declares, its script run once on this thread, so a script that
     /// does not compile, targets another tree layout or defines no `test` fails here rather
     /// than at the first match.
-    // deadhead-ignore: duplicate -- one constructor per script kind; the shared work is load_checked
     pub fn load(spec: &ScriptSpec) -> Result<Self, RuleError> {
         Ok(Self {
             script: load_checked(spec, TEST, RuleError::predicate)?,

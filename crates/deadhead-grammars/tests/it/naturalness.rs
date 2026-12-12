@@ -9,9 +9,9 @@ use std::fs;
 use crate::support::digests;
 
 use deadhead_core::{
-    AnalyzeRequest, Band, CACHE_LAMBDA, Config, ConfigChoice, FindingKind, MIN_UNIT_TOKENS,
-    NGramModel, NaturalnessCache, TokenTable, UnnaturalReading, analyze, cluster_unnatural,
-    cluster_unnatural_with, interpolated_cross_entropy, token_stream,
+    AnalyzeRequest, Band, CACHE_LAMBDA, Config, ConfigChoice, CorpusCache, CorpusCx, FileDigest,
+    Finding, FindingKind, MIN_UNIT_TOKENS, NGramModel, TokenTable, UnnaturalReading, analyze,
+    cluster_unnatural, interpolated_cross_entropy, token_stream,
 };
 use deadhead_grammars::Registry;
 use digests::digest;
@@ -30,6 +30,24 @@ fn common() -> String {
 }
 
 const ODD: &str = "function odd(xs)\n    while true\n        try\n            break\n        catch\n        end\n    end\nend\n";
+
+/// `:unnatural` over `files` under `reading`, starting from the models `cache` holds.
+fn unnatural_from(
+    files: &[FileDigest],
+    reading: &UnnaturalReading,
+    cache: Option<&CorpusCache>,
+) -> Vec<Finding> {
+    let config = Config::default();
+    cluster_unnatural(
+        &CorpusCx::new(files, &config, &[]).with_cache(cache),
+        reading,
+    )
+}
+
+/// `:unnatural` over `files` under `reading`, every model trained afresh.
+fn unnatural(files: &[FileDigest], reading: &UnnaturalReading) -> Vec<Finding> {
+    unnatural_from(files, reading, None)
+}
 
 /// Every scored unit reported, under no corpus or unit token floor.
 fn reading_all(cut: f64) -> UnnaturalReading {
@@ -119,7 +137,7 @@ fn cluster_unnatural_guards_a_thin_corpus() {
     let files = digest(&[("julia", "f.jl", "function f()\n    1\nend\n")]);
     let reading = UnnaturalReading::new((400, 500), 0.95);
     assert_eq!(
-        cluster_unnatural(&files, &reading),
+        unnatural(&files, &reading),
         [] as [deadhead_core::Finding; 0]
     );
 }
@@ -128,7 +146,7 @@ fn cluster_unnatural_guards_a_thin_corpus() {
 fn cluster_unnatural_ranks_the_odd_function_out_first() {
     let src = format!("{}\n{ODD}\n", common());
     let files = digest(&[("julia", "c.jl", &src)]);
-    let found = cluster_unnatural(&files, &reading_all(0.9));
+    let found = unnatural(&files, &reading_all(0.9));
     assert_ne!(found, [] as [deadhead_core::Finding; 0]);
     assert_eq!(found[0].metric, "unnatural");
     assert_eq!(found[0].kind, FindingKind::Scalar);
@@ -140,7 +158,7 @@ fn cluster_unnatural_ranks_the_odd_function_out_first() {
 fn unnatural_carries_both_scores_and_honours_a_directive() {
     let src = format!("{}\n# deadhead-ignore: unnatural\n{ODD}\n", common());
     let files = digest(&[("julia", "c.jl", &src)]);
-    let found = cluster_unnatural(&files, &reading_all(0.9));
+    let found = unnatural(&files, &reading_all(0.9));
     let odd: Vec<_> = found
         .iter()
         .filter(|f| f.locations[0].unit == "odd")
@@ -164,14 +182,14 @@ fn cluster_unnatural_leaves_a_function_under_the_token_floor_unscored() {
     let short = format!("{}\nfunction odd(xs)\n{looped}end\n", common());
     let files = digest(&[("julia", "c.jl", &short)]);
     assert_eq!(
-        cluster_unnatural(&files, &reading),
+        unnatural(&files, &reading),
         [] as [deadhead_core::Finding; 0]
     );
 
     // The same structure at length is scored, and ranks alone.
     let long = format!("{}\nfunction odd(xs)\n{}end\n", common(), looped.repeat(4));
     let files = digest(&[("julia", "c.jl", &long)]);
-    let found = cluster_unnatural(&files, &reading);
+    let found = unnatural(&files, &reading);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].locations[0].unit, "odd");
     assert_eq!(found[0].percentile, Some(1.0));
@@ -198,8 +216,8 @@ fn a_model_never_mixes_languages() {
         ("python", "p.py", "def p(x):\n    while x:\n        break\n"),
     ]);
     let reading = reading_all(0.0);
-    let only_julia = cluster_unnatural(&julia, &reading);
-    let both = cluster_unnatural(&mixed, &reading);
+    let only_julia = unnatural(&julia, &reading);
+    let both = unnatural(&mixed, &reading);
     let julia_part: Vec<_> = both
         .iter()
         .filter(|f| f.locations[0].file == "c.jl")
@@ -215,7 +233,7 @@ fn a_model_never_mixes_languages() {
 #[test]
 fn the_naturalness_cache_tokenises_only_changed_files_and_changes_no_result() {
     let reading = reading_all(0.5);
-    let cache = NaturalnessCache::new();
+    let cache = CorpusCache::new();
     let odd = format!("{}\n{ODD}\n", common());
     let rare = "function rare(xs)\n    for x in xs\n        x || continue\n    end\nend\n";
     let mut spec = vec![
@@ -232,10 +250,10 @@ fn the_naturalness_cache_tokenises_only_changed_files_and_changes_no_result() {
         let spec: Vec<_> = spec.iter().map(|(l, p, s)| (*l, *p, s.as_str())).collect();
         let files = digest(&spec);
         assert_eq!(
-            cluster_unnatural_with(&files, &reading, Some(&cache)),
-            cluster_unnatural(&files, &reading),
+            unnatural_from(&files, &reading, Some(&cache)),
+            unnatural(&files, &reading),
         );
-        cache.tokenised()
+        cache.naturalness.tokenised()
     };
     assert_eq!(check(&spec), 4);
     assert_eq!(check(&spec), 4);

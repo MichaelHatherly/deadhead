@@ -96,3 +96,6 @@
 
 ; A string's literal text, which a clone reads as part of the one literal node.
 [(interpreted_string_literal_content) (raw_string_literal_content) (escape_sequence)] @literal_text
+
+; A write to a variable or place, which changes state rather than yielding a value.
+[(assignment_statement) (short_var_declaration) (inc_statement) (dec_statement)] @assignment

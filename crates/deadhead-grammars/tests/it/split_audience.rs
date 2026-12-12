@@ -1,6 +1,7 @@
 //! `:split_audience` over inline sources. Ports Dendro.jl's `test/split_audience.jl`.
 
 use crate::support::digests;
+use crate::support::passes::{pass_findings, reading};
 
 use std::fmt::Write as _;
 
@@ -12,15 +13,11 @@ use deadhead_lua::LuaHost;
 use digests::digest;
 
 fn split_audience(spec: &[(&str, &str, &str)], band: (usize, usize), cut: f64) -> Vec<Finding> {
-    let files = digest(spec);
-    let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
     let reading = Reading {
-        band,
         cut,
-        min_files: MIN_AUDIENCE_FILES,
+        ..reading(band, MIN_AUDIENCE_FILES)
     };
-    cluster_split_audience(&files, &table, &linkage, &reading).findings
+    pass_findings(&digest(spec), &reading, cluster_split_audience)
 }
 
 /// The audience groups of the file at `path`, as definition names.

@@ -38,7 +38,6 @@ impl LuaRule {
     /// The rule `spec` declares, its script run once on this thread, so a script that does
     /// not compile, targets another tree layout or defines no `measure` fails here rather
     /// than at the first file.
-    // deadhead-ignore: duplicate -- one constructor per script kind; the shared work is load_checked
     pub fn load(spec: &ScriptSpec) -> Result<Self, RuleError> {
         Ok(Self {
             script: load_checked(spec, MEASURE, RuleError::script)?,
@@ -181,7 +180,6 @@ impl LuaHost {
 }
 
 impl ScriptHost for LuaHost {
-    // deadhead-ignore: near_duplicate -- ScriptHost methods, one per script kind
     fn rule(&self, spec: &ScriptSpec) -> Result<Hosted<Arc<dyn Rule>>, RuleError> {
         self.hosted(spec, || Ok(Arc::new(LuaRule::load(spec)?) as Arc<dyn Rule>))
     }
@@ -190,14 +188,12 @@ impl ScriptHost for LuaHost {
         bundled_rule(name, kind)
     }
 
-    // deadhead-ignore: duplicate, near_duplicate -- ScriptHost methods, one per script kind
     fn pass(&self, spec: &ScriptSpec) -> Result<Hosted<Arc<dyn ScriptPass>>, RuleError> {
         self.hosted(spec, || {
             Ok(Arc::new(LuaPass::load(spec)?) as Arc<dyn ScriptPass>)
         })
     }
 
-    // deadhead-ignore: near_duplicate, duplicate -- ScriptHost methods, one per script kind
     fn predicate(&self, spec: &ScriptSpec) -> Result<Hosted<Arc<dyn Predicate>>, RuleError> {
         self.hosted(spec, || {
             Ok(Arc::new(LuaPredicate::load(spec)?) as Arc<dyn Predicate>)

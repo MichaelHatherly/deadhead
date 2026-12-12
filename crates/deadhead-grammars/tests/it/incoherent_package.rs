@@ -3,13 +3,13 @@
 
 use crate::support::digests;
 use crate::support::findings::scanned;
+use crate::support::passes::{pass_findings, reading};
 
 use std::fmt::Write as _;
 
 use deadhead_core::{
-    Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind, IgnoreSet,
-    MIN_INCOHERENT_DIRS, Partition, Reading, build_corpus_graph, cluster_incoherent_packages,
-    corpus_symbols, resolve_linkage, test_files,
+    Band, Config, ConfigChoice, ConfigSources, Finding, FindingKind, MIN_INCOHERENT_DIRS,
+    cluster_incoherent_packages,
 };
 use deadhead_testkit::write;
 use digests::digest;
@@ -17,26 +17,9 @@ use tempfile::TempDir;
 
 fn incoherent(spec: &[(&str, &str)]) -> Vec<Finding> {
     let spec: Vec<_> = spec.iter().map(|&(p, s)| ("julia", p, s)).collect();
-    let files = digest(&spec);
-    let table = corpus_symbols(&files);
-    let graph = build_corpus_graph(&files, &table, &resolve_linkage(&files, &table));
-    let reading = Reading {
-        band: Config::default().relational().incoherent_package,
-        cut: 0.95,
-        min_files: MIN_INCOHERENT_DIRS,
-    };
-    let tests = test_files(
-        files.iter().map(|f| (f.language(), f.path())),
-        &[],
-        &IgnoreSet::default(),
-    );
-    let part = Partition {
-        files: &files,
-        tests: &tests,
-        graph: &graph,
-        comm: &graph.communities(),
-    };
-    cluster_incoherent_packages(&part, &reading).findings
+    let band = Config::default().relational().incoherent_package;
+    let reading = reading(band, MIN_INCOHERENT_DIRS);
+    pass_findings(&digest(&spec), &reading, cluster_incoherent_packages)
 }
 
 const MOD: &str = "include(\"pkg/one.jl\")\ninclude(\"pkg/two.jl\")\ninclude(\"pkg/three.jl\")\n\

@@ -8,7 +8,9 @@ use rayon::prelude::*;
 use super::finding::{
     LibraryRule, RefMatch, coverage_percent, library_finding, sort_library_findings,
 };
-use super::{LibraryGrain, LibraryScan, RefAnchor, library_grain, library_pass_runs};
+use super::{
+    LibraryGrain, LibraryScan, RefAnchor, library_grain, library_pass_runs, run_library_pass,
+};
 use crate::clones::{
     BandedScan, BandedSide, Histogram, anchor_floor, capped_length, clone_units, histogram_of,
     lcs_length, multiset_overlap, ratio, sorted_prefix, subtree_nodes, type_overlap, unit_subtrees,
@@ -145,17 +147,11 @@ pub struct LibraryNearDuplicates;
 
 impl CorpusPass for LibraryNearDuplicates {
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        if !library_pass_runs(cx, relational::LIBRARY_NEAR_DUPLICATE) {
-            return Vec::new();
-        }
-        let kept = |l: &Location| cx.in_scope_at(l);
-        let scan = LibraryScan {
-            references: cx.references,
-            clones: cx.config.clones(),
-            kept: &kept,
-        };
-        let exact_runs = library_pass_runs(cx, relational::LIBRARY_DUPLICATE);
-        cluster_library_near_duplicates(cx.files, &scan, exact_runs)
+        run_library_pass(
+            cx,
+            relational::LIBRARY_NEAR_DUPLICATE,
+            cluster_library_near_duplicates,
+        )
     }
 }
 
@@ -163,24 +159,21 @@ impl CorpusPass for LibraryNearDuplicates {
 /// project region, never across languages. The library side is indexed and the project's
 /// queried against it, size-banded as [`BandedScan::cross_candidates`] proposes and
 /// confirmed by an LCS read against the shorter side, so a library function almost wholly
-/// inside one of yours counts as much as the other way round, at `scan.clones`' library
-/// threshold and radius. The value is coverage of the project's enclosing unit. While
-/// `exact_runs`, the
-/// `:library_duplicate` pass reporting, an exact match is left to it, and so is a region a
+/// inside one of yours counts as much as the other way round, at the configured library
+/// threshold and radius. The value is coverage of the project's enclosing unit. While the
+/// `:library_duplicate` pass runs, an exact match is left to it, and so is a region a
 /// library holds exactly and every region of a unit a library holds exactly, unless that
-/// unit's site fails `scan.kept`, the diff scope. At the `Anchor` grain a region inside a
+/// unit's site falls outside the diff scope. At the `Anchor` grain a region inside a
 /// unit that matched whole is dropped, the larger region being the finding, unless that
-/// unit's site fails `scan.kept`, when the region reports in its place.
+/// unit's site falls outside it, when the region reports in its place.
 ///
 /// Every finding reports at `Warn`, so this pass never reaches the gate. That is measured:
 /// in Dendro.jl over ten Julia projects, precision on its would-be gate findings was a
 /// third of the exact pass's, and a higher cutoff discards the true positives before the
 /// coincidences. The weaker match test against thousands of library units is why.
-pub fn cluster_library_near_duplicates(
-    files: &[FileDigest],
-    scan: &LibraryScan<'_>,
-    exact_runs: bool,
-) -> Vec<Finding> {
+pub fn cluster_library_near_duplicates(cx: &CorpusCx<'_>) -> Vec<Finding> {
+    let (files, scan) = (cx.files, LibraryScan::new(cx));
+    let exact_runs = library_pass_runs(cx, relational::LIBRARY_DUPLICATE);
     let regions = project_regions(files, scan.clones.min_size, library_grain(scan.clones));
     let matches = scan.near_matches(&regions, !exact_runs);
     // A region below a unit that matched whole names no separate edit. Approximate matching
@@ -188,7 +181,7 @@ pub fn cluster_library_near_duplicates(
     let covered: HashSet<(&str, usize)> = matches
         .keys()
         .map(|&i| &regions[i])
-        .filter(|r| r.whole && (scan.kept)(&r.location))
+        .filter(|r| r.whole && scan.kept(&r.location))
         .map(ProjectRegion::unit)
         .collect();
     // A region a library holds exactly is `:library_duplicate`'s, which already names the
@@ -199,7 +192,7 @@ pub fn cluster_library_near_duplicates(
     let held = |r: &ProjectRegion<'_>| exact_runs && scan.holds_exactly(r);
     let exact: HashSet<(&str, usize)> = regions
         .iter()
-        .filter(|r| r.whole && (scan.kept)(&r.location) && held(r))
+        .filter(|r| r.whole && scan.kept(&r.location) && held(r))
         .map(ProjectRegion::unit)
         .collect();
     let mut findings: Vec<Finding> = matches

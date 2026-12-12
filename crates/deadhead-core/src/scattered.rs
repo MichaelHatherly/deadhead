@@ -25,28 +25,25 @@ pub const MIN_SCATTERED_FILES: usize = 5;
 pub struct Scattered;
 
 impl CorpusPass for Scattered {
-    // deadhead-ignore: duplicate, near_duplicate -- CorpusPass wiring: each pass reads its own band and graph into its cluster function
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        let reading = cx.reading(cx.config.relational().scattered, MIN_SCATTERED_FILES);
-        let part = Partition {
-            files: cx.files,
-            tests: cx.test_files(),
-            graph: cx.unit_graph(),
-            comm: cx.within_communities(),
-        };
-        cx.keep_withheld(cluster_scattered(&part, &reading))
+        cx.rank(
+            cx.config.relational().scattered,
+            MIN_SCATTERED_FILES,
+            cluster_scattered,
+        )
     }
 }
 
 /// Files whose units are pulled into several other modules, reported as `:scattered`.
-/// `part.comm` is the community of each node over the within view, the file-local binding
-/// edges folded in. The score is the count of distinct communities a file's units occupy
+/// Each unit's community is read over [`CorpusCx::within_communities`], the file-local
+/// binding edges folded in. The score is the count of distinct communities a file's units occupy
 /// whose plurality anchor is another file. The locations are one representative unit per
 /// elsewhere-anchored community, earliest line first, each labelled with the file its
 /// community is anchored in. A language with no scopes query is skipped, its functions
-/// carrying no bindings to fold in, and so is a file `part.tests` marks, whose units pull
+/// carrying no bindings to fold in, and so is a test file, whose units pull
 /// toward the code they exercise.
-pub fn cluster_scattered(part: &Partition<'_>, reading: &Reading) -> Ranked {
+pub fn cluster_scattered(cx: &CorpusCx<'_>, reading: &Reading) -> Ranked {
+    let part = &Partition::new(cx, cx.within_communities());
     let paths = file_paths(part.files);
     let plurality = community_plurality(part.graph, part.comm, |u| paths[u.file].as_str());
     let mut scored = Vec::new();

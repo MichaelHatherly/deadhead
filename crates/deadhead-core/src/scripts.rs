@@ -9,7 +9,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Serialize, Serializer};
 
 use crate::config::Config;
 use crate::corpus_cx::CorpusCx;
@@ -210,48 +210,43 @@ impl ScriptedPass {
 }
 
 /// A scripted rule a report lists beside its findings, for the reason `kind` names.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct ScriptNote<K> {
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ScriptNote {
     pub rule: String,
     pub script: PathBuf,
     pub reason: String,
-    #[serde(skip)]
-    pub kind: K,
+    pub kind: ScriptNoteKind,
 }
 
-/// A script its host declined to run, so it measured nothing. A report lists it, since a
-/// rule that never ran would otherwise read as a clean result.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Skipped;
+/// Why a report lists a scripted rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ScriptNoteKind {
+    /// Its host declined to run it, so it measured nothing. A rule that never ran would
+    /// otherwise read as a clean result.
+    Skipped,
+    /// Its host ran it only under an opt-in that waived its usual check, such as a run
+    /// trusting a repository whose scripts nobody has reviewed, so a run that executed
+    /// unreviewed code says so.
+    OptedIn,
+}
 
-/// A script its host ran only under an opt-in that waived its usual check, such as a run
-/// trusting a repository whose scripts nobody has reviewed. A report lists it, so a run
-/// that executed unreviewed code says so.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct OptedIn;
-
-pub type SkippedScript = ScriptNote<Skipped>;
-pub type OptedInScript = ScriptNote<OptedIn>;
-
-impl fmt::Display for SkippedScript {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "rule `{}` (script {}) did not run: {}",
-            self.rule,
-            self.script.display(),
-            self.reason
-        )
+impl ScriptNoteKind {
+    fn outcome(self) -> &'static str {
+        match self {
+            Self::Skipped => "did not run",
+            Self::OptedIn => "ran without recorded trust",
+        }
     }
 }
 
-impl fmt::Display for OptedInScript {
+impl fmt::Display for ScriptNote {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "rule `{}` (script {}) ran without recorded trust: {}",
+            "rule `{}` (script {}) {}: {}",
             self.rule,
             self.script.display(),
+            self.kind.outcome(),
             self.reason
         )
     }
@@ -262,8 +257,8 @@ impl fmt::Display for OptedInScript {
 #[derive(Default)]
 pub struct ScriptRules {
     pub rules: RuleSet,
-    pub skipped: Vec<SkippedScript>,
-    pub opted_in: Vec<OptedInScript>,
+    pub skipped: Vec<ScriptNote>,
+    pub opted_in: Vec<ScriptNote>,
 }
 
 /// The corpus passes a config's scripts declare, the ones the host declined, and the ones
@@ -271,8 +266,8 @@ pub struct ScriptRules {
 #[derive(Default)]
 pub struct ScriptPasses {
     pub passes: Vec<ScriptedPass>,
-    pub skipped: Vec<SkippedScript>,
-    pub opted_in: Vec<OptedInScript>,
+    pub skipped: Vec<ScriptNote>,
+    pub opted_in: Vec<ScriptNote>,
 }
 
 /// The predicates a config's scripts declare, registered over the registry a scan was
@@ -280,8 +275,8 @@ pub struct ScriptPasses {
 /// compiles; and the ones it ran only under an opt-in.
 pub struct ScriptPredicates {
     pub registry: Arc<PredicateRegistry>,
-    pub skipped: Vec<SkippedScript>,
-    pub opted_in: Vec<OptedInScript>,
+    pub skipped: Vec<ScriptNote>,
+    pub opted_in: Vec<ScriptNote>,
 }
 
 /// `base` with `config`'s predicate scripts added through `host`, each under
@@ -359,8 +354,8 @@ pub fn script_passes(
 /// `load` or declined, with those that loaded only under an opt-in listed too.
 struct Loaded<T> {
     run: Vec<(ScriptSpec, T)>,
-    skipped: Vec<SkippedScript>,
-    opted_in: Vec<OptedInScript>,
+    skipped: Vec<ScriptNote>,
+    opted_in: Vec<ScriptNote>,
 }
 
 fn hosted<T>(
@@ -389,19 +384,19 @@ fn hosted<T>(
         match load(host, &spec)? {
             Hosted::Run(t) => loaded.run.push((spec, t)),
             Hosted::OptedIn(t, reason) => {
-                loaded.opted_in.push(OptedInScript {
+                loaded.opted_in.push(ScriptNote {
                     rule: spec.name.clone(),
                     script: spec.path.clone(),
                     reason,
-                    kind: OptedIn,
+                    kind: ScriptNoteKind::OptedIn,
                 });
                 loaded.run.push((spec, t));
             }
-            Hosted::Skipped(reason) => loaded.skipped.push(SkippedScript {
+            Hosted::Skipped(reason) => loaded.skipped.push(ScriptNote {
                 rule: spec.name,
                 script: spec.path,
                 reason,
-                kind: Skipped,
+                kind: ScriptNoteKind::Skipped,
             }),
         }
     }

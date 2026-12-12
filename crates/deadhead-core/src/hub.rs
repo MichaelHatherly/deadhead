@@ -30,10 +30,12 @@ pub const MIN_HUB_CORPUS_FILES: usize = 20;
 pub struct Hub;
 
 impl CorpusPass for Hub {
-    // deadhead-ignore: near_duplicate, duplicate -- CorpusPass wiring: each pass reads its own band and graph into its cluster function
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        let reading = cx.reading(cx.config.relational().hub, MIN_HUB_CORPUS_FILES);
-        cx.keep_withheld(cluster_hub(cx, &reading))
+        cx.rank(
+            cx.config.relational().hub,
+            MIN_HUB_CORPUS_FILES,
+            cluster_hub,
+        )
     }
 }
 

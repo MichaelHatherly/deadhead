@@ -26,7 +26,7 @@ use crate::patterns::{PatternCx, build_pattern_queries};
 use crate::predicates::PredicateRegistry;
 use crate::profile::{GrammarSource, LanguageProfile};
 use crate::query_index::{ConceptName, QueryIndex};
-use crate::scripts::SkippedScript;
+use crate::scripts::ScriptNote;
 use crate::suppress::line_of;
 
 /// An expectation marker in a fixture comment, `deadhead-expect: rule[, rule]`. The same
@@ -81,7 +81,7 @@ impl fmt::Display for PatternTestFailure {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PatternTests {
     pub failures: Vec<PatternTestFailure>,
-    pub skipped: Vec<SkippedScript>,
+    pub skipped: Vec<ScriptNote>,
 }
 
 /// Runs every declared pattern rule against the fixtures in its pattern directories and

@@ -117,6 +117,7 @@ pub fn s(p: &Path) -> &str {
 }
 
 pub use deadhead_testkit::julia::{deepfn, modsrc};
+pub use deadhead_testkit::repo;
 
 /// A module of `n` small functions holding one to three decisions each, all called from
 /// `run`, so a scan holds enough per-unit readings to rank, spread out rather than tied at
@@ -134,6 +135,3 @@ pub fn padding(n: usize) -> String {
     let calls: Vec<&str> = calls.iter().map(String::as_str).collect();
     modsrc(&calls, &defs)
 }
-
-#[path = "../../../../deadhead-git/tests/it/support/repo.rs"]
-pub mod repo;

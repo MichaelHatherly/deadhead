@@ -294,7 +294,7 @@ pub struct Unnatural;
 impl CorpusPass for Unnatural {
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
         let reading = UnnaturalReading::new(cx.config.relational().unnatural, cx.config.cut());
-        cluster_unnatural_with(cx.files, &reading, cx.naturalness())
+        cluster_unnatural(cx, &reading)
     }
 }
 
@@ -450,18 +450,11 @@ struct NaturalnessUnit<'m> {
 /// and the percentile among the language's scored functions. Each function is read against
 /// the corpus model interpolated with its own file's cache model, both trained on every
 /// function including itself. A language under `min_tokens` tokens is skipped. Findings come
-/// back by descending value, then file and line.
-pub fn cluster_unnatural(files: &[FileDigest], reading: &UnnaturalReading) -> Vec<Finding> {
-    cluster_unnatural_with(files, reading, None)
-}
-
-/// [`cluster_unnatural`], moving the models `cache` holds from the last scan's files to these
-/// rather than training them afresh, which changes no result.
-pub fn cluster_unnatural_with(
-    files: &[FileDigest],
-    reading: &UnnaturalReading,
-    cache: Option<&NaturalnessCache>,
-) -> Vec<Finding> {
+/// back by descending value, then file and line. When `cx` holds an earlier scan's models,
+/// they move from that scan's files to these rather than training afresh, which changes no
+/// result.
+pub fn cluster_unnatural(cx: &CorpusCx<'_>, reading: &UnnaturalReading) -> Vec<Finding> {
+    let (files, cache) = (cx.files, cx.naturalness());
     let sites: Vec<Vec<(Location, bool)>> = files.par_iter().map(file_sites).collect();
     let mut by_language: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (fi, f) in files.iter().enumerate() {
