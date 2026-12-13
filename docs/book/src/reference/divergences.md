@@ -1809,6 +1809,16 @@ Over the twelve snapshot corpora only puma moves. `unreferenced` 36 to 3: 30 pri
 `Client` method reading the `ClientEnv` mixin, and `scattered` 2 to 4 and `divisible_package`
 0 to 1 reshuffle with the graph.
 
+## A qualified reference reaches a module in its own file
+
+Dendro.jl resolves a qualified `M.f` only against other files, so a file that defines
+`module M` and calls `M.f` outside it leaves `f` `unreferenced`: the scope walk climbs from the
+reference and never enters `M`. The port binds such a reference in the file to the
+definition `M` holds directly, beside the cross-file candidates it already had.
+
+Over the twelve snapshot corpora only Flux.jl moves: `unreferenced` 44 to 43, for
+`MacroTest.TwoThirds`.
+
 ## A Rust module file groups with its submodules' directory
 
 Dendro.jl contracts the file graph by each file's own directory, so a Rust `src/shapes.rs`

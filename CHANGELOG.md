@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deadhead now reads as references.
 - `unreferenced` no longer reports a Ruby method that a subclass or a class mixing in its
   module calls from another file.
+- `unreferenced` no longer reports a Julia definition that a qualified `M.f` names from the
+  file defining module `M`.
 
 ## [0.2.0] - 2026-12-12
 

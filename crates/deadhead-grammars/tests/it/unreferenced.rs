@@ -245,6 +245,17 @@ fn unreferenced_reads_a_nested_splice_as_the_innermost_module() {
     );
 }
 
+// `M.Qual` names a module defined in the same file; `Unused` stays dead.
+#[test]
+fn unreferenced_follows_a_qualified_reference_into_a_module_in_the_same_file() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "module M\nstruct Unused; a; end\nstruct Qual; a; end\nend\nx = M.Qual(1)\n",
+        &["Unused"],
+    );
+}
+
 // `row.total` reads a field; the same-named definition in another file stays dead.
 #[test]
 fn unreferenced_does_not_read_a_field_access_as_a_bare_reference() {

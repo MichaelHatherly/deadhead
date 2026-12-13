@@ -649,6 +649,48 @@ pub fn reference_name(
     qualified.unwrap_or_else(|| name.to_owned())
 }
 
+/// Each reference `view` left unbound that a qualified access names into a module the same
+/// file defines, `M.f` beside `module M`, paired with that module's definition of the name.
+/// The scope walk misses it because the module's scope does not enclose the reference.
+pub(crate) fn module_bindings(
+    view: &FileView<'_>,
+    regions: &[ModuleRegion],
+    access: &ModuleAccess,
+) -> Vec<(NodeId, NodeId)> {
+    let (flat, source) = (view.flat, view.source);
+    let caps = view.index.scope_captures();
+    let scopes = caps.scopes();
+    let mut members: HashMap<String, NodeId> = HashMap::new();
+    for d in caps.definitions() {
+        let Some(owner) = caps.definition_scope(d, flat.byte_range(d.node())) else {
+            continue;
+        };
+        let span = scopes[owner].byte_range();
+        if let Some(region) = regions.iter().find(|r| r.span == span) {
+            let name = name_text(flat, d.node(), source);
+            members
+                .entry(format!("{}{}{name}", region.name, access.separator))
+                .or_insert(d.node());
+        }
+    }
+    if members.is_empty() {
+        return Vec::new();
+    }
+    caps.references()
+        .iter()
+        .filter(|r| {
+            let n = r.node();
+            !caps.is_definition(n)
+                && view.index.binding(n).is_none()
+                && view.index.import(n).is_none()
+        })
+        .filter_map(|r| {
+            let key = reference_name(view, Some(access), r.node(), r.name(source));
+            Some((r.node(), *members.get(&key)?))
+        })
+        .collect()
+}
+
 /// How a linkage model lets one file see another's names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkageModel {
