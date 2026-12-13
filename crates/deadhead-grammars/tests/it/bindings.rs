@@ -683,3 +683,19 @@ fn a_go_method_is_reached_only_through_a_selector() {
         ],
     );
 }
+
+// A qualifier resolves outward from where the reference sits, as Julia looks a module up, so
+// two same-named modules in one file each keep their own members.
+#[test]
+fn a_julia_qualified_reference_reaches_the_module_its_whole_path_names() {
+    let src = "module A\nmodule M\nstruct Q; a; end\nend\nend\nmodule B\nmodule M\nstruct Q; a; end\nend\nx = M.Q(1)\nend\ny = B.M.Q(2)\nz = A.M.Q(3)\n";
+    let file = &support::digests::digest(&[("julia", "a.jl", src)])[0];
+    let found: Vec<(Site, Site)> = pairs(file.tree(), file.index().bindings(), src)
+        .into_iter()
+        .filter(|(r, _)| r.0 == "Q")
+        .collect();
+    assert_eq!(
+        found,
+        [bind("Q", 10, 8), bind("Q", 12, 8), bind("Q", 13, 3)]
+    );
+}

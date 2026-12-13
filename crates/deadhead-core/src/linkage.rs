@@ -651,7 +651,8 @@ pub fn reference_name(
 
 /// Each reference `view` left unbound that a qualified access names into a module the same
 /// file defines, `M.f` beside `module M`, paired with that module's definition of the name.
-/// The scope walk misses it because the module's scope does not enclose the reference.
+/// The scope walk misses it because the module's scope does not enclose the reference. The
+/// qualifier resolves outward from the modules around the reference, as Julia looks it up.
 pub(crate) fn module_bindings(
     view: &FileView<'_>,
     regions: &[ModuleRegion],
@@ -660,16 +661,16 @@ pub(crate) fn module_bindings(
     let (flat, source) = (view.flat, view.source);
     let caps = view.index.scope_captures();
     let scopes = caps.scopes();
-    let mut members: HashMap<String, NodeId> = HashMap::new();
+    let mut members: HashMap<(Vec<String>, &str), NodeId> = HashMap::new();
     for d in caps.definitions() {
         let Some(owner) = caps.definition_scope(d, flat.byte_range(d.node())) else {
             continue;
         };
         let span = scopes[owner].byte_range();
-        if let Some(region) = regions.iter().find(|r| r.span == span) {
+        if regions.iter().any(|r| r.span == span) {
             let name = name_text(flat, d.node(), source);
             members
-                .entry(format!("{}{}{name}", region.name, access.separator))
+                .entry((module_path_of(regions, &span), name))
                 .or_insert(d.node());
         }
     }
@@ -685,10 +686,44 @@ pub(crate) fn module_bindings(
                 && view.index.import(n).is_none()
         })
         .filter_map(|r| {
-            let key = reference_name(view, Some(access), r.node(), r.name(source));
-            Some((r.node(), *members.get(&key)?))
+            let qualifier = qualifier_path(flat, source, r.node(), access)?;
+            let mut around = module_path_of(regions, &r.byte_range());
+            loop {
+                let path = around
+                    .iter()
+                    .map(String::as_str)
+                    .chain(qualifier.iter().copied());
+                let key = (path.map(str::to_owned).collect(), r.name(source));
+                if let Some(&d) = members.get(&key) {
+                    return Some((r.node(), d));
+                }
+                around.pop()?;
+            }
         })
         .collect()
+}
+
+/// The modules a qualified access names before `node`, its last component: `[B, M]` for `Q`
+/// in `B.M.Q`. `None` when `node` is no qualified access's last component.
+fn qualifier_path<'s>(
+    flat: &FlatTree,
+    source: &'s str,
+    node: NodeId,
+    access: &ModuleAccess,
+) -> Option<Vec<&'s str>> {
+    let parent = flat.parent(node)?;
+    if flat.kind_name(parent) != access.access || flat.children(parent).last() != Some(node) {
+        return None;
+    }
+    let mut qualifier = flat.first_child(parent).filter(|&q| q != node)?;
+    let mut path = Vec::new();
+    while flat.kind_name(qualifier) == access.access {
+        path.push(name_text(flat, flat.children(qualifier).last()?, source));
+        qualifier = flat.first_child(qualifier)?;
+    }
+    path.push(name_text(flat, qualifier, source));
+    path.reverse();
+    Some(path)
 }
 
 /// How a linkage model lets one file see another's names.
