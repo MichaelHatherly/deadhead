@@ -3,7 +3,7 @@
 //! in `graph_edges.rs` here and in deadhead-core.
 
 use crate::support::digests;
-use crate::support::findings::unit_lines;
+use crate::support::findings::{assert_none, assert_some, unit_lines};
 
 use std::path::Path;
 
@@ -148,10 +148,11 @@ fn low_cohesion_respects_deadhead_ignore_file() {
 // are three components here and no scattering (see `scattered.rs`).
 #[test]
 fn low_cohesion_flags_a_bag_of_independent_functions() {
-    assert_ne!(
-        low_cohesion("julia", "c.jl", "p() = 1\nq() = 2\nr() = 3\n"),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_some(&low_cohesion(
+        "julia",
+        "c.jl",
+        "p() = 1\nq() = 2\nr() = 3\n",
+    ));
 }
 
 /// A `src/util.ts` of four unrelated helpers in 24 lines.
@@ -195,10 +196,7 @@ fn low_cohesion_by_default(path: &str, src: &str) -> Vec<Finding> {
 #[test]
 fn low_cohesion_skips_a_small_helper_file() {
     assert_eq!(UTIL_TS.lines().count(), 24);
-    assert_eq!(
-        low_cohesion_by_default("src/util.ts", UTIL_TS),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&low_cohesion_by_default("src/util.ts", UTIL_TS));
     // The floor is all that withholds it: without one it reads four groups.
     let unfloored = low_cohesion_with(("typescript", "src/util.ts", UTIL_TS), (4, 6), &NO_FLOOR);
     assert_eq!(unfloored.len(), 1);
@@ -256,6 +254,6 @@ fn low_cohesion_floor_reads_units_and_lines_apart() {
     };
     let at = |floor: &CohesionFloor| low_cohesion_with(("julia", "c.jl", bag), (2, 3), floor);
     assert_eq!(at(&units_only).len(), 1);
-    assert_eq!(at(&lines_only), [] as [deadhead_core::Finding; 0]);
-    assert_eq!(at(&five_units), [] as [deadhead_core::Finding; 0]);
+    assert_none(&at(&lines_only));
+    assert_none(&at(&five_units));
 }

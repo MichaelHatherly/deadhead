@@ -2,6 +2,7 @@
 //! `<lang>.patterns.scm` query, the predicates those queries call, and the fragments that
 //! factor a repeated shape out of them.
 
+use crate::support::findings::{only, with_metric};
 use std::fs;
 use std::path::Path;
 
@@ -732,15 +733,10 @@ fn a_warn_pattern_rule_reports_but_does_not_gate() {
         "struct S\n    a::Any\n    b::Int\nend\n",
     );
     let found = scan(root.path());
-    let hits: Vec<_> = found
-        .findings
-        .iter()
-        .filter(|f| f.metric == "abstract_field")
-        .collect();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].absolute, Band::Warn);
-    assert_eq!(hits[0].kind, FindingKind::Flag);
-    assert_eq!(hits[0].locations[0].line, 2);
+    let hit = only(with_metric(&found.findings, "abstract_field"));
+    assert_eq!(hit.absolute, Band::Warn);
+    assert_eq!(hit.kind, FindingKind::Flag);
+    assert_eq!(hit.locations[0].line, 2);
     let gate = errors(&request(root.path()), &Registry::new(), None).unwrap();
     assert!(gate.findings.iter().all(|f| f.metric != "abstract_field"));
 }
@@ -769,13 +765,8 @@ fn a_pattern_rule_suppresses_by_name() {
     );
     let found = scan(root.path());
     assert!(found.warnings.is_empty(), "{:?}", found.warnings);
-    let hits: Vec<_> = found
-        .findings
-        .iter()
-        .filter(|f| f.metric == "abstract_field")
-        .collect();
-    assert_eq!(hits.len(), 1);
-    assert!(hits[0].suppressed);
+    let hit = only(with_metric(&found.findings, "abstract_field"));
+    assert!(hit.suppressed);
     assert!(
         found
             .findings
@@ -929,16 +920,11 @@ fn a_scalar_pattern_rule_counts_per_unit() {
         "function busy(x)\n    return x + 0 + 1 + 7 + 8 + 9\nend\nfunction calm(x)\n    return x + 0 + 1\nend\n",
     );
     let found = scan(root.path());
-    let hits: Vec<_> = found
-        .findings
-        .iter()
-        .filter(|f| f.metric == "magic_number")
-        .collect();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].kind, FindingKind::Scalar);
-    assert_eq!(hits[0].value, Some(3));
-    assert_eq!(hits[0].absolute, Band::Warn);
-    assert_eq!(hits[0].locations[0].unit, "busy");
+    let hit = only(with_metric(&found.findings, "magic_number"));
+    assert_eq!(hit.kind, FindingKind::Scalar);
+    assert_eq!(hit.value, Some(3));
+    assert_eq!(hit.absolute, Band::Warn);
+    assert_eq!(hit.locations[0].unit, "busy");
 }
 
 #[test]

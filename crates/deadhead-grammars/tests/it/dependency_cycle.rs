@@ -2,7 +2,7 @@
 //! the ratchet item lives with the other git-backed gate tests in `deadhead-git/tests/it/gate.rs`.
 
 use crate::support::digests;
-use crate::support::findings::{at, only, owned_pairs, scanned};
+use crate::support::findings::{assert_none, at, only, owned_pairs, scanned};
 use crate::support::passes::{pass_findings, reading};
 use deadhead_testkit::write_files;
 
@@ -100,7 +100,7 @@ fn a_five_file_cycle_names_its_weak_link() {
 #[test]
 fn a_layered_corpus_with_no_cycle_reports_nothing() {
     let spec = owned_pairs(&[("a.jl", A2), ("b.jl", B2), ("c.jl", "gc(y) = y\n")]);
-    assert_eq!(cycles(&spec, (2, 4)), [] as [deadhead_core::Finding; 0]);
+    assert_none(&cycles(&spec, (2, 4)));
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn a_config_band_reaches_the_cycle_rule() {
         });
         scanned(dir.path(), config, "dependency_cycle")
     };
-    assert_eq!(run(None), [] as [deadhead_core::Finding; 0]);
+    assert_none(&run(None));
     let tuned = run(Some(toml));
     assert_eq!(tuned.len(), 1);
     assert_eq!(tuned[0].value, Some(3));

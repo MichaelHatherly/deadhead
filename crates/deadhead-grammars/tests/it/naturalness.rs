@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::fs;
 
 use crate::support::digests;
+use crate::support::findings::{assert_none, assert_some, with_metric};
 
 use deadhead_core::{
     AnalyzeRequest, Band, CACHE_LAMBDA, Config, ConfigChoice, CorpusCache, CorpusCx, FileDigest,
@@ -136,10 +137,7 @@ fn the_cache_lowers_entropy_for_a_file_local_idiom() {
 fn cluster_unnatural_guards_a_thin_corpus() {
     let files = digest(&[("julia", "f.jl", "function f()\n    1\nend\n")]);
     let reading = UnnaturalReading::new((400, 500), 0.95);
-    assert_eq!(
-        unnatural(&files, &reading),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&unnatural(&files, &reading));
 }
 
 #[test]
@@ -147,7 +145,7 @@ fn cluster_unnatural_ranks_the_odd_function_out_first() {
     let src = format!("{}\n{ODD}\n", common());
     let files = digest(&[("julia", "c.jl", &src)]);
     let found = unnatural(&files, &reading_all(0.9));
-    assert_ne!(found, [] as [deadhead_core::Finding; 0]);
+    assert_some(&found);
     assert_eq!(found[0].metric, "unnatural");
     assert_eq!(found[0].kind, FindingKind::Scalar);
     assert_eq!(found[0].locations[0].unit, "odd");
@@ -181,10 +179,7 @@ fn cluster_unnatural_leaves_a_function_under_the_token_floor_unscored() {
         "    while xs\n        try\n            break\n        catch\n        end\n    end\n";
     let short = format!("{}\nfunction odd(xs)\n{looped}end\n", common());
     let files = digest(&[("julia", "c.jl", &short)]);
-    assert_eq!(
-        unnatural(&files, &reading),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&unnatural(&files, &reading));
 
     // The same structure at length is scored, and ranks alone.
     let long = format!("{}\nfunction odd(xs)\n{}end\n", common(), looped.repeat(4));
@@ -291,7 +286,7 @@ fn analyze_reports_unnatural_under_the_configured_band() {
         }
     };
     let found = analyze(&req, &Registry::new()).unwrap().findings;
-    let unnatural: Vec<_> = found.iter().filter(|f| f.metric == "unnatural").collect();
+    let unnatural = with_metric(&found, "unnatural");
     assert_eq!(unnatural.len(), 40);
     assert!(unnatural.iter().all(|f| f.absolute == Band::High));
 }

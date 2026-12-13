@@ -2,7 +2,7 @@
 //! `test/clones.jl` and the duplicate items of `test/corpus.jl`, `test/config.jl` and
 //! `test/ignore.jl`.
 
-use crate::support::findings::{assert_none, only, with_metric};
+use crate::support::findings::{assert_none, assert_some, only, with_metric};
 use crate::support::libraries::pychain;
 use deadhead_lua::LuaHost;
 use std::fs;
@@ -185,10 +185,7 @@ fn analyze_ignores_lone_functions() {
         &dir.path().join("b.jl"),
         "function g(p, q)\n    while p > q\n        p -= 1\n    end\n    return p\nend\n",
     );
-    assert_eq!(
-        duplicates(&scan_small(&[dir.path()])),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&duplicates(&scan_small(&[dir.path()])));
 }
 
 // Each language has its own pair; the (language, hash) key keeps them from merging into
@@ -242,10 +239,7 @@ fn analyze_respects_deadhead_ignore_duplicate() {
             .iter()
             .any(|f| f.metric == "duplicate" && f.suppressed)
     );
-    assert_eq!(
-        duplicates(&found.active()),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&duplicates(&found.active()));
 }
 
 // Each copy is a separate edit, so a directive accepts only the sites present when it was
@@ -314,7 +308,7 @@ fn maximality_keeps_the_blocks_it_hides_as_covered() {
     };
     let analysis = analyze(&request(&[dir.path()], overrides), &Registry::new()).unwrap();
     assert_eq!(duplicates(&analysis.findings).len(), 1);
-    assert_ne!(analysis.covered, [] as [deadhead_core::Finding; 0]);
+    assert_some(&analysis.covered);
     for hidden in &analysis.covered {
         assert_eq!(hidden.metric, "duplicate");
         assert_eq!(units(hidden), ["f", "g"]);
@@ -489,12 +483,12 @@ fn config_sets_clone_detection_thresholds() {
         analyze(&req, &Registry::new()).unwrap().findings
     };
     write(&dir.path().join(".deadhead.toml"), "");
-    assert_ne!(duplicates(&configured()), [] as [deadhead_core::Finding; 0]);
+    assert_some(&duplicates(&configured()));
     write(
         &dir.path().join(".deadhead.toml"),
         "[clones]\nmin_size = 1000\n",
     );
-    assert_eq!(duplicates(&configured()), [] as [deadhead_core::Finding; 0]);
+    assert_none(&duplicates(&configured()));
 }
 
 // The duplicate exists only between the vendored file and the source file, so ignoring
@@ -504,19 +498,13 @@ fn ignore_removes_files_from_the_corpus_not_just_the_findings() {
     let dir = TempDir::new().unwrap();
     write(&dir.path().join("vendor/v.jl"), F);
     write(&dir.path().join("s.jl"), G);
-    assert_ne!(
-        duplicates(&scan_small(&[dir.path()])),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_some(&duplicates(&scan_small(&[dir.path()])));
     let ignoring = Overrides {
         min_size: Some(1),
         ignore: vec!["vendor/".to_owned()],
         ..Overrides::default()
     };
-    assert_eq!(
-        duplicates(&scan_with(&[dir.path()], ignoring)),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&duplicates(&scan_with(&[dir.path()], ignoring)));
 }
 
 /// The clone pass's own output over inline sources, ranked as `analyze` ranks it before
@@ -790,8 +778,8 @@ fn exact_clones_are_reported_as_duplicate_not_near_duplicate() {
     write(&dir.path().join("a.jl"), &chain("f", 5));
     write(&dir.path().join("b.jl"), &chain("g", 5));
     let found = scan(dir.path());
-    assert_ne!(duplicates(&found), [] as [deadhead_core::Finding; 0]);
-    assert_eq!(near_duplicates(&found), [] as [deadhead_core::Finding; 0]);
+    assert_some(&duplicates(&found));
+    assert_none(&near_duplicates(&found));
 }
 
 #[test]
@@ -802,10 +790,7 @@ fn analyze_does_not_cluster_dissimilar_functions() {
         &dir.path().join("b.jl"),
         "function g(x)\n    while x > 0\n        x -= 1\n        x *= 2\n        x += 3\n    end\n    return x\nend\n",
     );
-    assert_eq!(
-        near_duplicates(&scan(dir.path())),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&near_duplicates(&scan(dir.path())));
 }
 
 // 58 named nodes (band 5) and 65 (band 6) straddle the power-of-two boundary; the query
@@ -876,22 +861,13 @@ fn config_sets_near_miss_thresholds() {
         near_duplicates(&analyze(&req, &Registry::new()).unwrap().findings)
     };
     assert_eq!(configured("").len(), 1);
-    assert_eq!(
-        configured("[clones]\nthreshold = 0.95\n"),
-        [] as [deadhead_core::Finding; 0]
-    );
-    assert_eq!(
-        configured("[clones]\nradius_factor = 0.01\n"),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&configured("[clones]\nthreshold = 0.95\n"));
+    assert_none(&configured("[clones]\nradius_factor = 0.01\n"));
     let strict = Overrides {
         threshold: Some(0.95),
         ..Overrides::default()
     };
-    assert_eq!(
-        near_duplicates(&scan_with(&[dir.path()], strict)),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&near_duplicates(&scan_with(&[dir.path()], strict)));
 }
 
 #[test]
@@ -902,10 +878,7 @@ fn analyze_respects_deadhead_ignore_near_duplicate() {
     write(&dir.path().join("b.jl"), &accepted(chain("g", 12)));
     let found = scan(dir.path());
     assert!(near_duplicates(&found).iter().any(|f| f.suppressed));
-    assert_eq!(
-        near_duplicates(&found.active()),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&near_duplicates(&found.active()));
 
     write(&dir.path().join("b.jl"), &chain("g", 12));
     let found = scan(dir.path());
