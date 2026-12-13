@@ -1803,6 +1803,10 @@ caddy from 198 to 1 (95 `init` functions, the parsers and commands they register
 `main`) and on jackson-core from 248 to 5 (239 test classes and 6 serialization hooks). No
 other count moves.
 
+JUnit calls a `@MethodSource("cases")` factory by the name its string spells, so the port
+reads a bare name there as a call of that method. A `Class#method` name reaches another file
+and stays unread. jackson-core's `unreferenced` drops from 7 to 5.
+
 ## `low_cohesion` never scores a test file
 
 Dendro.jl scores every file for `low_cohesion`, and a test file, a set of independent tests by

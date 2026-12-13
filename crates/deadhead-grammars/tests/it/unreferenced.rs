@@ -560,6 +560,14 @@ fn unreferenced_roots_a_java_class_holding_a_registered_method() {
     assert_unreferenced("java", "CTest.java", src, &["Plain", "DeadHelper"]);
 }
 
+// JUnit calls a `@MethodSource` factory by the name its string spells; a string naming no
+// method, or one in another annotation, references nothing.
+#[test]
+fn unreferenced_reads_a_java_method_source_string_as_a_call() {
+    let src = "class CTest {\n  @ParameterizedTest\n  @MethodSource(\"cases\")\n  void each(int a) { }\n  @ParameterizedTest\n  @org.junit.jupiter.params.provider.MethodSource({\"more\", \"other\"})\n  void again(int a) { }\n  private static int[] cases() { return null; }\n  private static int[] more() { return null; }\n  private static int[] other() { return null; }\n  @SuppressWarnings(\"dead\")\n  private static int[] dead() { return null; }\n}\n";
+    assert_unreferenced("java", "CTest.java", src, &["dead"]);
+}
+
 #[test]
 fn unreferenced_roots_a_php_method_function_or_class_an_attribute_registers() {
     let src = "<?php\n#[AsCommand('x')]\nclass Cmd {\n  #[Route('/x')]\n  private function handler() { }\n  #[\\Override]\n  private function dead() { }\n}\n";
