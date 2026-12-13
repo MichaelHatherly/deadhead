@@ -730,6 +730,14 @@ fn unreferenced_reads_the_names_in_a_c_macro_body() {
     assert_unreferenced("cpp", "m.cpp", src, &["quoted", "noted"]);
 }
 
+// A field or member a macro body reads after `->` or `.` names no function.
+#[test]
+fn unreferenced_does_not_read_a_member_in_a_c_macro_body_as_a_call() {
+    let src = "static int count(void) { return 0; }\nstatic int size(void) { return 0; }\n#define COUNT(p) ((p)->count)\n#define SIZE(v) ((v).size)\nint entry(void) { return 1; }\n";
+    assert_unreferenced("c", "m.c", src, &["count", "size"]);
+    assert_unreferenced("cpp", "m.cpp", src, &["count", "size"]);
+}
+
 #[test]
 fn unreferenced_reads_a_cpp_static_function_as_private() {
     let src = "int entry() { return 1; }\nstatic int dead() { return 2; }\n";

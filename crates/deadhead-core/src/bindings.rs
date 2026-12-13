@@ -666,10 +666,12 @@ fn braced_names(text: &str) -> Vec<Range<usize>> {
 }
 
 /// The byte ranges, within the unparsed code `text`, of its identifier tokens. A name inside
-/// a string or character literal or a comment is none, nor is a number's suffix.
+/// a string or character literal or a comment is none, nor is a number's suffix, nor a
+/// member read after `.` or `->`.
 fn token_names(text: &str) -> Vec<Range<usize>> {
     let mut names = Vec::new();
     let mut at = 0;
+    let mut member = false;
     while let Some(c) = text[at..].chars().next() {
         let rest = &text[at..];
         let len = if rest.starts_with("//") {
@@ -680,13 +682,18 @@ fn token_names(text: &str) -> Vec<Range<usize>> {
             quoted_len(rest, c)
         } else if is_identifier_char(c) {
             let len = rest.find(|c| !is_identifier_char(c)).unwrap_or(rest.len());
-            if !c.is_numeric() {
+            if !c.is_numeric() && !member {
                 names.push(at..at + len);
             }
             len
+        } else if rest.starts_with("->") {
+            2
         } else {
             c.len_utf8()
         };
+        if !c.is_whitespace() {
+            member = c == '.' || rest.starts_with("->");
+        }
         at += len;
     }
     names
@@ -828,9 +835,22 @@ mod tests {
 
     #[test]
     fn token_names_read_identifiers_outside_literals_and_comments() {
-        let text = "do { f(x, 0x1f); g(\"h \\\" i\", 'j'); } /* k */ // l\n m##n";
-        let names: Vec<&str> = token_names(text).into_iter().map(|r| &text[r]).collect();
-        assert_eq!(names, ["do", "f", "x", "g", "m", "n"]);
+        assert_eq!(
+            token_texts("do { f(x, 0x1f); g(\"h \\\" i\", 'j'); } /* k */ // l\n m##n"),
+            ["do", "f", "x", "g", "m", "n"]
+        );
+    }
+
+    #[test]
+    fn token_names_skip_a_member_after_a_dot_or_arrow() {
+        assert_eq!(
+            token_texts("(p)->count + v . size + ns::helper(q.r->s)"),
+            ["p", "v", "ns", "helper", "q"]
+        );
+    }
+
+    fn token_texts(text: &str) -> Vec<&str> {
+        token_names(text).into_iter().map(|r| &text[r]).collect()
     }
 
     #[test]

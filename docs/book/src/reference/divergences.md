@@ -1783,7 +1783,8 @@ to 1 (`malloc.c` used by `malloc-check.c`). jq does not move.
 tree-sitter keeps a `#define` body as unparsed text, so Dendro.jl reads no name in it, and a
 `static` called only through a macro reports `unreferenced`. A macro's uses cannot be traced
 either. The port reads every identifier token in a C or C++ macro body as a reference from
-where the macro is defined, outside its string and character literals and comments. A
+where the macro is defined, outside its string and character literals and comments. A name
+after `.` or `->` is a field the macro reads, so it names nothing. A
 `static` that a macro body names is therefore live whether or not anything expands the macro.
 
 Over the twelve snapshot corpora only libuv moves. `unreferenced` 72 to 52: the thirteen

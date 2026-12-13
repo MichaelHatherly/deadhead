@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `unreferenced` no longer reports a JUnit factory that a `@MethodSource` string names.
 - `unreferenced` no longer reports a C or C++ function or type named in a macro body, which
-  deadhead now reads as references.
+  deadhead now reads as references, outside a field read after `.` or `->`.
 - `unreferenced` no longer reports a Ruby method that a subclass or a class mixing in its
   module calls from another file.
 - `unreferenced` no longer reports a Julia definition that a qualified `M.f` names from the
