@@ -19,7 +19,7 @@ use crate::bindings::DefKind;
 use crate::corpus_cx::{CorpusCx, CorpusPass};
 use crate::digest::FileDigest;
 use crate::flat_tree::NodeId;
-use crate::linkage::{is_type_kind, linkage};
+use crate::linkage::{LinkageFlag, is_type_kind, linkage};
 use crate::report::{Band, Finding, FindingKind, Location};
 use crate::resolution::{ResolvedLinkage, SymbolTable};
 use crate::rules::relational;
@@ -134,9 +134,9 @@ fn declared_roots(
 /// Each definition, and each variable sharing a scope with one, by its file and name node,
 /// and per file and name the definitions a reference to that name reaches. Reaching one
 /// same-file same-name definition reaches all: name resolution cannot tell a type from its
-/// constructor or a method from its overload. A variable sharing a scope with a same-name
-/// definition reaches it too: a language rejecting the pair in one scope only meets it
-/// where a macro scopes each apart.
+/// constructor or a method from its overload. Where the language has
+/// [`LinkageFlag::OneBindingPerName`], a variable sharing a scope with a same-name definition
+/// reaches it too.
 struct NameClasses<'t> {
     table: &'t SymbolTable,
     by_id: HashMap<(usize, NodeId), usize>,
@@ -152,6 +152,9 @@ impl<'t> NameClasses<'t> {
             classes.entry((d.file, &d.name)).or_default().push(i);
         }
         for (fi, f) in files.iter().enumerate() {
+            if !linkage(f.language()).is_some_and(|l| l.has(LinkageFlag::OneBindingPerName)) {
+                continue;
+            }
             for scope in f.index().scope_captures().scopes() {
                 let shared: HashMap<&str, usize> = scope
                     .bindings()

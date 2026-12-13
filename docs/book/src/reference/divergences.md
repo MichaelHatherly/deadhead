@@ -1835,14 +1835,24 @@ reference to an overloaded name now resolves to another of its methods.
 ## A definition sharing its name with a variable stays in its scope
 
 Dendro.jl files only the first definition of a name bound throughout a scope, so a function
-or method sharing its name with an earlier variable or property never enters the scope, and
-a reference to it reads the variable. The port keeps every one; a lookup still takes the
-first, and `unreferenced` lets a reference to the variable reach the same-named definition.
-Julia rejects the pair in one scope, so it appears where a macro such as `@testset` scopes
-each block apart.
+sharing its name with an earlier variable never enters the scope. The port keeps every one,
+and a lookup still takes the first. Julia rejects a variable and a function sharing a name
+in one scope, so the pair appears only where a macro such as `@testset` scopes each block
+apart. There `unreferenced` lets a reference to the variable reach the same-named function;
+other languages keep the variable alone.
 
-Over the twelve snapshot corpora, `unreferenced` moves in two. Flux.jl goes 43 to 42, for a
-function `m` beside a variable `m` in an earlier `@testset`. monolog goes 4 to 2, for a
+Over the twelve snapshot corpora only Flux.jl moves: `unreferenced` 43 to 42, for a function
+`m` beside a variable `m` in an earlier `@testset`.
+
+## A PHP property read names a member
+
+Dendro.jl reads every PHP name in one namespace, so a `$this->parser($e)` call beside a
+property `$parser` declared first binds to the property, and the method reports
+`unreferenced`. The port binds properties as members and reads `$this->name`,
+`$object?->name` and `Class::$name` as member references. A call then reaches the method, a
+property read the property, and a bare `$name`, a local, neither.
+
+Over the twelve snapshot corpora only monolog moves: `unreferenced` 4 to 2, for a
 `stacktracesParser` method beside its same-named property and the helper it calls.
 
 ## A Rust module file groups with its submodules' directory

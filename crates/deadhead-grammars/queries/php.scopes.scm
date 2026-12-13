@@ -21,11 +21,19 @@
 (const_element (name) @definition.const)
 
 ; --- References ---
-(name) @reference
+; A property read names a member, kept apart from the methods and functions a call reads,
+; so a method beside a same-named property is reached only by a call.
+((name) @reference
+  (#not-has-parent? @reference variable_name member_access_expression nullsafe_member_access_expression))
+((variable_name (name) @reference) @_variable
+  (#not-has-parent? @_variable scoped_property_access_expression))
+(member_access_expression name: (name) @reference.member)
+(nullsafe_member_access_expression name: (name) @reference.member)
+(scoped_property_access_expression name: (variable_name (name) @reference.member))
 
 ; --- Properties ---
 ; A property binds in the class body, where `$this->name` finds it. A promoted
 ; constructor parameter declares one from inside the constructor's scope, so its kind
 ; hoists it one level, into the class body.
-(property_element name: (variable_name (name) @definition.field))
-(property_promotion_parameter name: (variable_name (name) @definition.property))
+(property_element name: (variable_name (name) @definition.member.field))
+(property_promotion_parameter name: (variable_name (name) @definition.member.property))

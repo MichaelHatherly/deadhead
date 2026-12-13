@@ -42,9 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Julia short-form `f(x) = ...` now binds in its own module, as a long-form definition does,
   so a bare `f()` outside the module no longer reaches it, and one nested in a function is no
   longer a top-level definition.
-- `unreferenced` no longer reports a definition sharing its name with a variable or property
-  in its scope, such as a Julia function beside a variable in a sibling `@testset`, or a PHP
-  method beside a same-named property.
+- `unreferenced` no longer reports a Julia function sharing its name with a variable in its
+  scope, as when sibling `@testset` blocks hold each.
+- A PHP method call no longer binds to a same-named property, nor a property read to a
+  method, so `unreferenced` reports a method only a property's name matches.
 
 ## [0.2.0] - 2026-12-12
 

@@ -714,18 +714,11 @@ pub enum LinkageModel {
 /// `external_linkage`, where set, makes a splice a translation unit. A definition is then
 /// visible from the files that reach its own along include edges, in the include direction,
 /// and across the rest of the inclusion component only when the linker joins it. Unset, a
-/// splice shares every file-scope name across its component, unless `splice_per_root` is
-/// set: then a file sees only the files it shares a root with, its includers and what they
-/// and it include, so two scripts including one setup file stay apart.
+/// splice shares every file-scope name across its component, unless the language has
+/// [`LinkageFlag::SplicePerRoot`]. `flags` lists that and the language's other traits.
 ///
 /// Visible to another file and public are different questions: a Julia name is visible
 /// across an `include` splice without being exported.
-///
-/// `roots_namesake_dir` marks a language where `a/b.rs` is the module whose submodules sit
-/// in `a/b/`, so the file belongs with that directory.
-///
-/// `inherits_members` marks a language where a class calls the members of the classes it
-/// extends or mixes in bare, so a file sees the members of its classes' ancestors.
 #[derive(Clone, Copy)]
 pub struct Linkage {
     pub model: LinkageModel,
@@ -736,9 +729,31 @@ pub struct Linkage {
     pub external_root: fn(&FlatTree, &str, NodeId) -> bool,
     pub access: Option<ModuleAccess>,
     pub external_linkage: Option<fn(&CorpusDef) -> bool>,
-    pub splice_per_root: bool,
-    pub roots_namesake_dir: bool,
-    pub inherits_members: bool,
+    pub flags: &'static [LinkageFlag],
+}
+
+impl Linkage {
+    pub fn has(&self, flag: LinkageFlag) -> bool {
+        self.flags.contains(&flag)
+    }
+}
+
+/// A trait of a language's linkage that most languages lack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkageFlag {
+    /// A file in a splice sees only the files it shares a root with, its includers and what
+    /// they and it include, so two scripts including one setup file stay apart.
+    SplicePerRoot,
+    /// `a/b.rs` is the module whose submodules sit in `a/b/`, so the file belongs with that
+    /// directory.
+    RootsNamesakeDir,
+    /// A class calls the members of the classes it extends or mixes in bare, so a file sees
+    /// the members of its classes' ancestors.
+    InheritsMembers,
+    /// The language rejects a variable and a function sharing a name in one scope. A scope
+    /// table holding both then means a macro scoped each apart, so a reference to the
+    /// variable may name the function.
+    OneBindingPerName,
 }
 
 impl std::fmt::Debug for Linkage {
@@ -767,9 +782,7 @@ const fn link(
         external_root: no_external_root,
         access: None,
         external_linkage: None,
-        splice_per_root: false,
-        roots_namesake_dir: false,
-        inherits_members: false,
+        flags: &[],
     }
 }
 
@@ -782,7 +795,7 @@ pub static LINKAGES: [(&str, Linkage); 11] = {
             "julia",
             Linkage {
                 external_root: julia_external_root,
-                splice_per_root: true,
+                flags: &[LinkageFlag::SplicePerRoot, LinkageFlag::OneBindingPerName],
                 access: Some(ModuleAccess {
                     access: "field_expression",
                     separator: ".",
@@ -825,7 +838,7 @@ pub static LINKAGES: [(&str, Linkage); 11] = {
         (
             "ruby",
             Linkage {
-                inherits_members: true,
+                flags: &[LinkageFlag::InheritsMembers],
                 ..link(
                     Splice,
                     ruby_resolve,
@@ -878,7 +891,7 @@ pub static LINKAGES: [(&str, Linkage); 11] = {
         (
             "rust",
             Linkage {
-                roots_namesake_dir: true,
+                flags: &[LinkageFlag::RootsNamesakeDir],
                 ..link(
                     Import,
                     rust_resolve,
@@ -1421,8 +1434,10 @@ impl VisibilityIndex<'_> {
         let here = self.splice(at);
         let none = BTreeSet::new();
         let unit = link.external_linkage.map(|linked| (linked, self.reach(at)));
-        let namespace = link.splice_per_root.then(|| self.namespace(at));
-        let ancestors = if link.inherits_members {
+        let namespace = link
+            .has(LinkageFlag::SplicePerRoot)
+            .then(|| self.namespace(at));
+        let ancestors = if link.has(LinkageFlag::InheritsMembers) {
             self.ancestors(at, members)
         } else {
             BTreeSet::new()

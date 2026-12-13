@@ -286,6 +286,31 @@ fn unreferenced_reaches_a_function_sharing_its_name_with_a_variable_in_its_scope
     );
 }
 
+// A PHP method call reads the methods and a property access the properties, so a method
+// beside a same-named property is live only when something calls it.
+#[test]
+fn unreferenced_tells_a_php_method_from_a_same_named_property() {
+    let class = |run: &str| {
+        format!(
+            "<?php\nclass Fmt {{\n  private $parser;\n  public function run($t) {{ return {run}; }}\n  private function parser($t) {{ return $t; }}\n}}\n"
+        )
+    };
+    assert_unreferenced("php", "a.php", &class("$this->parser($t)"), &[]);
+    assert_unreferenced("php", "a.php", &class("($this->parser)($t)"), &["parser"]);
+}
+
+// Only a language that rejects a variable and a function sharing a scope lets a reference to
+// the variable reach the function.
+#[test]
+fn unreferenced_flags_a_ruby_method_beside_a_same_named_local() {
+    assert_unreferenced(
+        "ruby",
+        "m.rb",
+        "class C\n  helper = 1\n  puts helper\n  private\n  def helper\n    2\n  end\nend\n",
+        &["helper"],
+    );
+}
+
 // `row.total` reads a field; the same-named definition in another file stays dead.
 #[test]
 fn unreferenced_does_not_read_a_field_access_as_a_bare_reference() {
