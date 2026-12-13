@@ -1477,22 +1477,19 @@ impl VisibilityIndex<'_> {
         } else {
             BTreeSet::new()
         };
-        for &di in members {
-            let d = &self.defs[di];
-            if d.file == at
+        let hidden = |d: &CorpusDef| {
+            d.file == at
                 || unit
                     .as_ref()
                     .is_some_and(|(linked, reach)| !linked(d) && !reach.contains(&d.file))
                 || namespace.as_ref().is_some_and(|ns| !ns.contains(&d.file))
-            {
+        };
+        for &di in members {
+            let d = &self.defs[di];
+            if hidden(d) {
                 continue;
             }
-            if (link.is_exported)(d, &none)
-                || self.in_namespace(d, here)
-                || d.module_path
-                    .last()
-                    .is_some_and(|class| ancestors.contains(class.as_str()))
-            {
+            if (link.is_exported)(d, &none) || self.named_bare(d, here, &ancestors) {
                 see(&mut names, d.name.clone(), di);
             }
             if let Some(key) = self.qualified_name(d, link.access.as_ref()) {
@@ -1500,6 +1497,15 @@ impl VisibilityIndex<'_> {
             }
         }
         names
+    }
+
+    /// Whether a file spliced into namespace `here` names `d` bare: `d` shares that namespace,
+    /// or sits in one of the `ancestors` the file's classes inherit from.
+    fn named_bare(&self, d: &CorpusDef, here: &[String], ancestors: &BTreeSet<&str>) -> bool {
+        self.in_namespace(d, here)
+            || d.module_path
+                .last()
+                .is_some_and(|class| ancestors.contains(class.as_str()))
     }
 
     /// The classes and modules whose members `at` calls bare: those its own classes extend or

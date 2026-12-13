@@ -54,12 +54,24 @@ fn assert_unreferenced(lang: &str, file: &str, src: &str, dead: &[&str]) {
     assert_sites(&[(lang, file, src)], &expected);
 }
 
+/// [`assert_unreferenced`] over `src` as each `(language, file)` of `langs`.
+#[track_caller]
+fn assert_unreferenced_as(langs: &[(&str, &str)], src: &str, dead: &[&str]) {
+    for &(lang, file) in langs {
+        assert_unreferenced(lang, file, src, dead);
+    }
+}
+
 /// [`assert_unreferenced`] over `src` as JavaScript `a.js` and as TypeScript `a.ts`.
 #[track_caller]
 fn assert_unreferenced_ecmascript(src: &str, dead: &[&str]) {
-    for (lang, file) in [("javascript", "a.js"), ("typescript", "a.ts")] {
-        assert_unreferenced(lang, file, src, dead);
-    }
+    assert_unreferenced_as(&[("javascript", "a.js"), ("typescript", "a.ts")], src, dead);
+}
+
+/// [`assert_unreferenced`] over `src` as C `m.c` and as C++ `m.cpp`.
+#[track_caller]
+fn assert_unreferenced_c_family(src: &str, dead: &[&str]) {
+    assert_unreferenced_as(&[("c", "m.c"), ("cpp", "m.cpp")], src, dead);
 }
 
 /// [`assert_sites`] over a corpus of `(file, src)` files all in `lang`.
@@ -751,16 +763,14 @@ fn unreferenced_reads_a_c_static_function_as_private() {
 #[test]
 fn unreferenced_reads_the_names_in_a_c_macro_body() {
     let src = "static int work(int x) { return x; }\nstatic int done(int x) { return x; }\nstatic int run(void) { return 0; }\nstatic int quoted(void) { return 0; }\nstatic int noted(void) { return 0; }\n#define POST(x) do { work(x); done(x); } while (0)\n#define IMPL(f) int bench_##f(void) { return f(); }\n#define ALL IMPL(run)\n#define NAME \"quoted\" /* noted */\nint entry(void) { return 1; }\n";
-    assert_unreferenced("c", "m.c", src, &["quoted", "noted"]);
-    assert_unreferenced("cpp", "m.cpp", src, &["quoted", "noted"]);
+    assert_unreferenced_c_family(src, &["quoted", "noted"]);
 }
 
 // A field or member a macro body reads after `->` or `.` names no function.
 #[test]
 fn unreferenced_does_not_read_a_member_in_a_c_macro_body_as_a_call() {
     let src = "static int count(void) { return 0; }\nstatic int size(void) { return 0; }\n#define COUNT(p) ((p)->count)\n#define SIZE(v) ((v).size)\nint entry(void) { return 1; }\n";
-    assert_unreferenced("c", "m.c", src, &["count", "size"]);
-    assert_unreferenced("cpp", "m.cpp", src, &["count", "size"]);
+    assert_unreferenced_c_family(src, &["count", "size"]);
 }
 
 #[test]

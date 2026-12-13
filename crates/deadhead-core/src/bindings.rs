@@ -327,6 +327,16 @@ pub struct Reference {
 }
 
 impl Reference {
+    /// A use of the name spanning `span` within `node`, read in `namespace`.
+    fn at(node: NodeId, span: Range<usize>, namespace: Namespace) -> Self {
+        Self {
+            node,
+            from: span.start,
+            to: span.end,
+            namespace,
+        }
+    }
+
     pub fn node(&self) -> NodeId {
         self.node
     }
@@ -392,26 +402,15 @@ impl ScopeCollector {
                 Role::Scope { block } => self.spans.push((flat.byte_range(node), block)),
                 Role::Reference { namespace } => {
                     let span = flat.byte_range(node);
-                    self.references.push(Reference {
-                        node,
-                        from: span.start,
-                        to: span.end,
-                        namespace,
-                    });
+                    self.references.push(Reference::at(node, span, namespace));
                 }
                 Role::Names { scan } => {
-                    let span = flat.byte_range(node);
-                    self.references
-                        .extend(
-                            scan(&source[span.clone()])
-                                .into_iter()
-                                .map(|name| Reference {
-                                    node,
-                                    from: span.start + name.start,
-                                    to: span.start + name.end,
-                                    namespace: Namespace::Values,
-                                }),
-                        );
+                    let start = flat.byte_range(node).start;
+                    let names = scan(&source[flat.byte_range(node)]).into_iter();
+                    self.references.extend(names.map(|name| {
+                        let span = start + name.start..start + name.end;
+                        Reference::at(node, span, Namespace::Values)
+                    }));
                 }
                 Role::Definition { kind, namespace } => self.definitions.push(Definition {
                     node,
@@ -674,29 +673,34 @@ fn token_names(text: &str) -> Vec<Range<usize>> {
     let mut member = false;
     while let Some(c) = text[at..].chars().next() {
         let rest = &text[at..];
-        let len = if rest.starts_with("//") {
-            rest.find('\n').unwrap_or(rest.len())
-        } else if let Some(body) = rest.strip_prefix("/*") {
-            body.find("*/").map_or(rest.len(), |end| end + 4)
-        } else if c == '"' || c == '\'' {
-            quoted_len(rest, c)
-        } else if is_identifier_char(c) {
-            let len = rest.find(|c| !is_identifier_char(c)).unwrap_or(rest.len());
-            if !c.is_numeric() && !member {
-                names.push(at..at + len);
-            }
-            len
-        } else if rest.starts_with("->") {
-            2
-        } else {
-            c.len_utf8()
-        };
+        let len = token_len(rest, c);
+        if is_identifier_char(c) && !c.is_numeric() && !member {
+            names.push(at..at + len);
+        }
         if !c.is_whitespace() {
             member = c == '.' || rest.starts_with("->");
         }
         at += len;
     }
     names
+}
+
+/// The length of the token `rest` opens with, its first character `c`: a comment, a string or
+/// character literal, an identifier or number, `->`, or else that one character.
+fn token_len(rest: &str, c: char) -> usize {
+    if rest.starts_with("//") {
+        rest.find('\n').unwrap_or(rest.len())
+    } else if let Some(body) = rest.strip_prefix("/*") {
+        body.find("*/").map_or(rest.len(), |end| end + 4)
+    } else if c == '"' || c == '\'' {
+        quoted_len(rest, c)
+    } else if is_identifier_char(c) {
+        rest.find(|c| !is_identifier_char(c)).unwrap_or(rest.len())
+    } else if rest.starts_with("->") {
+        2
+    } else {
+        c.len_utf8()
+    }
 }
 
 /// The length of the literal `rest` opens with its `quote`, through the closing quote a

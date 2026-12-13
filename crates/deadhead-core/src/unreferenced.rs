@@ -15,7 +15,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
-use crate::bindings::DefKind;
+use crate::bindings::{DefKind, ScopeEntry};
 use crate::corpus_cx::{CorpusCx, CorpusPass};
 use crate::digest::FileDigest;
 use crate::flat_tree::NodeId;
@@ -152,18 +152,9 @@ impl<'t> NameClasses<'t> {
             classes.entry((d.file, &d.name)).or_default().push(i);
         }
         for (fi, f) in files.iter().enumerate() {
-            if !linkage(f.language()).is_some_and(|l| l.has(LinkageFlag::OneBindingPerName)) {
-                continue;
-            }
-            for scope in f.index().scope_captures().scopes() {
-                let shared: HashMap<&str, usize> = scope
-                    .bindings()
-                    .filter_map(|(name, _, node)| Some((name, *by_id.get(&(fi, node))?)))
-                    .collect();
-                for (name, _, node) in scope.bindings() {
-                    if let Some(&di) = shared.get(name) {
-                        by_id.entry((fi, node)).or_insert(di);
-                    }
+            if linkage(f.language()).is_some_and(|l| l.has(LinkageFlag::OneBindingPerName)) {
+                for scope in f.index().scope_captures().scopes() {
+                    alias_scope_variables(&mut by_id, fi, scope);
                 }
             }
         }
@@ -186,6 +177,24 @@ impl<'t> NameClasses<'t> {
     fn targets(&self, fi: usize, d: NodeId) -> Option<&[usize]> {
         let &target = self.by_id.get(&(fi, d))?;
         Some(&self.classes[&(fi, self.table.defs[target].name.as_str())])
+    }
+}
+
+/// Files each variable of `scope`, in file `fi`, under the definition `by_id` holds for a
+/// name the scope also binds to one.
+fn alias_scope_variables(
+    by_id: &mut HashMap<(usize, NodeId), usize>,
+    fi: usize,
+    scope: &ScopeEntry,
+) {
+    let shared: HashMap<&str, usize> = scope
+        .bindings()
+        .filter_map(|(name, _, node)| Some((name, *by_id.get(&(fi, node))?)))
+        .collect();
+    for (name, _, node) in scope.bindings() {
+        if let Some(&di) = shared.get(name) {
+            by_id.entry((fi, node)).or_insert(di);
+        }
     }
 }
 

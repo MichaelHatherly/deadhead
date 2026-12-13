@@ -382,14 +382,8 @@ fn digest(
     let read = info_span!("queries").in_scope(|| language.compiled.queries.run(parsed));
     let scan = matches!(reading, Reading::Scan(_));
     let mut index = QueryIndex::from_captures(parsed, read.concepts, read.scopes, scan);
-    if scan && let Some(access) = linkage(&language.profile().name).and_then(|l| l.access.as_ref())
-    {
-        let pairs = module_bindings(
-            &FileView::new(&tree, &index, &source),
-            read.linkage.regions(),
-            access,
-        );
-        index.add_bindings(pairs);
+    if scan {
+        bind_qualified_members(language, parsed, &read.linkage, &mut index);
     }
     if scan && !language.patterns.is_empty() {
         add_patterns(language, parsed, &mut index, path)?;
@@ -416,6 +410,22 @@ fn digest(
         measures,
         suppressions,
     })))
+}
+
+/// Adds to `index` the in-file bindings of the qualified references `parsed` holds into its
+/// own modules, where `language` qualifies namespaces; `captures` gives the module regions.
+fn bind_qualified_members(
+    language: &CompiledLanguage,
+    parsed: ParsedFile<'_>,
+    captures: &LinkageCaptures,
+    index: &mut QueryIndex,
+) {
+    let Some(access) = linkage(&language.profile().name).and_then(|l| l.access.as_ref()) else {
+        return;
+    };
+    let view = FileView::new(parsed.flat, index, parsed.source);
+    let pairs = module_bindings(&view, captures.regions(), access);
+    index.add_bindings(pairs);
 }
 
 /// Files what `language`'s pattern queries capture in `parsed` into `index`; `path` names
