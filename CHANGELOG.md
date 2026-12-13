@@ -20,9 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to a value with no call, operator or assignment in it, no longer anchors a clone. Two
   enum-to-name maps with as many variants hashed alike once literal text left the hash.
   `duplicate` counts move.
-- Clone detection reads a string literal as one node whatever its text and escapes hold, so
-  copies differing only in a literal's line breaks are duplicates, and a long multi-line
-  literal no longer carries a block past the clone floor. `duplicate`, `near_duplicate` and
+- Clone detection reads a string literal as one node whatever its text and escapes hold, in
+  every grammar and for raw strings and heredocs too, so copies differing only in a literal's
+  line breaks are duplicates, and a long multi-line literal no longer carries a block past
+  the clone floor. `duplicate`, `near_duplicate` and
   `reimplementation` counts move.
 - `cyclomatic` counts a Rust `match` of N arms as N-1 decisions whatever its last arm is, so
   a match ending in `None =>` or a binding reads as one ending in `_ =>` does.

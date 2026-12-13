@@ -16,7 +16,8 @@ a call, and each stays within one language.
 
 deadhead hashes each subtree by its node types and ignores the text, so renaming a variable or
 changing a literal leaves the hash alone. A string literal hashes and counts as one node
-whatever its text and escapes hold; an interpolation inside it is code and keeps its own
+whatever its text and escapes hold, a C++ raw string's delimiter and a heredoc's text
+included; an interpolation inside it is code and keeps its own
 shape. Comments drop out altogether, so a copy that gained a note is still a copy. Fragments that match this way are Type-2 clones in the clone-detection literature, and
 they are what copy-paste-then-rename produces.
 
