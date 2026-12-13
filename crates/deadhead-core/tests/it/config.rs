@@ -7,8 +7,8 @@ use std::sync::Arc;
 use deadhead_core::{
     BUILTIN_RULES, Band, Config, ConfigSources, CorpusWalk, DEFAULT_MIN_SIZE, GrammarSource,
     Hosted, IgnoreSet, IgnoredConfig, Library, Loaded, Overrides, PatternKind, Predicate,
-    PredicateRegistry, RELATIONAL_BANDS, Rule, RuleError, RuleKind, ScriptHost, ScriptPass,
-    ScriptSpec, ScriptStage, Skipped, SkippedScript, SourceLimits, UnitScope, builtin_rules,
+    PredicateRegistry, RELATIONAL_BANDS, Rule, RuleError, RuleKind, ScriptHost, ScriptNote,
+    ScriptNoteKind, ScriptPass, ScriptSpec, ScriptStage, SourceLimits, UnitScope, builtin_rules,
     discover_config, resolve_profiles, resolve_rules, script_predicates, script_rules,
     xdg_config_path,
 };
@@ -36,7 +36,6 @@ fn load_error(text: &str) -> String {
     Config::load(&[f]).unwrap_err().to_string()
 }
 
-// deadhead-ignore: duplicate -- a one-line field projection, as its twin is over an unrelated type
 fn warned(loaded: &Loaded) -> Vec<String> {
     loaded.warnings.iter().map(|w| w.name.clone()).collect()
 }
@@ -1157,11 +1156,11 @@ fn script_predicates_register_through_the_host() {
     );
     assert_eq!(
         scripted.skipped,
-        [SkippedScript {
+        [ScriptNote {
             rule: "skip_me".to_owned(),
             script: dir.path().join("s.lua"),
             reason: "skip_me declined".to_owned(),
-            kind: Skipped,
+            kind: ScriptNoteKind::Skipped,
         }]
     );
     let Err(err) = script_predicates(&config, None, &base) else {
@@ -1186,7 +1185,7 @@ fn script_rules_resolve_through_the_host() {
     )
     .config;
     let scripted = script_rules(&config, Some(&StubHost)).unwrap();
-    assert_eq!(scripted.skipped, [] as [deadhead_core::SkippedScript; 0]);
+    assert_eq!(scripted.skipped, [] as [deadhead_core::ScriptNote; 0]);
     let got: Vec<_> = scripted
         .rules
         .iter()
@@ -1234,11 +1233,11 @@ fn a_declined_script_is_listed_as_skipped() {
     assert_eq!(names, ["kept"]);
     assert_eq!(
         scripted.skipped,
-        [SkippedScript {
+        [ScriptNote {
             rule: "skip_me".to_owned(),
             script: dir.path().join("s.lua"),
             reason: "skip_me declined".to_owned(),
-            kind: Skipped,
+            kind: ScriptNoteKind::Skipped,
         }]
     );
 }

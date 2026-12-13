@@ -24,7 +24,7 @@ cargo nextest run -p deadhead docs::book_commands_run
 
 `.config/nextest.toml` runs four tests at a time, so the suite leaves a laptop usable while it
 runs. Each test runs in its own process, so a cache held in a `static` saves work only within
-one test. `deadhead-core/tests/it/support/queries.rs` caches compiled queries that way.
+one test. `crates/deadhead-testkit/src/queries.rs` caches compiled queries that way.
 
 The dev profile builds dependencies at `opt-level = 3`. Nearly every test runs tree-sitter's
 query compiler and a parser, and many run LuaJIT; unoptimised, the suite took four times as

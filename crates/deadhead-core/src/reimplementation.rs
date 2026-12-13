@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rayon::prelude::*;
 
-use crate::clones::rank_clones;
 use crate::corpus_cx::{CorpusCx, CorpusPass};
 use crate::digest::FileDigest;
 use crate::graph_edges::{UnitLookup, callees_by_unit};
@@ -365,24 +364,21 @@ fn clone_pairs<'f>(
     pairs
 }
 
-/// Reimplementation candidates across `files`, never across languages: one
-/// `:reimplementation` flag at the `High` band per pair of functions whose IDF-weighted
-/// vocabulary overlap reaches `threshold`, its value the overlap as a percent.
+/// Reimplementation candidates across `cx`'s files, never across languages: one
+/// `:reimplementation` flag at the `High` band per pair of functions at or above the clone
+/// floor whose IDF-weighted vocabulary overlap reaches the configured threshold, its value
+/// the overlap as a percent.
 ///
 /// A pair is skipped when the smaller is under [`REIMPL_SIZE_RATIO`] of the larger, when the
 /// digests match (an exact clone), when the names match (overloads and interface methods
 /// share vocabulary legitimately), when either calls the other by name (a caller shares its
 /// callee's vocabulary, and a reimplementation does not call the original), or when
-/// `clone_findings` already reports the pair. Suppressed when either member carries a
+/// `cx`'s exact or near clones already report the pair. Suppressed when either member carries a
 /// `deadhead-ignore: reimplementation` directive. Highest overlap first, then by sites.
-pub fn cluster_reimplementations<'f>(
-    files: &[FileDigest],
-    min_size: usize,
-    threshold: f64,
-    clone_findings: impl IntoIterator<Item = &'f Finding>,
-) -> Vec<Finding> {
-    let units = reimpl_units(files, min_size);
-    let cloned = clone_pairs(clone_findings);
+pub fn cluster_reimplementations(cx: &CorpusCx<'_>) -> Vec<Finding> {
+    let threshold = cx.config.reimpl_threshold();
+    let units = reimpl_units(cx.files, cx.config.clones().min_size);
+    let cloned = clone_pairs(cx.exact_clones().chain(cx.near_clones()));
     let mut by_language: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, u) in units.iter().enumerate() {
         by_language.entry(u.language).or_default().push(i);
@@ -473,20 +469,7 @@ pub struct Reimplementations;
 
 impl CorpusPass for Reimplementations {
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        if !cx.config.rule_enabled(relational::REIMPLEMENTATION, false) {
-            return Vec::new();
-        }
-        let clones = cx.exact_clones().chain(cx.near_clones());
-        let mut findings = cluster_reimplementations(
-            cx.files,
-            cx.config.clones().min_size,
-            cx.config.reimpl_threshold(),
-            clones,
-        );
-        if !findings.is_empty() {
-            rank_clones(&mut findings, cx.module_placement());
-        }
-        findings
+        cx.ranked(cluster_reimplementations(cx))
     }
 }
 

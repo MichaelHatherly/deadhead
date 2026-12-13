@@ -19,7 +19,6 @@ use crate::flat_tree::NodeId;
 use crate::graph_edges::UnitLookup;
 use crate::placement::{Reading, file_paths};
 use crate::report::{Finding, Location};
-use crate::resolution::SymbolTable;
 use crate::rules::relational;
 use crate::scoring::{Ranked, Scored, scored_findings};
 
@@ -31,19 +30,12 @@ pub const MIN_DISTANT_DEFINITION_DEFS: usize = 5;
 pub struct DistantDefinition;
 
 impl CorpusPass for DistantDefinition {
-    // deadhead-ignore: duplicate, near_duplicate -- CorpusPass wiring for the opt-in passes, each with its own band and graph
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        if !cx
-            .config
-            .rule_enabled(relational::DISTANT_DEFINITION, false)
-        {
-            return Vec::new();
-        }
-        let reading = cx.reading(
+        cx.rank(
             cx.config.relational().distant_definition,
             MIN_DISTANT_DEFINITION_DEFS,
-        );
-        cx.keep_withheld(cluster_distant_definition(cx.files, cx.symbols(), &reading))
+            cluster_distant_definition,
+        )
     }
 }
 
@@ -100,16 +92,13 @@ fn nearest_uses(
 }
 
 /// Definitions separated from the code that uses them, reported as `:distant_definition`.
-/// The score is the number of top-level definitions between a definition in `table` and the
+/// The score is the number of top-level definitions between a definition and the
 /// nearest unit in its file referencing it, against `reading.band` and the percentile over
 /// every scored definition, read once `reading.min_files` are scored. A definition beside a
 /// use scores zero and never reports. The first location is the definition, the second the
 /// use nearest it. A language with no scopes query carries no bindings and is skipped.
-pub fn cluster_distant_definition(
-    files: &[FileDigest],
-    table: &SymbolTable,
-    reading: &Reading,
-) -> Ranked {
+pub fn cluster_distant_definition(cx: &CorpusCx<'_>, reading: &Reading) -> Ranked {
+    let (files, table) = (cx.files, cx.symbols());
     let paths = file_paths(files);
     let byid: HashMap<(usize, NodeId), usize> = table
         .defs

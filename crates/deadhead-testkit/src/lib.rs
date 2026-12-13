@@ -5,9 +5,12 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
+pub mod agreement;
 pub mod bench;
 pub mod fixtures;
 pub mod julia;
+pub mod queries;
+pub mod repo;
 pub mod scan;
 pub mod tree;
 

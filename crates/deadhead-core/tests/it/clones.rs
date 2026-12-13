@@ -88,16 +88,31 @@ fn unit_subtrees_are_the_units_named_nodes_in_pre_order() {
 // outside the body: the function node and its signature.
 #[test]
 fn unit_floor_raises_the_floor_for_a_control_free_function() {
-    let trivial = julia("_normalize_syms(x::Symbol) = [x]\n");
+    let trivial = julia("function normalize(x::Symbol)\n    y = [x]\n    y\nend\n");
     let view = trivial.view();
     let node = trivial.index().units()[0].node();
     let body = view.function_body(node).unwrap();
     let signature = trivial.subtrees().size(node) - trivial.subtrees().size(body);
-    assert_eq!(unit_floor(&view, node, 10), 20 + signature);
+    assert_eq!(unit_floor(&view, node, 10), Some(20 + signature));
 
     let control = julia("guard_a(v) = v > 0 ? v : zero(v)\n");
     let node = control.index().units()[0].node();
-    assert_eq!(unit_floor(&control.view(), node, 10), 10);
+    assert_eq!(unit_floor(&control.view(), node, 10), Some(10));
+}
+
+// A control-free function of one statement is a lone statement, whatever its size.
+#[test]
+fn unit_floor_never_anchors_a_control_free_lone_statement() {
+    let floor = |src: &str| {
+        let d = julia(src);
+        let node = d.index().units()[0].node();
+        unit_floor(&d.view(), node, 10)
+    };
+    assert_eq!(floor("_normalize_syms(x::Symbol) = [x]\n"), None);
+    assert_eq!(
+        floor("function f(x)\n    # a comment is no statement\n    g(x)\nend\n"),
+        None
+    );
 }
 
 // A block anchors at twice the floor; an expression or a lone statement never anchors.

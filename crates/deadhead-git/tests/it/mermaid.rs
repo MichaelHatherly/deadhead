@@ -12,6 +12,7 @@ use deadhead_core::{
 use deadhead_git::GitRepository;
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
+use deadhead_testkit::assert_contains;
 use support::repo::{commit_all, gitrepo};
 
 fn change(src: &Path, granularity: Granularity) -> String {
@@ -57,26 +58,32 @@ fn change_after(
     change(&src, granularity)
 }
 
-#[test]
-fn change_view_reports_a_reference_that_crossed_a_new_file_boundary() {
+/// The change view at `granularity` of `a.jl` and `b.jl`, both included from `mod.jl`, once
+/// `a.jl` is rewritten from `before` to `after`.
+fn change_rewriting_a(before: &str, b: &str, after: &str, granularity: Granularity) -> String {
     let base = [
         ("mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
-        ("a.jl", "export entry\nentry() = 1\n"),
-        ("b.jl", "export shared\nshared() = 1\n"),
+        ("a.jl", before),
+        ("b.jl", b),
     ];
-    let out = change_after(
+    change_after(
         &base,
-        |src| {
-            // `entry` now reaches into `b.jl`, which is one new file-graph edge.
-            fs::write(src.join("a.jl"), "export entry\nentry() = shared()\n").unwrap();
-        },
+        |src| fs::write(src.join("a.jl"), after).unwrap(),
+        granularity,
+    )
+}
+
+#[test]
+fn change_view_reports_a_reference_that_crossed_a_new_file_boundary() {
+    // `entry` now reaches into `b.jl`, which is one new file-graph edge.
+    let out = change_rewriting_a(
+        "export entry\nentry() = 1\n",
+        "export shared\nshared() = 1\n",
+        "export entry\nentry() = shared()\n",
         Granularity::File,
     );
     assert!(out.starts_with("flowchart LR"), "{out}");
-    assert!(out.contains("==>"), "{out}");
-    assert!(out.contains("new: shared"), "{out}");
-    assert!(out.contains("a.jl"), "{out}");
-    assert!(out.contains("b.jl"), "{out}");
+    assert_contains(&out, &["==>", "new: shared", "a.jl", "b.jl"]);
 }
 
 #[test]
@@ -94,27 +101,15 @@ fn change_view_draws_nothing_when_the_corpus_is_untouched() {
 
 #[test]
 fn unit_change_view_reports_a_call_added_inside_one_file() {
-    let base = [
-        ("mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
-        ("a.jl", "export run\nrun() = 1\nhelper() = 2\n"),
-        ("b.jl", "export other\nother() = 3\n"),
-    ];
-    let out = change_after(
-        &base,
-        |src| {
-            // `run` now calls `helper`, a binding edge wholly inside `a.jl` that the file
-            // graph cannot see.
-            fs::write(
-                src.join("a.jl"),
-                "export run\nrun() = helper()\nhelper() = 2\n",
-            )
-            .unwrap();
-        },
+    // `run` now calls `helper`, a binding edge wholly inside `a.jl` that the file graph
+    // cannot see.
+    let out = change_rewriting_a(
+        "export run\nrun() = 1\nhelper() = 2\n",
+        "export other\nother() = 3\n",
+        "export run\nrun() = helper()\nhelper() = 2\n",
         Granularity::Unit,
     );
-    assert!(out.contains("a.jl"), "{out}");
-    assert!(out.contains("==>"), "{out}");
-    assert!(out.contains("helper"), "{out}");
+    assert_contains(&out, &["a.jl", "==>", "helper"]);
     // `b.jl` never moved, so it is not drawn at all.
     assert!(!out.contains("b.jl"), "{out}");
 }

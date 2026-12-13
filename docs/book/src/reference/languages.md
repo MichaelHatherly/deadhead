@@ -107,6 +107,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@catch_name` | the variable an exception handler binds the caught exception to | all but bash, c, go, ruby, rust |
 | `@comment` | a comment, where directives and fixture markers are read | all |
 | `@literal_text` | a string's text and escapes, which clone detection reads as part of the one literal | all |
+| `@assignment` | a write to a variable or place, including compound and increment forms; in Julia also a keyword argument or named-tuple field | all |
 | `@name` | an identifier | all |
 | `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, a Rust block's label or attribute, or a handler's lone `nil` (Ruby) or `nothing` (Julia) | all but go, java, javascript, php, typescript |
 | `@return` | a return statement | all but bash |

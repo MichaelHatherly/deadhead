@@ -144,7 +144,6 @@ impl<'a, G: GrammarSource + ?Sized> Profiles<'a, G> {
         Self { base, overlay }
     }
 
-    // deadhead-ignore: duplicate -- one-line lookup by name; the overlay and the registry hold different lists
     fn registered(&self, name: &str) -> Option<&LanguageProfile> {
         self.overlay.iter().find(|p| p.name == name)
     }

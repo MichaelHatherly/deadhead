@@ -52,7 +52,6 @@ fn value_text(f: &Finding) -> String {
 
 /// A clone cluster's module-graph spread as the boundary its copies sit across, empty for
 /// every other finding.
-// deadhead-ignore: duplicate -- same distance buckets, worded for the CLI here and the editor in deadhead-lsp
 fn spread_text(f: &Finding) -> &'static str {
     match f.distance {
         None => "",

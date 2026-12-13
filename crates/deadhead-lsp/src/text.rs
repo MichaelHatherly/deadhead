@@ -96,7 +96,6 @@ mod tests {
 
     use super::*;
 
-    // deadhead-ignore: near_duplicate -- test fixtures of two modules; they differ in percentile on purpose
     fn finding(metric: &str, absolute: Band, locations: Vec<Location>) -> Finding {
         Finding {
             metric: metric.to_owned(),

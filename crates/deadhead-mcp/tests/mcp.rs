@@ -1249,7 +1249,6 @@ async fn assert_skipped_by_attributes(
 // The `.gitattributes` that marks a file generated is named relative to the root, as the
 // file itself is.
 #[tokio::test(flavor = "multi_thread")]
-// deadhead-ignore: duplicate -- one test per linguist attribute; the shared work is assert_skipped_by_attributes
 async fn a_linguist_generated_files_attributes_are_named_relative_to_the_root() {
     assert_skipped_by_attributes(
         "src/gen.jl",
@@ -1261,7 +1260,6 @@ async fn a_linguist_generated_files_attributes_are_named_relative_to_the_root() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-// deadhead-ignore: duplicate -- one test per linguist attribute; the shared work is assert_skipped_by_attributes
 async fn a_linguist_vendored_files_attributes_are_named_relative_to_the_root() {
     assert_skipped_by_attributes(
         "src/vendor/lib.jl",

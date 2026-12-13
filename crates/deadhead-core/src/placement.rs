@@ -41,53 +41,52 @@ pub struct Reading {
 /// The corpus unit graph split into communities, with the files it was built from: `comm` is
 /// each node's community label and `tests` marks the test files, both indexed as their source.
 #[derive(Clone, Copy, Debug)]
-pub struct Partition<'a> {
+pub(crate) struct Partition<'a> {
     pub files: &'a [FileDigest],
     pub tests: &'a [bool],
     pub graph: &'a CorpusGraph,
     pub comm: &'a [usize],
 }
 
+impl<'a> Partition<'a> {
+    /// `cx`'s files, test files and unit graph, split into the communities `comm`.
+    pub(crate) fn new(cx: &'a CorpusCx<'_>, comm: &'a [usize]) -> Self {
+        Self {
+            files: cx.files,
+            tests: cx.test_files(),
+            graph: cx.unit_graph(),
+            comm,
+        }
+    }
+}
+
 /// The `:misplaced` pass, on by default.
 pub struct Misplaced;
 
 impl CorpusPass for Misplaced {
-    // deadhead-ignore: near_duplicate -- CorpusPass wiring: each pass reads its own band and graph into its cluster function
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        let reading = cx.reading(cx.config.relational().misplaced, MIN_MISPLACED_FILES);
-        let part = Partition {
-            files: cx.files,
-            tests: cx.test_files(),
-            graph: cx.unit_graph(),
-            comm: cx.communities(),
-        };
-        cx.keep_withheld(cluster_misplaced(
-            &part,
-            cx.symbols(),
-            &reading,
-            MIN_MISPLACED_REFS,
-        ))
+        cx.rank(
+            cx.config.relational().misplaced,
+            MIN_MISPLACED_FILES,
+            |cx, reading| cluster_misplaced(cx, reading, MIN_MISPLACED_REFS),
+        )
     }
 }
 
 /// Units that couple more to another file than to their own, reported as `:misplaced`.
-/// `part.comm` is the community of each node over its cross-file reading. The score is
+/// Each unit's community is read over [`CorpusCx::communities`]. The score is
 /// the envy percent, the share of a unit's coupling landing in the one other file it leans
 /// toward most; the finding's first location is the unit, its second the suggested home. A
 /// unit is a candidate only when its cross-file mass reaches `min_refs`, its community is
 /// anchored in a file other than its own, and the suggested home is no provider: more other
-/// files use it than use the unit's own file. A unit in a file `part.tests` marks is never a
+/// files use it than use the unit's own file. A unit in a test file is never a
 /// candidate: a test couples to the code it exercises, and its test layout places it.
-pub fn cluster_misplaced(
-    part: &Partition<'_>,
-    table: &SymbolTable,
-    reading: &Reading,
-    min_refs: f64,
-) -> Ranked {
+pub fn cluster_misplaced(cx: &CorpusCx<'_>, reading: &Reading, min_refs: f64) -> Ranked {
+    let part = Partition::new(cx, cx.communities());
     let paths = file_paths(part.files);
     let envy = Envy {
-        part: *part,
-        table,
+        part,
+        table: cx.symbols(),
         paths: &paths,
         plurality: community_plurality(part.graph, part.comm, |u| paths[u.file].as_str()),
         consumers: file_consumers(part.graph),

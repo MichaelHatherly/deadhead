@@ -15,7 +15,7 @@ use deadhead_core::{
 use deadhead_git::GitRepository;
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
-use deadhead_testkit::julia::{chain, deepfn, modsrc};
+use deadhead_testkit::julia::{chain, deepfn, guards, modsrc};
 use support::repo::{commit_all, gitrepo};
 
 fn request<'a>(root: &Path, repo: &'a GitRepository) -> AnalyzeRequest<'a> {
@@ -44,17 +44,6 @@ fn gated_count(src: &Path, since: Option<&str>, metric: &str) -> usize {
 fn catchfn(name: &str, n: usize) -> String {
     let catches = format!("    try\n        g({name}0)\n    catch\n    end\n").repeat(n);
     format!("function {name}({name}0)\n{catches}    return {name}0\nend\n")
-}
-
-/// A function with `n` sequential `if` guards, so a cyclomatic count of `n + 1`.
-fn guards(name: &str, n: usize) -> String {
-    let body: Vec<_> = (1..=n)
-        .map(|i| format!("    if {name}0 > {i}\n        return {i}\n    end\n"))
-        .collect();
-    format!(
-        "function {name}({name}0)\n{}    return 0\nend\n",
-        body.concat()
-    )
 }
 
 // With a base, a scan reports what the working tree changed, and leaves out a function

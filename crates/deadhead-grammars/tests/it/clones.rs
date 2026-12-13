@@ -81,6 +81,18 @@ fn assert_no_duplicate(ext: &str, a: &str, b: &str) {
     assert_none(&duplicates_between(&[(&a_path, a), (&b_path, b)]));
 }
 
+/// Asserts `source("a")` in `a.{ext}` and `source("b")` in `b.{ext}` form one duplicate of
+/// the units `a` and `b`.
+#[track_caller]
+fn assert_copies_duplicate(ext: &str, source: impl Fn(&str) -> String) {
+    let (a_path, b_path) = (format!("a.{ext}"), format!("b.{ext}"));
+    let hit = only(duplicates_between(&[
+        (&a_path, source("a").as_str()),
+        (&b_path, source("b").as_str()),
+    ]));
+    assert_eq!(units(&hit), ["a", "b"]);
+}
+
 /// [`assert_no_duplicate`] over `fill(a)` and `fill(b)`.
 #[track_caller]
 fn assert_fillings_apart(ext: &str, fill: impl Fn(&str) -> String, a: &str, b: &str) {
@@ -153,8 +165,14 @@ fn analyze_clusters_more_than_two_duplicates() {
 #[test]
 fn analyze_size_gate() {
     let dir = TempDir::new().unwrap();
-    write(&dir.path().join("a.jl"), "function getx()\n    x\nend\n");
-    write(&dir.path().join("b.jl"), "function getx()\n    x\nend\n");
+    write(
+        &dir.path().join("a.jl"),
+        "function getx()\n    y = x\n    y\nend\n",
+    );
+    write(
+        &dir.path().join("b.jl"),
+        "function getx()\n    y = x\n    y\nend\n",
+    );
     assert_none(&duplicates(&scan(dir.path())));
     assert_eq!(duplicates(&scan_small(&[dir.path()])).len(), 1);
 }
@@ -950,7 +968,7 @@ fn a_body_directly_inside_a_body_does_not_anchor_again() {
     assert_eq!(kinds, [("block", Some(20)), ("statement_list", None)]);
 
     // A bare block beside other statements is a block of its own.
-    let src = "int f(int x) { x = 1; { x = x + 1; } return x; }";
+    let src = "int f(int x) { x = 1; { x = x + 1; x = x * 2; } return x; }";
     let (flat, index) = Indexer::new(Registry::new().language("c").unwrap()).index(src);
     let view = FileView::new(&flat, &index, src);
     let floors: Vec<_> = index[ConceptName::Body]
@@ -1052,8 +1070,9 @@ fn maximality_yields_only_to_a_clone_the_scope_keeps() {
     assert!(hit.locations.iter().all(|l| l.line == 1), "{hit:?}");
 }
 
-// A function whose body is itself a function, a curried arrow, counts as its signature the
-// nodes outside that body, as a plain arrow with the same parameters does.
+// A function whose body is itself a function, a curried arrow, is one expression: the inner
+// arrow is a unit of its own, so the outer one never anchors, as a plain one-expression
+// arrow does not.
 #[test]
 fn unit_floor_reads_a_body_that_is_a_function() {
     let files = digests::digest(&[(
@@ -1071,7 +1090,7 @@ fn unit_floor_reads_a_body_that_is_a_function() {
             .unwrap();
         unit_floor(&view, unit.node(), 10)
     };
-    assert_eq!(floor("add"), floor("id"));
+    assert_eq!([floor("add"), floor("id")], [None, None]);
 }
 
 const DESCRIBE_RS: &str = "fn describe(x: u32) -> u32 {\n    if x > 10 {\n        emit(MSG, x);\n        return x - 10;\n    }\n    emit(\"fine\", x);\n    x\n}\n";
@@ -1112,4 +1131,164 @@ fn an_interpolation_keeps_its_code_in_a_clone() {
         )
     };
     assert_fillings_apart("py", describe, "x", "limit(x, 10) * scale(x)");
+}
+
+/// `rows` literal `(name, count)` cases, numbered from `from`, as `open name, count close`
+/// items joined by commas.
+fn case_rows(rows: usize, from: usize, (open, close): (&str, &str)) -> String {
+    (from..from + rows)
+        .map(|i| format!("{open}\"case{i}\", {i}{close}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A Rust test whose body is one call over a table of `rows` literal cases.
+fn rust_case_table(name: &str, rows: usize, from: usize) -> String {
+    let cases = case_rows(rows, from, ("(", ")"));
+    format!("fn {name}() {{\n    check(flag, &[{cases}]);\n}}\n")
+}
+
+// A test whose whole body is one call over a table of literal cases is a lone statement:
+// two tables of the same length share a shape and no logic.
+#[test]
+fn a_function_of_one_plain_statement_never_anchors() {
+    assert_no_duplicate(
+        "rs",
+        &rust_case_table("a", 8, 0),
+        &rust_case_table("b", 8, 100),
+    );
+    let go = |name: &str, from| {
+        let cases = case_rows(8, from, ("{", "}"));
+        format!("package p\n\nfunc {name}(t *T) {{\n\tcheck(t, []c{{{cases}}})\n}}\n")
+    };
+    assert_no_duplicate("go", &go("A", 0), &go("B", 100));
+    let py = |name: &str, from| {
+        let cases = case_rows(8, from, ("(", ")"));
+        format!("def {name}():\n    check(flag, [{cases}])\n")
+    };
+    assert_no_duplicate("py", &py("a", 0), &py("b", 100));
+}
+
+// Near-miss comparison holds a function to the same floor, so tables one row apart are no
+// near pair either.
+#[test]
+fn a_function_of_one_plain_statement_is_no_near_duplicate_candidate() {
+    let files = digests::digest(&[
+        ("rust", "a.rs", &rust_case_table("a", 8, 0)),
+        ("rust", "b.rs", &rust_case_table("b", 9, 100)),
+    ]);
+    assert!(clone_units(&files, DEFAULT_MIN_SIZE, "near_duplicate").is_empty());
+}
+
+// The same cases split over two calls are two statements: the function is code, not a
+// lone call, and its copy still duplicates.
+#[test]
+fn a_control_free_function_of_two_statements_still_anchors() {
+    let two_calls = |name: &str| {
+        let (first, second) = (case_rows(4, 0, ("(", ")")), case_rows(4, 4, ("(", ")")));
+        format!("fn {name}() {{\n    check(flag, &[{first}]);\n    check(flag, &[{second}]);\n}}\n")
+    };
+    assert_copies_duplicate("rs", two_calls);
+}
+
+// A block holding one plain statement is that statement, so the call alone inside two
+// different functions' branches does not anchor.
+#[test]
+fn a_block_of_one_plain_statement_never_anchors() {
+    let cases = case_rows(8, 0, ("(", ")"));
+    let a =
+        format!("fn a(x: u32) {{\n    if x > 1 {{\n        check(flag, &[{cases}]);\n    }}\n}}\n");
+    let b = format!(
+        "fn b(y: u32, z: u32) -> u32 {{\n    let w = y * z;\n    while w > z {{\n        check(flag, &[{cases}]);\n    }}\n    w\n}}\n"
+    );
+    assert_no_duplicate("rs", &a, &b);
+}
+
+// A comment is no code, so a copy that gained one is still a copy.
+#[test]
+fn a_comment_leaves_a_clone_alone() {
+    let commented = DESCRIBE_RS
+        .replace("MSG", "\"over\"")
+        .replace("    x\n}", "    // the input, unchanged\n    x\n}");
+    let hit = only(duplicates_between(&[
+        ("a.rs", DESCRIBE_RS.replace("MSG", "\"over\"").as_str()),
+        ("b.rs", commented.as_str()),
+    ]));
+    assert_eq!(sorted(&hit, |l| &l.file).len(), 2, "{hit:?}");
+}
+
+// Comments add nothing to a clone's size, so a short function does not clear the floor on
+// the notes around its code.
+#[test]
+fn comments_do_not_grow_a_clone_past_the_floor() {
+    let noted = |name: &str| {
+        let notes = "    // one\n    // two\n    // three\n    // four\n    // five\n".repeat(3);
+        format!("fn {name}(x: u32) -> u32 {{\n{notes}    let y = x + 1;\n{notes}    y\n}}\n")
+    };
+    assert_no_duplicate("rs", &noted("a"), &noted("b"));
+}
+
+/// A Rust method named `name` mapping three variants to the literals `words`.
+fn rust_lookup(name: &str, words: [&str; 3]) -> String {
+    let [a, b, c] = words;
+    format!(
+        "impl K {{\n    fn {name}(self) -> &'static str {{\n        match self {{\n            Self::A => \"{a}\",\n            Self::B => \"{b}\",\n            Self::C => \"{c}\",\n        }}\n    }}\n}}\n"
+    )
+}
+
+// A function that is one branch mapping each case to a literal is a lookup table: two
+// tables with as many rows share their shape and none of their logic.
+#[test]
+fn a_lookup_table_never_anchors() {
+    assert_no_duplicate(
+        "rs",
+        &rust_lookup("name", ["alpha", "beta", "gamma"]),
+        &rust_lookup("label", ["one", "two", "three"]),
+    );
+    let py = |name: &str, words: [&str; 3]| {
+        let [a, b, c] = words;
+        format!(
+            "def {name}(kind):\n    match kind:\n        case 1:\n            return \"{a}\"\n        case 2:\n            return \"{b}\"\n        case _:\n            return \"{c}\"\n"
+        )
+    };
+    assert_no_duplicate(
+        "py",
+        &py("name", ["alpha", "beta", "gamma"]),
+        &py("label", ["one", "two", "three"]),
+    );
+    let js = |name: &str, words: [&str; 3]| {
+        let [a, b, c] = words;
+        format!(
+            "function {name}(kind) {{\n  switch (kind) {{\n    case 1: return \"{a}\";\n    case 2: return \"{b}\";\n    default: return \"{c}\";\n  }}\n}}\n"
+        )
+    };
+    assert_no_duplicate(
+        "js",
+        &js("name", ["alpha", "beta", "gamma"]),
+        &js("label", ["one", "two", "three"]),
+    );
+}
+
+// A branch whose arms call into other code or assign does work in each arm: it maps no case
+// to a value, so its copy still duplicates.
+#[test]
+fn a_branch_whose_arms_do_work_still_anchors() {
+    let dispatch = |name: &str| {
+        format!(
+            "fn {name}(k: K, x: u32) -> u32 {{\n    match k {{\n        K::A => scale(x, 2),\n        K::B => shift(x, 3),\n        K::C => clamp(x, 4),\n    }}\n}}\n"
+        )
+    };
+    assert_copies_duplicate("rs", dispatch);
+    let setup = |name: &str| {
+        format!(
+            "void {name}(struct st *s, int op, int x, int y) {{\n    switch (op) {{\n    case 1: s->mode = x; s->len = y; break;\n    case 2: s->mode = y; s->len = x; break;\n    case 3: s->mode = x; s->len = x; break;\n    default: s->mode = 0; s->len = 0; break;\n    }}\n}}\n"
+        )
+    };
+    assert_copies_duplicate("c", setup);
+    let pick = |name: &str| {
+        format!(
+            "{name}() {{\n  case \"$1\" in\n    one) mode=x; len=y ;;\n    two) mode=y; len=x ;;\n    *) mode=z; len=z ;;\n  esac\n}}\n"
+        )
+    };
+    assert_copies_duplicate("sh", pick);
 }

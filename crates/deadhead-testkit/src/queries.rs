@@ -1,8 +1,6 @@
 //! Compiled queries shared across a test process. Compiling a query costs far more than
 //! indexing a small source, so each query text compiles once and every later call reuses it.
 
-#![allow(dead_code, reason = "each test module uses a different part")]
-
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 

@@ -466,7 +466,6 @@ pub enum RuleError {
 
 impl RuleError {
     /// Scripted rule `spec`'s failure.
-    // deadhead-ignore: duplicate -- one constructor per script variant; the fields match by design
     pub fn script(spec: &ScriptSpec, message: String) -> Self {
         Self::Script {
             rule: spec.name.clone(),
@@ -476,7 +475,6 @@ impl RuleError {
     }
 
     /// Scripted corpus pass `spec`'s failure.
-    // deadhead-ignore: duplicate -- one constructor per script variant; the fields match by design
     pub fn pass(spec: &ScriptSpec, message: String) -> Self {
         Self::Pass {
             pass: spec.name.clone(),

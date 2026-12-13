@@ -3,37 +3,21 @@
 
 use crate::support::digests;
 use crate::support::findings::{at, only, owned_pairs, scanned};
+use crate::support::passes::{pass_findings, reading};
 use deadhead_testkit::write_files;
 
 use std::fmt::Write as _;
 use std::fs;
 
 use deadhead_core::{
-    Band, CYCLE_LOCATIONS_MAX, ConfigChoice, ConfigSources, FileDigest, FileGraph, Finding,
-    MIN_CYCLE_COMPONENTS, Reading, build_file_graph, cluster_dependency_cycles, corpus_symbols,
-    resolve_linkage, strong_components,
+    Band, CYCLE_LOCATIONS_MAX, Config, ConfigChoice, ConfigSources, CorpusCx, Finding,
+    MIN_CYCLE_COMPONENTS, cluster_dependency_cycles, strong_components,
 };
-use digests::digest;
-
-fn graph(spec: &[(String, String)]) -> (Vec<FileDigest>, FileGraph) {
-    let spec: Vec<(&str, &str, &str)> = spec
-        .iter()
-        .map(|(p, s)| ("julia", p.as_str(), s.as_str()))
-        .collect();
-    let files = digest(&spec);
-    let table = corpus_symbols(&files);
-    let fg = build_file_graph(&files, &table, &resolve_linkage(&files, &table));
-    (files, fg)
-}
+use digests::digest_julia;
 
 fn cycles(spec: &[(String, String)], band: (usize, usize)) -> Vec<Finding> {
-    let (files, fg) = graph(spec);
-    let reading = Reading {
-        band,
-        cut: 0.95,
-        min_files: MIN_CYCLE_COMPONENTS,
-    };
-    cluster_dependency_cycles(&files, &fg, &reading).findings
+    let reading = reading(band, MIN_CYCLE_COMPONENTS);
+    pass_findings(&digest_julia(spec), &reading, cluster_dependency_cycles)
 }
 
 fn cuts(f: &Finding) -> Vec<(&str, &str)> {
@@ -256,7 +240,10 @@ fn the_reference_count_not_the_node_order_picks_the_cut() {
             "include(\"a.jl\")\nfc(x) = ga(x) + ga(x + 1) + ga(x + 2)\ngc(y) = y\n",
         ),
     ]);
-    let (_, fg) = graph(&spec);
+    let files = digest_julia(&spec);
+    let config = Config::default();
+    let cx = CorpusCx::new(&files, &config, &[]);
+    let fg = cx.file_graph();
     assert_eq!(fg.edges[&(0, 1)].weight, 1);
     assert_eq!(fg.edges[&(1, 2)].weight, 5);
     assert_eq!(fg.edges[&(2, 0)].weight, 3);

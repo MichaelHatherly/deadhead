@@ -9,9 +9,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use deadhead_core::{
-    AnalyzeRequest, Config, ConfigChoice, FileView, Findings, GrammarSource, Library, Overrides,
-    ReferenceCache, Unit, analyze, boolean_complexity, build_corpus_graph, cluster_unreferenced,
-    cognitive_complexity, corpus_symbols, cyclomatic, fan_out, nesting_depth, resolve_linkage,
+    AnalyzeRequest, Config, ConfigChoice, CorpusCx, FileView, Findings, GrammarSource, Library,
+    Overrides, ReferenceCache, Unit, analyze, boolean_complexity, build_corpus_graph,
+    cluster_unreferenced, cognitive_complexity, corpus_symbols, cyclomatic, fan_out, nesting_depth,
+    resolve_linkage,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
@@ -81,9 +82,8 @@ fn conditional_rendering_scores_like_the_plain_expression() {
 /// The units `:unreferenced` flags over one file.
 fn unreferenced_units(lang: &str, path: &str, src: &str) -> BTreeSet<String> {
     let files = digest(&[(lang, path, src)]);
-    let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
-    cluster_unreferenced(&files, &table, &linkage, &[])
+    let config = Config::default();
+    cluster_unreferenced(&CorpusCx::new(&files, &config, &[]))
         .iter()
         .flat_map(|f| &f.locations)
         .map(|l| l.unit.clone())
@@ -298,7 +298,7 @@ fn a_forced_typescript_scan_still_parses_tsx_as_tsx() {
     );
 }
 
-const MENU: &str = "export function Menu({ items }: { items: string[] }) {\n  return <nav className=\"menu\"><h2 title={items[0]}>{items.length}</h2>{items.map(item => <Link key={item} to={item}>{item}</Link>)}</nav>;\n}\n";
+const MENU: &str = "export function Menu({ items }: { items: string[] }) {\n  const first = items[0];\n  return <nav className=\"menu\"><h2 title={first}>{items.length}</h2>{items.map(item => <Link key={item} to={item}>{item}</Link>)}</nav>;\n}\n";
 
 // A library reaches its `.tsx` files in their own grammar too, so a component copied out of
 // a dependency matches it, though a `.ts` file comes first there.

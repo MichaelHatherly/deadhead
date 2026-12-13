@@ -67,6 +67,14 @@ pub const TOGGLEABLE_RELATIONAL: [&str; 6] = [
     relational::LIBRARY_NEAR_DUPLICATE,
 ];
 
+/// The corpus passes that run only when a `[rules]` key turns them on.
+pub const OPT_IN_RELATIONAL: [&str; 4] = [
+    relational::REIMPLEMENTATION,
+    relational::INCOHERENT_PACKAGE,
+    relational::DIVISIBLE_PACKAGE,
+    relational::DISTANT_DEFINITION,
+];
+
 /// The order top-level keys apply in. `[bands]` and `[rules]` check a name against the
 /// scalar rules, and a project's own `[patterns]` and `[scripts]` are among them, so those
 /// land first whatever order the file writes them in.

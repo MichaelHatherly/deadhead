@@ -1039,6 +1039,43 @@ literal such as `""` against `"alpha"`. A block one literal piece over the floor
 it. `near_duplicate` moved in ten, and `reimplementation`, which reads the same sizes for
 its floor and its size ratio, in eleven.
 
+## A lone statement never anchors a clone
+
+Dendro.jl anchors any function or block that clears the size floor, so a function whose body
+is one call over a long table of literal cases anchors, and two such tables of equal length
+hash alike although they share only their shape. The port leaves out a function or block
+holding one statement without control flow, comments aside: a short function's expression,
+a curried arrow and a component returning one element tree are lone statements too. A copy
+of one still reports inside a larger clone around it. On the twelve corpora `duplicate` fell
+in all of them, by 76 in zod and 60 in caddy, where the clusters that went are error
+returns building one struct, iterator accessors and single-call blocks. `near_duplicate`
+fell in nine, and `reimplementation` moved by a few in six.
+
+## A lookup table never anchors a clone
+
+Dendro.jl anchors a function whose body is one `match` or `switch`, since the branch is
+control flow. With a literal's text out of the hash, two maps from an enum's variants to
+their names then hash alike whenever they have as many arms. The port leaves out a function
+or block that is one multiway branch holding no call, operator, assignment or other control
+besides its arms, and the block holding such a branch's cases, as Python's `match` does. A
+branch whose arms assign changes state and still anchors. On the twelve corpora `duplicate`
+fell by seven in five of them:
+
+- enum-to-value maps in clap, monolog and libuv;
+- a generated parser's `goto` tables in puma;
+- three switches in Catch2 that its amalgamated source copies verbatim from `src`.
+
+## Comments are no part of a clone
+
+Dendro.jl folds every named node into a subtree's hash and size, comments included, so two
+copies differing only in a note hash apart, and a short function clears the clone floor on
+the comments around its code. The port leaves comments out of the hash, the size and the
+near-miss sequence, as the clone literature defines Type-1 and Type-2 clones. On the twelve
+corpora near pairs that differed only in comments became exact: in jackson-core
+`near_duplicate` fell from 230 to 199 and `duplicate` rose from 588 to 618, its new clusters
+mostly copies joining a cluster they had been split from by a comment. `duplicate` moved in
+all twelve, `near_duplicate` in eleven and `reimplementation` in eight.
+
 ## A Python `global` or `nonlocal` assignment rebinds
 
 `nonlocal x` or `global x` in a function makes `x = ...` there assign the outer variable, but

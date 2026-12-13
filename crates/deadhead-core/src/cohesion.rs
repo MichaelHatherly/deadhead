@@ -8,8 +8,7 @@
 use serde::Serialize;
 
 use crate::corpus_cx::{CorpusCx, CorpusPass};
-use crate::corpus_graph::{Adjacency, CorpusGraph, components};
-use crate::digest::FileDigest;
+use crate::corpus_graph::{CorpusGraph, components};
 use crate::placement::Reading;
 use crate::report::{Finding, Location};
 use crate::rules::relational;
@@ -50,36 +49,26 @@ pub const MIN_COHESION_FILES: usize = 5;
 pub struct LowCohesion;
 
 impl CorpusPass for LowCohesion {
-    // deadhead-ignore: near_duplicate -- CorpusPass wiring: each pass reads its own band and graph into its cluster function
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        let reading = cx.reading(cx.config.relational().low_cohesion, MIN_COHESION_FILES);
-        cx.keep_withheld(cluster_low_cohesion(
-            cx.files,
-            cx.test_files(),
-            cx.unit_graph(),
-            cx.within_adjacency(),
-            &reading,
-            cx.config.cohesion_floor(),
-        ))
+        cx.rank(
+            cx.config.relational().low_cohesion,
+            MIN_COHESION_FILES,
+            cluster_low_cohesion,
+        )
     }
 }
 
 /// Files whose functions split into several independent components, reported as
-/// `:low_cohesion`. `within` is `graph`'s within view, [`CorpusGraph::adjacency`] with the
-/// binding links folded in; restricted to one file's nodes its cross-file edges drop out, so
+/// `:low_cohesion`, over [`CorpusCx::within_adjacency`], the unit graph with the binding
+/// links folded in. Restricted to one file's nodes its cross-file edges drop out, so
 /// the component count is the file's independent concerns. The locations are one
-/// representative function per component. A file below `floor` is too small to read and
-/// enters neither the findings nor the baseline. A language with no scopes query is
-/// skipped, its functions carrying no bindings to link, and so is a file `tests` marks, a set
+/// representative function per component. A file below the config's cohesion floor is too
+/// small to read and enters neither the findings nor the baseline. A language with no scopes
+/// query is skipped, its functions carrying no bindings to link, and so is a test file, a set
 /// of independent tests by design.
-pub fn cluster_low_cohesion(
-    files: &[FileDigest],
-    tests: &[bool],
-    graph: &CorpusGraph,
-    within: &Adjacency,
-    reading: &Reading,
-    floor: &CohesionFloor,
-) -> Ranked {
+pub fn cluster_low_cohesion(cx: &CorpusCx<'_>, reading: &Reading) -> Ranked {
+    let (files, tests, graph) = (cx.files, cx.test_files(), cx.unit_graph());
+    let (within, floor) = (cx.within_adjacency(), cx.config.cohesion_floor());
     let mut scored = Vec::new();
     for (fi, f) in files.iter().enumerate() {
         if tests[fi] || !f.has_scopes() {

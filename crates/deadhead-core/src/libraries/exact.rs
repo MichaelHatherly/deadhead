@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use super::finding::{
     LibraryRule, RefMatch, coverage_percent, library_finding, sort_library_findings,
 };
-use super::{LibraryScan, library_pass_runs};
+use super::{LibraryScan, run_library_pass};
 use crate::clones::{anchor_floor, unit_subtrees};
 use crate::corpus_cx::{CorpusCx, CorpusPass};
 use crate::digest::FileDigest;
@@ -22,28 +22,25 @@ pub struct LibraryDuplicates;
 
 impl CorpusPass for LibraryDuplicates {
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        if !library_pass_runs(cx, relational::LIBRARY_DUPLICATE) {
-            return Vec::new();
-        }
-        let kept = |l: &Location| cx.in_scope_at(l);
-        let scan = LibraryScan {
-            references: cx.references,
-            clones: cx.config.clones(),
-            kept: &kept,
-        };
-        cluster_library_duplicates(cx.files, &scan)
+        run_library_pass(
+            cx,
+            relational::LIBRARY_DUPLICATE,
+            cluster_library_duplicates,
+        )
     }
 }
 
 /// Project code whose shape a library already holds exactly, one `:library_duplicate` per
 /// surviving project anchor. Every anchor is looked up by language and hash in each
-/// [`ReferenceIndex`] of `scan`, so shapes never cross grammars, and only the largest
+/// [`ReferenceIndex`] of `cx`, so shapes never cross grammars, and only the largest
 /// redundant region is reported, not again each block inside it, unless the larger region's
-/// site fails `scan.kept`, the diff scope, when the region inside it reports in its place. The value is
+/// site falls outside the diff scope, when the region inside it reports in its place. The value is
 /// coverage of the project's enclosing unit. A hash lookup per anchor, so the cost does not grow with the libraries,
 /// which is what lets this pass gate. Suppressed by `deadhead-ignore: library_duplicate`.
-pub fn cluster_library_duplicates(files: &[FileDigest], scan: &LibraryScan<'_>) -> Vec<Finding> {
-    let mut findings: Vec<Finding> = files
+pub fn cluster_library_duplicates(cx: &CorpusCx<'_>) -> Vec<Finding> {
+    let scan = LibraryScan::new(cx);
+    let mut findings: Vec<Finding> = cx
+        .files
         .par_iter()
         .map(|f| scan.exact_findings(f))
         .collect::<Vec<_>>()
@@ -73,7 +70,7 @@ impl<'a> LibraryScan<'a> {
                     continue;
                 };
                 if let Some(p) = matched_parent(&view, node, &indexed, &matched)
-                    && (covered.contains(&p) || (self.kept)(&site(p)))
+                    && (covered.contains(&p) || self.kept(&site(p)))
                 {
                     covered.insert(node);
                     continue;

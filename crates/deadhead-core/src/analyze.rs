@@ -22,8 +22,8 @@ use crate::baseline::{Baseline, BaselinePartial, Ranking, WithheldRank};
 use crate::clones::{ExactClones, NearClones, covered_clones};
 use crate::cohesion::LowCohesion;
 use crate::config::{
-    Config, ConfigError, ConfigSources, ConfigWarning, IgnoredConfig, Overrides, discover_config,
-    resolve_profiles, resolve_rules,
+    Config, ConfigError, ConfigSources, ConfigWarning, IgnoredConfig, OPT_IN_RELATIONAL, Overrides,
+    discover_config, resolve_profiles, resolve_rules,
 };
 use crate::corpus::{Corpus, CorpusError, CorpusWalk};
 use crate::corpus_cx::{CorpusCache, CorpusCx, CorpusPass};
@@ -41,7 +41,8 @@ use crate::hub::Hub;
 use crate::ignore::{IgnoreError, IgnoreSet};
 use crate::incoherent_package::IncoherentPackage;
 use crate::libraries::{
-    EmptyLibrary, LibraryDuplicates, LibraryIndices, LibraryNearDuplicates, reference_indices,
+    EmptyLibrary, LibraryDuplicates, LibraryIndices, LibraryNearDuplicates, ScannedCorpus,
+    reference_indices,
 };
 use crate::metrics::{UNUSED_PARAMETER, unjudged_parameter_list};
 use crate::naturalness::Unnatural;
@@ -57,8 +58,8 @@ use crate::rules::{Rule, RuleError, RuleSet};
 use crate::scattered::Scattered;
 use crate::scope::{Scope, scope_clusters};
 use crate::scripts::{
-    OptedInScript, ScriptHost, ScriptRules, ScriptedPass, Skipped, SkippedScript, pass_names,
-    script_passes, script_predicates, script_rules,
+    ScriptHost, ScriptNote, ScriptNoteKind, ScriptRules, ScriptedPass, pass_names, script_passes,
+    script_predicates, script_rules,
 };
 use crate::split_audience::SplitAudience;
 use crate::suppress::UnknownMetric;
@@ -143,8 +144,8 @@ impl AnalyzeRequest<'_> {
 pub enum AnalyzeWarning {
     Config(ConfigWarning),
     UnknownMetric(UnknownMetric),
-    SkippedScript(SkippedScript),
-    OptedInScript(OptedInScript),
+    SkippedScript(ScriptNote),
+    OptedInScript(ScriptNote),
     EmptyLibrary(EmptyLibrary),
     IgnoredConfig(IgnoredConfig),
 }
@@ -154,8 +155,7 @@ impl fmt::Display for AnalyzeWarning {
         match self {
             Self::Config(w) => w.fmt(f),
             Self::UnknownMetric(w) => w.fmt(f),
-            Self::SkippedScript(s) => s.fmt(f),
-            Self::OptedInScript(s) => s.fmt(f),
+            Self::SkippedScript(s) | Self::OptedInScript(s) => s.fmt(f),
             Self::EmptyLibrary(l) => l.fmt(f),
             Self::IgnoredConfig(c) => c.fmt(f),
         }
@@ -253,7 +253,6 @@ static CORPUS_PASSES: [(&str, &dyn CorpusPass); 17] = [
 ///
 /// With `request.base`, only units and flags on lines changed since that revision are
 /// reported, still scored against the whole corpus.
-// deadhead-ignore: near_duplicate -- public entry points that each run their scan in the requested pool
 pub fn analyze(
     request: &AnalyzeRequest<'_>,
     grammars: &(impl GrammarSource + Sync),
@@ -289,8 +288,8 @@ pub struct PreparedScan {
     /// The pattern rules a declined predicate left out of the scan.
     declined_patterns: BTreeSet<String>,
     /// The scripts the host declined, and those it ran untrusted on the run's say-so.
-    skipped_scripts: Vec<SkippedScript>,
-    opted_in_scripts: Vec<OptedInScript>,
+    skipped_scripts: Vec<ScriptNote>,
+    opted_in_scripts: Vec<ScriptNote>,
     /// Config and script warnings; each digest adds its own directive warnings.
     warnings: Vec<AnalyzeWarning>,
     /// Every collected file, those no shipped grammar parses, and those the walk left out as
@@ -314,8 +313,8 @@ pub struct ScanInputs {
     skipped: Vec<PathBuf>,
     skipped_files: Vec<SkippedFile>,
     warnings: Vec<AnalyzeWarning>,
-    skipped_scripts: Vec<SkippedScript>,
-    opted_in_scripts: Vec<OptedInScript>,
+    skipped_scripts: Vec<ScriptNote>,
+    opted_in_scripts: Vec<ScriptNote>,
 }
 
 impl PreparedScan {
@@ -544,16 +543,16 @@ struct Scripted {
     rules: RuleSet,
     passes: Vec<ScriptedPass>,
     predicates: Arc<PredicateRegistry>,
-    skipped: Vec<SkippedScript>,
+    skipped: Vec<ScriptNote>,
     /// The per-file scripted rules among `skipped`, which a directive may still name.
     declined_rules: Vec<String>,
-    opted_in: Vec<OptedInScript>,
+    opted_in: Vec<ScriptNote>,
 }
 
 impl Scripted {
     /// Leaves out the pattern rules a `declined` predicate holds back, listing each among the
     /// skipped scripts, and returns their names. Sorts both script lists for the report.
-    fn decline(&mut self, declined: Vec<SkippedScript>) -> BTreeSet<String> {
+    fn decline(&mut self, declined: Vec<ScriptNote>) -> BTreeSet<String> {
         self.rules
             .retain(|r| declined.iter().all(|d| d.rule != r.name()));
         let names = declined.iter().map(|d| d.rule.clone()).collect();
@@ -614,7 +613,7 @@ fn load_scripts(request: &AnalyzeRequest<'_>, config: &Config) -> Result<Scripte
 pub(crate) fn declined_patterns<'a>(
     languages: impl IntoIterator<Item = &'a CompiledLanguage>,
     registry: &PredicateRegistry,
-) -> Vec<SkippedScript> {
+) -> Vec<ScriptNote> {
     let mut by_rule: BTreeMap<&str, &str> = BTreeMap::new();
     let queries = languages.into_iter().flat_map(CompiledLanguage::patterns);
     for (rule, predicate) in queries.flat_map(PatternQuery::declined_rules) {
@@ -624,14 +623,14 @@ pub(crate) fn declined_patterns<'a>(
         .into_iter()
         .filter_map(|(rule, predicate)| {
             let declined = registry.declined().get(predicate)?;
-            Some(SkippedScript {
+            Some(ScriptNote {
                 rule: rule.to_owned(),
                 script: declined.script.clone(),
                 reason: format!(
                     "its query calls `#{predicate}`, which did not run: {}",
                     declined.reason
                 ),
-                kind: Skipped,
+                kind: ScriptNoteKind::Skipped,
             })
         })
         .collect()
@@ -733,15 +732,12 @@ impl PreparedScan {
         files: &[FileDigest],
     ) -> Result<LibraryIndices, AnalyzeError> {
         let profiles = resolve_profiles(&self.config, grammars)?;
-        let languages: BTreeSet<&str> = files.iter().map(FileDigest::language).collect();
+        let scanned = ScannedCorpus {
+            paths: &self.paths,
+            languages: files.iter().map(FileDigest::language).collect(),
+        };
         info_span!("reference_indices").in_scope(|| {
-            reference_indices(
-                &self.config,
-                &self.paths,
-                &languages,
-                &profiles,
-                &request.reference_cache,
-            )
+            reference_indices(&self.config, &scanned, &profiles, &request.reference_cache)
         })
     }
 }
@@ -821,7 +817,9 @@ fn corpus_findings(
 ) -> Result<Vec<Finding>, AnalyzeError> {
     let mut findings = Vec::new();
     for (name, pass) in CORPUS_PASSES {
-        let found = info_span!("pass", phase = name).in_scope(|| pass.run(cx));
+        let on = !OPT_IN_RELATIONAL.contains(&name) || cx.config.rule_enabled(name, false);
+        let found = info_span!("pass", phase = name)
+            .in_scope(|| if on { pass.run(cx) } else { Vec::new() });
         findings.extend(scope_clusters(found, scope));
     }
     for pass in scripted_passes {

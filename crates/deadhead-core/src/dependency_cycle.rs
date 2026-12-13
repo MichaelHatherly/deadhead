@@ -33,15 +33,11 @@ pub struct DependencyCycle;
 
 impl CorpusPass for DependencyCycle {
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        let reading = cx.reading(
+        cx.rank(
             cx.config.relational().dependency_cycle,
             MIN_CYCLE_COMPONENTS,
-        );
-        cx.keep_withheld(cluster_dependency_cycles(
-            cx.files,
-            cx.file_graph(),
-            &reading,
-        ))
+            cluster_dependency_cycles,
+        )
     }
 }
 
@@ -60,11 +56,8 @@ impl CorpusPass for DependencyCycle {
 ///
 /// A directive at any location accepts the finding. The cycle is one structure, and which
 /// members the locations name moves with edits elsewhere in it, so no one site is stable.
-pub fn cluster_dependency_cycles(
-    files: &[FileDigest],
-    fg: &FileGraph,
-    reading: &Reading,
-) -> Ranked {
+pub fn cluster_dependency_cycles(cx: &CorpusCx<'_>, reading: &Reading) -> Ranked {
+    let (files, fg) = (cx.files, cx.file_graph());
     let paths = file_paths(files);
     // Every tie-break below reads files in path order, never the order the corpus walk found
     // them in, so the proposed cuts depend on the paths alone.

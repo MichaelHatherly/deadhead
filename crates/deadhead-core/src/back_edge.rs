@@ -39,10 +39,12 @@ pub const MIN_BACK_EDGE_PAIRS: usize = 5;
 pub struct BackEdge;
 
 impl CorpusPass for BackEdge {
-    // deadhead-ignore: duplicate, near_duplicate -- CorpusPass wiring: each pass reads its own band and graph into its cluster function
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        let reading = cx.reading(cx.config.relational().back_edge, MIN_BACK_EDGE_PAIRS);
-        cx.keep_withheld(cluster_back_edge(cx, &reading, BACK_EDGE_MIN_MAJOR))
+        cx.rank(
+            cx.config.relational().back_edge,
+            MIN_BACK_EDGE_PAIRS,
+            |cx, reading| cluster_back_edge(cx, reading, BACK_EDGE_MIN_MAJOR),
+        )
     }
 }
 

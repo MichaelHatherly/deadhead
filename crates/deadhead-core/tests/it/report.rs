@@ -3,8 +3,7 @@ use crate::support::scripts;
 use std::path::PathBuf;
 
 use deadhead_core::{
-    Band, Finding, FindingKind, Findings, Location, OptedInScript, SkipReason, SkippedFile,
-    SkippedScript,
+    Band, Finding, FindingKind, Findings, Location, ScriptNote, SkipReason, SkippedFile,
 };
 use serde_json::json;
 
@@ -21,7 +20,7 @@ fn scalar(file: &str, line: usize, metric: &str, value: i64) -> Finding {
     }
 }
 
-fn opted_in(rule: &str) -> OptedInScript {
+fn opted_in(rule: &str) -> ScriptNote {
     scripts::opted_in(
         rule,
         &format!("/repo/lint/{rule}.lua"),
@@ -29,7 +28,7 @@ fn opted_in(rule: &str) -> OptedInScript {
     )
 }
 
-fn skipped(rule: &str) -> SkippedScript {
+fn skipped(rule: &str) -> ScriptNote {
     scripts::skipped(rule, &format!("/repo/lint/{rule}.lua"), "not trusted")
 }
 

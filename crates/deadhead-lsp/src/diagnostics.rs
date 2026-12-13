@@ -292,7 +292,7 @@ pub fn line_range(text: Option<&str>, line: usize) -> Range {
 #[cfg(test)]
 mod tests {
     use deadhead_core::{
-        EmptyLibrary, FindingKind, IgnoredConfig, Skipped, SkippedScript, UnknownMetric,
+        EmptyLibrary, FindingKind, IgnoredConfig, ScriptNote, ScriptNoteKind, UnknownMetric,
     };
 
     use super::*;
@@ -305,7 +305,6 @@ mod tests {
         }
     }
 
-    // deadhead-ignore: near_duplicate -- test fixtures of two modules; they differ in percentile on purpose
     fn finding(metric: &str, absolute: Band, locations: Vec<Location>) -> Finding {
         Finding {
             metric: metric.to_owned(),
@@ -811,11 +810,11 @@ mod tests {
         let text = "[bands]\n\n[scripts.todo]\npath = \".deadhead/todo.lua\"\n";
         let read = |p: &Path| (p == config).then(|| text.to_owned());
         let warnings = [
-            AnalyzeWarning::SkippedScript(SkippedScript {
+            AnalyzeWarning::SkippedScript(ScriptNote {
                 rule: "todo".to_owned(),
                 script: PathBuf::from("/w/.deadhead/todo.lua"),
                 reason: "not trusted; run `deadhead trust /w` once you have read it".to_owned(),
-                kind: Skipped,
+                kind: ScriptNoteKind::Skipped,
             }),
             AnalyzeWarning::UnknownMetric(UnknownMetric {
                 file: A.to_owned(),

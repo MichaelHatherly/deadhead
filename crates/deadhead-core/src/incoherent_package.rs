@@ -31,29 +31,17 @@ pub struct IncoherentPackage;
 
 impl CorpusPass for IncoherentPackage {
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        if !cx
-            .config
-            .rule_enabled(relational::INCOHERENT_PACKAGE, false)
-        {
-            return Vec::new();
-        }
-        let reading = cx.reading(
+        cx.rank(
             cx.config.relational().incoherent_package,
             MIN_INCOHERENT_DIRS,
-        );
-        let part = Partition {
-            files: cx.files,
-            tests: cx.test_files(),
-            graph: cx.unit_graph(),
-            comm: cx.communities(),
-        };
-        cx.keep_withheld(cluster_incoherent_packages(&part, &reading))
+            cluster_incoherent_packages,
+        )
     }
 }
 
 /// Directories whose units mostly belong to communities anchored in other directories,
-/// reported as `:incoherent_package`. `part.comm` is the community of each node over its
-/// cross-file reading; each community is anchored in the directory holding most of its
+/// reported as `:incoherent_package`. Each unit's community is read over
+/// [`CorpusCx::communities`]; each community is anchored in the directory holding most of its
 /// units. The score is the percentage of a directory's units whose community is anchored
 /// elsewhere, against `reading.band` and the percentile over the directories scoring above
 /// zero, read once `reading.min_files` directories are scored.
@@ -62,11 +50,12 @@ impl CorpusPass for IncoherentPackage {
 /// it with the unit anchoring that community, the pairs in path then line order of their
 /// source units. A directory below [`MIN_INCOHERENT_UNITS`] units is not scored, and one
 /// whose units all stay home stays out of the percentile population. A unit in a file
-/// `part.tests` marks still anchors a community but counts toward no directory's score.
-pub fn cluster_incoherent_packages(part: &Partition<'_>, reading: &Reading) -> Ranked {
+/// test file still anchors a community but counts toward no directory's score.
+pub fn cluster_incoherent_packages(cx: &CorpusCx<'_>, reading: &Reading) -> Ranked {
+    let part = Partition::new(cx, cx.communities());
     let paths = file_paths(part.files);
     let layout = Layout {
-        part: *part,
+        part,
         paths: &paths,
         plurality: community_plurality(part.graph, part.comm, |u| {
             posix_dirname(paths[u.file].as_str())

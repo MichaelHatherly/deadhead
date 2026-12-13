@@ -1,7 +1,5 @@
 //! Throwaway repositories built with libgit2, so the suite runs where no `git` is installed.
 
-#![allow(dead_code, reason = "each test binary uses a different part")]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 

@@ -143,7 +143,7 @@ pub use incoherent_package::{
 pub use libraries::{
     CROSS_BANDS, DEFAULT_LIBRARY_GATE_COVERAGE, DEFAULT_LIBRARY_THRESHOLD, EmptyLibrary,
     IndexOptions, LIBRARY_EVIDENCE_MAX, Library, LibraryDuplicates, LibraryError, LibraryGrain,
-    LibraryIndices, LibraryNearDuplicates, LibraryScan, RefAnchor, ReferenceIndex,
+    LibraryIndices, LibraryNearDuplicates, RefAnchor, ReferenceIndex, ScannedCorpus,
     cluster_library_duplicates, cluster_library_near_duplicates, reference_index,
     reference_indices,
 };
@@ -168,8 +168,8 @@ pub use metrics::{
 };
 pub use naturalness::{
     CACHE_LAMBDA, LAPLACE_ALPHA, MIN_CORPUS_TOKENS, MIN_UNIT_TOKENS, NGramModel, NaturalnessCache,
-    TokenTable, Unnatural, UnnaturalReading, cluster_unnatural, cluster_unnatural_with,
-    interpolated_cross_entropy, token_stream,
+    TokenTable, Unnatural, UnnaturalReading, cluster_unnatural, interpolated_cross_entropy,
+    token_stream,
 };
 pub use pattern_tests::{FailureKind, PatternTestFailure, PatternTests, check_patterns};
 pub use patterns::{
@@ -178,7 +178,7 @@ pub use patterns::{
     compile_pattern_query, index_patterns, pattern_count, pattern_dirs, unmatched_patterns,
 };
 pub use placement::{
-    MIN_MISPLACED_FILES, MIN_MISPLACED_REFS, Misplaced, Partition, Reading, cluster_misplaced,
+    MIN_MISPLACED_FILES, MIN_MISPLACED_REFS, Misplaced, Reading, cluster_misplaced,
 };
 pub use predicates::{
     Declined, FileRun, MatchTest, NATIVE_PREDICATES, Predicate, PredicateArg, PredicateCx,
@@ -217,10 +217,9 @@ pub use scoring::{
     Ranked, Scored, directory_findings, fires, rank_floor, scored_findings, two_scores,
 };
 pub use scripts::{
-    Hosted, MIN_PASS_READINGS, OptedIn, OptedInScript, PassReading, PassSite, ScriptHost,
-    ScriptNote, ScriptPass, ScriptPasses, ScriptPredicates, ScriptRules, ScriptSpec, ScriptStage,
-    ScriptedPass, Skipped, SkippedScript, pass_names, script_passes, script_predicates,
-    script_rules,
+    Hosted, MIN_PASS_READINGS, PassReading, PassSite, ScriptHost, ScriptNote, ScriptNoteKind,
+    ScriptPass, ScriptPasses, ScriptPredicates, ScriptRules, ScriptSpec, ScriptStage, ScriptedPass,
+    pass_names, script_passes, script_predicates, script_rules,
 };
 pub use split_audience::{
     AUDIENCE_CONSUMERS_MAX, FileAudience, MIN_AUDIENCE_DEFS, MIN_AUDIENCE_FILES,

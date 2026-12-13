@@ -96,7 +96,6 @@ impl Baseline {
     }
 
     /// The sorted samples for `(language, metric)`.
-    // deadhead-ignore: duplicate -- two-level map lookups over unrelated types coincide in shape
     pub fn samples(&self, language: &str, metric: &str) -> Option<&[usize]> {
         self.samples.get(language)?.get(metric).map(Vec::as_slice)
     }

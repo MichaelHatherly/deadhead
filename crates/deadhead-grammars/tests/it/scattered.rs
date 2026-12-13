@@ -2,37 +2,15 @@
 
 use crate::support::digests;
 use crate::support::findings::assert_none;
+use crate::support::passes::{pass_findings, reading};
 
-use deadhead_core::{
-    Band, Finding, FindingKind, IgnoreSet, MIN_SCATTERED_FILES, Partition, Reading,
-    build_corpus_graph, cluster_scattered, communities, corpus_symbols, resolve_linkage,
-    test_files,
-};
+use deadhead_core::{Band, Finding, FindingKind, MIN_SCATTERED_FILES, cluster_scattered};
 use deadhead_lua::LuaHost;
 use digests::digest;
 
 fn scattered(spec: &[(&str, &str, &str)]) -> Vec<Finding> {
-    let files = digest(spec);
-    let table = corpus_symbols(&files);
-    let graph = build_corpus_graph(&files, &table, &resolve_linkage(&files, &table));
-    let reading = Reading {
-        band: (2, 3),
-        cut: 0.95,
-        min_files: MIN_SCATTERED_FILES,
-    };
-    let comm = communities(&graph.adjacency(true));
-    let tests = test_files(
-        files.iter().map(|f| (f.language(), f.path())),
-        &[],
-        &IgnoreSet::default(),
-    );
-    let part = Partition {
-        files: &files,
-        tests: &tests,
-        graph: &graph,
-        comm: &comm,
-    };
-    cluster_scattered(&part, &reading).findings
+    let reading = reading((2, 3), MIN_SCATTERED_FILES);
+    pass_findings(&digest(spec), &reading, cluster_scattered)
 }
 
 const MOD: (&str, &str, &str) = (

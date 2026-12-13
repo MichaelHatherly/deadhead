@@ -13,8 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::community::communities;
 use crate::corpus_cx::{CorpusCx, CorpusPass};
-use crate::corpus_graph::Adjacency;
-use crate::digest::FileDigest;
+use crate::corpus_graph::{Adjacency, fold_edges};
 use crate::file_graph::FileGraph;
 use crate::linkage::posix_dirname;
 use crate::placement::{Reading, file_paths};
@@ -136,17 +135,12 @@ impl DirectoryReading {
 pub struct DivisiblePackage;
 
 impl CorpusPass for DivisiblePackage {
-    // deadhead-ignore: duplicate -- CorpusPass wiring for the opt-in passes, each with its own band and graph
     fn run(&self, cx: &CorpusCx<'_>) -> Vec<Finding> {
-        if !cx.config.rule_enabled(relational::DIVISIBLE_PACKAGE, false) {
-            return Vec::new();
-        }
-        let reading = cx.reading(cx.config.relational().divisible_package, MIN_DIVISIBLE_DIRS);
-        cx.keep_withheld(cluster_divisible_packages(
-            cx.files,
-            cx.file_graph(),
-            &reading,
-        ))
+        cx.rank(
+            cx.config.relational().divisible_package,
+            MIN_DIVISIBLE_DIRS,
+            cluster_divisible_packages,
+        )
     }
 }
 
@@ -191,22 +185,17 @@ pub fn child_graph(paths: &[String], fg: &FileGraph, dir: &str) -> ChildGraph {
     for nodes in &mut files {
         nodes.sort_by(|&a, &b| paths[a].cmp(&paths[b]));
     }
-    let mut adj: Adjacency = vec![BTreeMap::new(); names.len()];
-    for (&(src, dst), edge) in &fg.edges {
-        let (Some(a), Some(b)) = (slot[src], slot[dst]) else {
-            continue;
-        };
-        if a == b {
-            continue;
-        }
+    let between = fg.edges.iter().filter_map(|(&(src, dst), edge)| {
+        let (a, b) = (slot[src]?, slot[dst]?);
         #[allow(
             clippy::cast_precision_loss,
             reason = "a reference count is far below 2^52"
         )]
         let w = edge.weight as f64;
-        *adj[a].entry(b).or_insert(0.0) += w;
-        *adj[b].entry(a).or_insert(0.0) += w;
-    }
+        (a != b).then_some(((a, b), w))
+    });
+    let mut adj: Adjacency = vec![BTreeMap::new(); names.len()];
+    fold_edges(&mut adj, between);
     ChildGraph { names, files, adj }
 }
 
@@ -374,11 +363,8 @@ fn corpus_directories(paths: &[String]) -> BTreeSet<&str> {
 /// when its ratio reaches the band's warn edge, so a directory firing on the percentile
 /// alone carries the directory and no proposal. Each site is a file at its first unit,
 /// carrying no unit name.
-pub fn cluster_divisible_packages(
-    files: &[FileDigest],
-    fg: &FileGraph,
-    reading: &Reading,
-) -> Ranked {
+pub fn cluster_divisible_packages(cx: &CorpusCx<'_>, reading: &Reading) -> Ranked {
+    let (files, fg) = (cx.files, cx.file_graph());
     let paths = file_paths(files);
     let mut scored = Vec::new();
     for dir in corpus_directories(&paths) {

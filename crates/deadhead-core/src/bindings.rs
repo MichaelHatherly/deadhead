@@ -206,7 +206,6 @@ pub struct ScopesQuery {
 }
 
 impl ScopesQuery {
-    // deadhead-ignore: duplicate -- both query types build through compile_roles; the forwarders differ only in role type
     pub fn new(language: &Language, source: &str) -> Result<Self, QueryIndexError> {
         let (query, roles, predicates) = compile_roles(language, source, Role::from_capture)?;
         Ok(Self {
@@ -245,7 +244,6 @@ impl ScopeEntry {
     }
 
     /// The definition of `name` introduced directly in this scope, the first one wins.
-    // deadhead-ignore: near_duplicate -- one-line accessor; a Rust signature alone clears the clone floor
     pub fn definition(&self, name: &str) -> Option<NodeId> {
         Some(self.defs.get(name)?.first()?.1)
     }

@@ -2,14 +2,15 @@
 
 use crate::support::digests;
 use crate::support::findings::{only, scanned, unit_lines};
+use crate::support::passes::{pass_findings, reading};
 
 use std::fmt::Write as _;
 use std::path::Path;
 
 use deadhead_core::{
     Band, CompiledLanguage, Config, ConfigChoice, ConfigSources, FileDigest, Finding, FindingKind,
-    GrammarSource, LanguageProfile, MIN_DISTANT_DEFINITION_DEFS, Reading, ScanRules,
-    cluster_distant_definition, corpus_symbols, digest_file,
+    GrammarSource, LanguageProfile, MIN_DISTANT_DEFINITION_DEFS, ScanRules,
+    cluster_distant_definition, digest_file,
 };
 use deadhead_grammars::Registry;
 use deadhead_testkit::write;
@@ -17,12 +18,8 @@ use digests::digest;
 use tempfile::TempDir;
 
 fn distant_in(files: &[FileDigest], band: (usize, usize)) -> Vec<Finding> {
-    let reading = Reading {
-        band,
-        cut: 0.95,
-        min_files: MIN_DISTANT_DEFINITION_DEFS,
-    };
-    cluster_distant_definition(files, &corpus_symbols(files), &reading).findings
+    let reading = reading(band, MIN_DISTANT_DEFINITION_DEFS);
+    pass_findings(files, &reading, cluster_distant_definition)
 }
 
 fn distant(src: &str, band: (usize, usize)) -> Vec<Finding> {

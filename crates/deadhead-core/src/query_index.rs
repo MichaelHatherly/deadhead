@@ -156,6 +156,8 @@ concept_names! {
     Declaration => "declaration",
     // A declaration binding a name to a value, such as `const SHAPE = {...}`.
     Binder => "binder",
+    // A write to a variable or place, including a compound or increment form.
+    Assignment => "assignment",
 }
 
 const FUNCTION_CAPTURE: &str = "function";

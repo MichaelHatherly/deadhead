@@ -5,10 +5,12 @@
 use crate::support::digests;
 use crate::support::findings::unit_lines;
 
+use std::path::Path;
+
 use deadhead_core::{
-    Band, COHESION_UBIQUITY, CohesionFloor, Config, Finding, FindingKind, IgnoreSet,
-    MIN_COHESION_FILES, Reading, build_corpus_graph_within, cluster_low_cohesion, corpus_symbols,
-    resolve_linkage, test_files,
+    Band, CohesionFloor, Config, CorpusCx, Finding, FindingKind, MIN_COHESION_FILES, Ranked,
+    Reading, build_corpus_graph_within, cluster_low_cohesion, components, corpus_symbols,
+    resolve_linkage,
 };
 use digests::digest;
 
@@ -18,47 +20,48 @@ const NO_FLOOR: CohesionFloor = CohesionFloor {
     min_lines: 0,
 };
 
-/// `:low_cohesion` over the `(language, path, source)` `file` under `band` and `floor`, its
-/// graph's within-file links dropping any binding more than `ubiquity` of the file's units
-/// reference.
+/// A config whose `[low_cohesion]` floor is `floor`.
+fn floored(floor: &CohesionFloor) -> Config {
+    let toml = format!(
+        "[low_cohesion]\nmin_units = {}\nmin_lines = {}\n",
+        floor.min_units, floor.min_lines
+    );
+    Config::from_toml(&toml, Path::new("c.toml"))
+        .unwrap()
+        .config
+}
+
+/// The `(2, 3)` band, read once [`MIN_COHESION_FILES`] files are scored.
+const READING: Reading = Reading {
+    band: (2, 3),
+    cut: 0.95,
+    min_files: MIN_COHESION_FILES,
+};
+
+/// `:low_cohesion` over the `(language, path, source)` `files` under `band` and `floor`.
+fn low_cohesion_ranked(
+    files: &[(&str, &str, &str)],
+    band: (usize, usize),
+    floor: &CohesionFloor,
+) -> Ranked {
+    let files = digest(files);
+    let config = floored(floor);
+    let reading = Reading { band, ..READING };
+    cluster_low_cohesion(&CorpusCx::new(&files, &config, &[]), &reading)
+}
+
+/// `:low_cohesion` over the `(language, path, source)` `file` under `band` and `floor`.
 fn low_cohesion_with(
     file: (&str, &str, &str),
-    ubiquity: f64,
     band: (usize, usize),
     floor: &CohesionFloor,
 ) -> Vec<Finding> {
-    let files = digest(&[file]);
-    let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
-    let graph = build_corpus_graph_within(&files, &table, &linkage, ubiquity);
-    let reading = Reading {
-        band,
-        cut: 0.95,
-        min_files: MIN_COHESION_FILES,
-    };
-    let tests = test_files(
-        files.iter().map(|f| (f.language(), f.path())),
-        &[],
-        &IgnoreSet::default(),
-    );
-    cluster_low_cohesion(
-        &files,
-        &tests,
-        &graph,
-        &graph.adjacency(true),
-        &reading,
-        floor,
-    )
-    .findings
+    low_cohesion_ranked(&[file], band, floor).findings
 }
 
 /// `:low_cohesion` over one file under the band `(2, 3)` and no size floor.
-fn low_cohesion_at(lang: &str, path: &str, src: &str, ubiquity: f64) -> Vec<Finding> {
-    low_cohesion_with((lang, path, src), ubiquity, (2, 3), &NO_FLOOR)
-}
-
 fn low_cohesion(lang: &str, path: &str, src: &str) -> Vec<Finding> {
-    low_cohesion_at(lang, path, src, COHESION_UBIQUITY)
+    low_cohesion_with((lang, path, src), (2, 3), &NO_FLOOR)
 }
 
 /// Whether a one-file Julia corpus holds a single concern.
@@ -95,32 +98,12 @@ fn low_cohesion_never_scores_a_test_file() {
 #[test]
 fn low_cohesion_ranks_a_source_file_without_test_files() {
     let split = "ha(x) = x + 1\na1(p) = ha(p)\nhb(y) = y * 2\nb1(q) = hb(q)\n";
-    let files = digest(&[
+    let files = [
         ("julia", "src/a.jl", split),
         ("julia", "test/b.jl", split),
         ("julia", "test/c.jl", split),
-    ]);
-    let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
-    let graph = build_corpus_graph_within(&files, &table, &linkage, COHESION_UBIQUITY);
-    let tests = test_files(
-        files.iter().map(|f| (f.language(), f.path())),
-        &[],
-        &IgnoreSet::default(),
-    );
-    let reading = Reading {
-        band: (2, 3),
-        cut: 0.95,
-        min_files: MIN_COHESION_FILES,
-    };
-    let ranked = cluster_low_cohesion(
-        &files,
-        &tests,
-        &graph,
-        &graph.adjacency(true),
-        &reading,
-        &NO_FLOOR,
-    );
+    ];
+    let ranked = low_cohesion_ranked(&files, (2, 3), &NO_FLOOR);
     assert_eq!(ranked.findings.len(), 1);
     assert_eq!(ranked.withheld.map(|w| w.readings), Some(1));
 }
@@ -133,18 +116,24 @@ fn low_cohesion_passes_a_cohesive_file() {
     ));
 }
 
+/// The independent concerns of the one Julia file `src`, its within-file links dropping any
+/// binding more than `ubiquity` of its units reference: the count `:low_cohesion` scores.
+fn concerns_at(src: &str, ubiquity: f64) -> usize {
+    let files = digest(&[("julia", "c.jl", src)]);
+    let table = corpus_symbols(&files);
+    let linkage = resolve_linkage(&files, &table);
+    let graph = build_corpus_graph_within(&files, &table, &linkage, ubiquity);
+    let nodes: Vec<usize> = (0..graph.units.len()).collect();
+    components(&graph.adjacency(true), &nodes).len()
+}
+
 // Two concerns, but every function also reads `FOO`. Keeping that edge folds them into one
 // component; dropping `FOO` as cross-cutting restores the two concerns.
 #[test]
 fn low_cohesion_ubiquity_drop_separates_concerns_sharing_a_utility() {
     let src = "const FOO = 1\nha(x) = x + FOO\na1(p) = ha(p) + FOO\nhb(y) = y + FOO\nb1(q) = hb(q) + FOO\n";
-    assert_eq!(
-        low_cohesion_at("julia", "c.jl", src, 1.0),
-        [] as [deadhead_core::Finding; 0]
-    );
-    let dropped = low_cohesion_at("julia", "c.jl", src, 0.5);
-    assert_eq!(dropped.len(), 1);
-    assert_eq!(dropped[0].value, Some(2));
+    assert_eq!(concerns_at(src, 1.0), 1);
+    assert_eq!(concerns_at(src, 0.5), 2);
 }
 
 #[test]
@@ -197,7 +186,6 @@ fn low_cohesion_by_default(path: &str, src: &str) -> Vec<Finding> {
     let config = Config::default();
     low_cohesion_with(
         ("typescript", path, src),
-        COHESION_UBIQUITY,
         config.relational().low_cohesion,
         config.cohesion_floor(),
     )
@@ -212,12 +200,7 @@ fn low_cohesion_skips_a_small_helper_file() {
         [] as [deadhead_core::Finding; 0]
     );
     // The floor is all that withholds it: without one it reads four groups.
-    let unfloored = low_cohesion_with(
-        ("typescript", "src/util.ts", UTIL_TS),
-        COHESION_UBIQUITY,
-        (4, 6),
-        &NO_FLOOR,
-    );
+    let unfloored = low_cohesion_with(("typescript", "src/util.ts", UTIL_TS), (4, 6), &NO_FLOOR);
     assert_eq!(unfloored.len(), 1);
     assert_eq!(unfloored[0].value, Some(4));
 }
@@ -271,7 +254,7 @@ fn low_cohesion_floor_reads_units_and_lines_apart() {
         min_units: 6,
         min_lines: 0,
     };
-    let at = |floor: &CohesionFloor| low_cohesion_with(("julia", "c.jl", bag), 1.0, (2, 3), floor);
+    let at = |floor: &CohesionFloor| low_cohesion_with(("julia", "c.jl", bag), (2, 3), floor);
     assert_eq!(at(&units_only).len(), 1);
     assert_eq!(at(&lines_only), [] as [deadhead_core::Finding; 0]);
     assert_eq!(at(&five_units), [] as [deadhead_core::Finding; 0]);

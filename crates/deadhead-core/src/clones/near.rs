@@ -162,16 +162,17 @@ pub struct CloneUnit<'a> {
     pub size: usize,
 }
 
-/// The size floor for a unit to compare: a run clears the function floor when any of its
-/// nodes carries control flow, and twice it otherwise. A callable is held to [`unit_floor`],
-/// so a control-free one clears twice the floor on its body.
-fn run_floor(view: &FileView<'_>, unit: &Unit, min_size: usize) -> usize {
+/// The size floor for a unit to compare, or `None` if it never compares: a run clears the
+/// function floor when any of its nodes carries control flow, and twice it otherwise. A
+/// callable is held to [`unit_floor`], so a control-free one clears twice the floor on its
+/// body, and one of a lone statement never compares.
+fn run_floor(view: &FileView<'_>, unit: &Unit, min_size: usize) -> Option<usize> {
     if view.is_callable(unit) {
         unit_floor(view, unit.node(), min_size)
     } else if unit.nodes().iter().any(|&n| has_control(view, n)) {
-        min_size
+        Some(min_size)
     } else {
-        2 * min_size
+        Some(2 * min_size)
     }
 }
 
@@ -211,7 +212,7 @@ fn file_clone_units<'a>(f: &'a FileDigest, min_size: usize, metric: &str) -> Vec
     let mut out = Vec::new();
     for unit in view.units() {
         let nodes = unit_subtrees(&view, unit);
-        if nodes.len() < run_floor(&view, unit, min_size) {
+        if run_floor(&view, unit, min_size).is_none_or(|floor| nodes.len() < floor) {
             continue;
         }
         let sequence: Vec<u64> = nodes.iter().map(|&n| f.subtrees().hash(n)).collect();
