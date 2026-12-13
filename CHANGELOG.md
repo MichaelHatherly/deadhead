@@ -68,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `unreferenced` no longer reports a JUnit factory that a `@MethodSource` string names.
 - `unreferenced` no longer reports a C or C++ function or type named in a macro body, which
   deadhead now reads as references.
+- `unreferenced` no longer reports a Ruby method that a subclass or a class mixing in its
+  module calls from another file.
 - A Julia `include(joinpath(@__DIR__, "a", "b.jl"))` now joins the included file, so its
   helpers no longer report as `unreferenced`.
 - Two Julia scripts that include one shared file no longer see each other's definitions, so a

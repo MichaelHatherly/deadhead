@@ -1792,6 +1792,23 @@ statics reached through `POST` and `BENCHMARK_IMPL`, and seven more such as
 1234, a `VK_CASE` macro inside `get_vt100_fn_key` reading its `shift` and `ctrl`. `back_edge`
 38 to 41: the field macros of `include/uv/unix.h`, `win.h` and `freertos.h` name
 `struct uv__queue` from `include/uv.h`.
+
+## A Ruby class reaches its ancestors' methods across files
+
+Dendro.jl makes only a Ruby file's top-level names visible across a `require_relative`, so a
+method inside a class never reaches another file, and a subclass calling its base's private
+helper bare leaves the helper `unreferenced`. The port lets a file see the methods of every
+class and module its own classes extend, `include`, `prepend` or `extend`, then theirs in turn,
+each matched by name across the files the `require_relative` component joins. Visibility is
+per file, so a class in the same file as a subclass sees the base's methods too.
+
+Over the twelve snapshot corpora only puma moves. `unreferenced` 36 to 3: 30 private helpers of
+`TestIntegration` called from its subclasses, the `TmpPath` mixin's `tmp_path`, and two
+`Runner` methods its `Cluster` and `Single` subclasses call. `back_edge` 0 to 1, from
+`TestIntegration` in `test/helpers/` to its base `PumaTest` in `test/`. `misplaced` 0 to 1 for a
+`Client` method reading the `ClientEnv` mixin, and `scattered` 2 to 4 and `divisible_package`
+0 to 1 reshuffle with the graph.
+
 ## A Rust module file groups with its submodules' directory
 
 Dendro.jl contracts the file graph by each file's own directory, so a Rust `src/shapes.rs`

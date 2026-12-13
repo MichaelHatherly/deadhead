@@ -598,6 +598,26 @@ fn unreferenced_roots_a_ruby_method_its_base_class_plausibly_calls() {
     assert_unreferenced("ruby", "v.rb", src, &["dead"]);
 }
 
+// A subclass or a class mixing a module in calls the ancestor's methods bare from another
+// file, along the whole chain of bases. A file holding no descendant does not reach them.
+#[test]
+fn unreferenced_reads_a_ruby_call_into_an_ancestor_in_another_file() {
+    let base = "class Base\n  private\n  def helper\n  end\n  def deep\n  end\n  def only_base\n  end\n  def unused\n  end\nend\nmodule Paths\n  private\n  def tmp_path\n  end\nend\n";
+    let mid = "require_relative 'base'\nclass Mid < Base\n  def run\n    helper\n  end\nend\n";
+    let leaf = "require_relative 'mid'\nrequire_relative 'base'\nclass Leaf < Mid\n  include Paths\n  def run\n    deep\n    tmp_path\n  end\nend\n";
+    let other = "require_relative 'base'\nclass Other\n  def run\n    only_base\n  end\nend\n";
+    assert_sites_in(
+        "ruby",
+        &[
+            ("base.rb", base),
+            ("mid.rb", mid),
+            ("leaf.rb", leaf),
+            ("other.rb", other),
+        ],
+        &[("base.rb", "only_base"), ("base.rb", "unused")],
+    );
+}
+
 // A Python, C++, TypeScript, or JavaScript class body is no namespace, so its methods are
 // never judged. A Java or PHP private method cannot override, so it is judged.
 #[test]
