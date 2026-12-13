@@ -141,7 +141,7 @@
 [(preproc_if) (preproc_ifdef) (preproc_elif) (preproc_elifdef) (preproc_else)] @conditional_block
 
 ; A string's literal text, which a clone reads as part of the one literal node.
-[(string_content) (escape_sequence) (character)] @literal_text
+[(string_content) (escape_sequence) (character) (raw_string_content) (raw_string_delimiter)] @literal_text
 
 ; A write to a variable or place, which changes state rather than yielding a value.
 [(assignment_expression) (update_expression)] @assignment

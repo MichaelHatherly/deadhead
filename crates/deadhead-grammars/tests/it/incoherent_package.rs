@@ -2,7 +2,7 @@
 //! the determinism item lives with the others in `parallel.rs`.
 
 use crate::support::digests;
-use crate::support::findings::scanned;
+use crate::support::findings::{assert_none, scanned};
 use crate::support::passes::{pass_findings, reading};
 
 use std::fmt::Write as _;
@@ -149,14 +149,11 @@ fn incoherent_package_runs_only_when_the_config_enables_it() {
     }
     write(&root.join("mod.jl"), &includes);
 
-    assert_eq!(
-        scanned(
-            &root,
-            ConfigChoice::Given(Config::default()),
-            "incoherent_package"
-        ),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&scanned(
+        &root,
+        ConfigChoice::Given(Config::default()),
+        "incoherent_package",
+    ));
 
     let toml = dir.path().join("on.toml");
     write(&toml, "[rules]\nincoherent_package = true\n");

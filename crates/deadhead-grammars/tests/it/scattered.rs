@@ -1,7 +1,7 @@
 //! `:scattered` over inline corpora. Ports Dendro.jl's `test/scattered.jl`.
 
 use crate::support::digests;
-use crate::support::findings::assert_none;
+use crate::support::findings::{assert_none, only, with_metric};
 use crate::support::passes::{pass_findings, reading};
 
 use deadhead_core::{Band, Finding, FindingKind, MIN_SCATTERED_FILES, cluster_scattered};
@@ -126,12 +126,10 @@ fn a_location_carries_no_label_unless_a_finding_gives_it_one() {
     let found = deadhead_core::analyze(&req, &deadhead_grammars::Registry::new())
         .unwrap()
         .findings;
-    let hit: Vec<_> = found
-        .iter()
-        .filter(|f| f.metric == "parameter_count")
-        .collect();
-    assert_eq!(hit.len(), 1);
-    assert_eq!(hit[0].locations[0].label, "");
+    assert_eq!(
+        only(with_metric(&found, "parameter_count")).locations[0].label,
+        ""
+    );
 }
 
 // A test file's units each pull toward the code they exercise, which is what a test file is

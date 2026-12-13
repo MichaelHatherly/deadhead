@@ -34,7 +34,7 @@ Flux.jl	cyclomatic	102
 Flux.jl	dependency_cycle	1
 Flux.jl	distant_definition	22
 Flux.jl	divisible_package	1
-Flux.jl	duplicate	55
+Flux.jl	duplicate	54
 Flux.jl	fan_out	103
 Flux.jl	function_length	71
 Flux.jl	hub	2

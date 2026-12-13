@@ -2,7 +2,7 @@
 //! `test/divisible_package.jl`.
 
 use crate::support::digests;
-use crate::support::findings::{at, only, scanned};
+use crate::support::findings::{assert_none, at, only, scanned};
 use crate::support::passes::{pass_findings, reading};
 
 use std::collections::BTreeMap;
@@ -214,7 +214,7 @@ fn divisible_package_stays_silent_on_an_entangled_directory() {
         cross: 4,
         ..sizes(&[8, 8, 8])
     };
-    assert_eq!(divisible(&spec), [] as [deadhead_core::Finding; 0]);
+    assert_none(&divisible(&spec));
     let (_, paths, fg) = corpus(&layout("pkg", &spec, "mod.jl"));
     let reading = read_divisible(&paths, &fg, "pkg").unwrap();
     let warn = f64::from(u32::try_from(default_band().0).unwrap());

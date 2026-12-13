@@ -2,7 +2,7 @@
 //! `test/clones.jl` and the duplicate items of `test/corpus.jl`, `test/config.jl` and
 //! `test/ignore.jl`.
 
-use crate::support::findings::{assert_none, only, with_metric};
+use crate::support::findings::{assert_none, assert_some, only, with_metric};
 use crate::support::libraries::pychain;
 use deadhead_lua::LuaHost;
 use std::fs;
@@ -185,10 +185,7 @@ fn analyze_ignores_lone_functions() {
         &dir.path().join("b.jl"),
         "function g(p, q)\n    while p > q\n        p -= 1\n    end\n    return p\nend\n",
     );
-    assert_eq!(
-        duplicates(&scan_small(&[dir.path()])),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&duplicates(&scan_small(&[dir.path()])));
 }
 
 // Each language has its own pair; the (language, hash) key keeps them from merging into
@@ -242,10 +239,7 @@ fn analyze_respects_deadhead_ignore_duplicate() {
             .iter()
             .any(|f| f.metric == "duplicate" && f.suppressed)
     );
-    assert_eq!(
-        duplicates(&found.active()),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&duplicates(&found.active()));
 }
 
 // Each copy is a separate edit, so a directive accepts only the sites present when it was
@@ -314,7 +308,7 @@ fn maximality_keeps_the_blocks_it_hides_as_covered() {
     };
     let analysis = analyze(&request(&[dir.path()], overrides), &Registry::new()).unwrap();
     assert_eq!(duplicates(&analysis.findings).len(), 1);
-    assert_ne!(analysis.covered, [] as [deadhead_core::Finding; 0]);
+    assert_some(&analysis.covered);
     for hidden in &analysis.covered {
         assert_eq!(hidden.metric, "duplicate");
         assert_eq!(units(hidden), ["f", "g"]);
@@ -489,12 +483,12 @@ fn config_sets_clone_detection_thresholds() {
         analyze(&req, &Registry::new()).unwrap().findings
     };
     write(&dir.path().join(".deadhead.toml"), "");
-    assert_ne!(duplicates(&configured()), [] as [deadhead_core::Finding; 0]);
+    assert_some(&duplicates(&configured()));
     write(
         &dir.path().join(".deadhead.toml"),
         "[clones]\nmin_size = 1000\n",
     );
-    assert_eq!(duplicates(&configured()), [] as [deadhead_core::Finding; 0]);
+    assert_none(&duplicates(&configured()));
 }
 
 // The duplicate exists only between the vendored file and the source file, so ignoring
@@ -504,19 +498,13 @@ fn ignore_removes_files_from_the_corpus_not_just_the_findings() {
     let dir = TempDir::new().unwrap();
     write(&dir.path().join("vendor/v.jl"), F);
     write(&dir.path().join("s.jl"), G);
-    assert_ne!(
-        duplicates(&scan_small(&[dir.path()])),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_some(&duplicates(&scan_small(&[dir.path()])));
     let ignoring = Overrides {
         min_size: Some(1),
         ignore: vec!["vendor/".to_owned()],
         ..Overrides::default()
     };
-    assert_eq!(
-        duplicates(&scan_with(&[dir.path()], ignoring)),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&duplicates(&scan_with(&[dir.path()], ignoring)));
 }
 
 /// The clone pass's own output over inline sources, ranked as `analyze` ranks it before
@@ -790,8 +778,8 @@ fn exact_clones_are_reported_as_duplicate_not_near_duplicate() {
     write(&dir.path().join("a.jl"), &chain("f", 5));
     write(&dir.path().join("b.jl"), &chain("g", 5));
     let found = scan(dir.path());
-    assert_ne!(duplicates(&found), [] as [deadhead_core::Finding; 0]);
-    assert_eq!(near_duplicates(&found), [] as [deadhead_core::Finding; 0]);
+    assert_some(&duplicates(&found));
+    assert_none(&near_duplicates(&found));
 }
 
 #[test]
@@ -802,10 +790,7 @@ fn analyze_does_not_cluster_dissimilar_functions() {
         &dir.path().join("b.jl"),
         "function g(x)\n    while x > 0\n        x -= 1\n        x *= 2\n        x += 3\n    end\n    return x\nend\n",
     );
-    assert_eq!(
-        near_duplicates(&scan(dir.path())),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&near_duplicates(&scan(dir.path())));
 }
 
 // 58 named nodes (band 5) and 65 (band 6) straddle the power-of-two boundary; the query
@@ -876,22 +861,13 @@ fn config_sets_near_miss_thresholds() {
         near_duplicates(&analyze(&req, &Registry::new()).unwrap().findings)
     };
     assert_eq!(configured("").len(), 1);
-    assert_eq!(
-        configured("[clones]\nthreshold = 0.95\n"),
-        [] as [deadhead_core::Finding; 0]
-    );
-    assert_eq!(
-        configured("[clones]\nradius_factor = 0.01\n"),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&configured("[clones]\nthreshold = 0.95\n"));
+    assert_none(&configured("[clones]\nradius_factor = 0.01\n"));
     let strict = Overrides {
         threshold: Some(0.95),
         ..Overrides::default()
     };
-    assert_eq!(
-        near_duplicates(&scan_with(&[dir.path()], strict)),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&near_duplicates(&scan_with(&[dir.path()], strict)));
 }
 
 #[test]
@@ -902,10 +878,7 @@ fn analyze_respects_deadhead_ignore_near_duplicate() {
     write(&dir.path().join("b.jl"), &accepted(chain("g", 12)));
     let found = scan(dir.path());
     assert!(near_duplicates(&found).iter().any(|f| f.suppressed));
-    assert_eq!(
-        near_duplicates(&found.active()),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&near_duplicates(&found.active()));
 
     write(&dir.path().join("b.jl"), &chain("g", 12));
     let found = scan(dir.path());
@@ -1121,16 +1094,135 @@ fn a_long_string_literal_does_not_grow_a_clone_past_the_floor() {
     );
 }
 
+/// `describe` in each grammar that tags a string's text, calling `emit` on `MSG` when `x`
+/// passes 10, by file extension.
+const DESCRIBES: [(&str, &str); 13] = [
+    ("rs", DESCRIBE_RS),
+    (
+        "py",
+        "def describe(x):\n    if x > 10:\n        emit(MSG, x)\n        return x - 10\n    emit(\"fine\", x)\n    return x\n",
+    ),
+    (
+        "js",
+        "function describe(x) {\n  if (x > 10) {\n    emit(MSG, x);\n    return x - 10;\n  }\n  emit(\"fine\", x);\n  return x;\n}\n",
+    ),
+    (
+        "ts",
+        "function describe(x: number): number {\n  if (x > 10) {\n    emit(MSG, x);\n    return x - 10;\n  }\n  emit(\"fine\", x);\n  return x;\n}\n",
+    ),
+    (
+        "jsx",
+        "function Describe({ x }) {\n  if (x > 10) {\n    emit(x);\n    return <p title=MSG>{x - 10}</p>;\n  }\n  emit(x);\n  return <p title=\"fine\">{x}</p>;\n}\n",
+    ),
+    (
+        "rb",
+        "def describe(x)\n  if x > 10\n    emit(MSG, x)\n    return x - 10\n  end\n  emit(\"fine\", x)\n  x\nend\n",
+    ),
+    (
+        "php",
+        "<?php\nfunction describe($x) {\n    if ($x > 10) {\n        emit(MSG, $x);\n        return $x - 10;\n    }\n    emit(\"fine\", $x);\n    return $x;\n}\n",
+    ),
+    (
+        "jl",
+        "function describe(x)\n    if x > 10\n        emit(MSG, x)\n        return x - 10\n    end\n    emit(\"fine\", x)\n    return x\nend\n",
+    ),
+    (
+        "sh",
+        "describe() {\n  if [ \"$1\" -gt 10 ]; then\n    emit MSG \"$1\"\n    return 1\n  fi\n  emit \"fine\" \"$1\"\n  return 0\n}\n",
+    ),
+    (
+        "c",
+        "int describe(int x) {\n    if (x > 10) {\n        emit(MSG, x);\n        return x - 10;\n    }\n    emit(\"fine\", x);\n    return x;\n}\n",
+    ),
+    (
+        "cpp",
+        "int describe(int x) {\n    if (x > 10) {\n        emit(MSG, x);\n        return x - 10;\n    }\n    emit(\"fine\", x);\n    return x;\n}\n",
+    ),
+    (
+        "java",
+        "class Q {\n    int describe(int x) {\n        if (x > 10) {\n            emit(MSG, x);\n            return x - 10;\n        }\n        emit(\"fine\", x);\n        return x;\n    }\n}\n",
+    ),
+    (
+        "go",
+        "package q\n\nfunc describe(x int) int {\n\tif x > 10 {\n\t\temit(MSG, x)\n\t\treturn x - 10\n\t}\n\temit(\"fine\", x)\n\treturn x\n}\n",
+    ),
+];
+
+/// Asserts `fill(a)` in `a.{ext}` and `fill(b)` in `b.{ext}` form one duplicate.
+#[track_caller]
+fn assert_fillings_duplicate(ext: &str, fill: impl Fn(&str) -> String, a: &str, b: &str) {
+    let (a_path, b_path) = (format!("a.{ext}"), format!("b.{ext}"));
+    let hit = only(duplicates_between(&[
+        (&a_path, fill(a).as_str()),
+        (&b_path, fill(b).as_str()),
+    ]));
+    assert_eq!(sorted(&hit, |l| &l.file).len(), 2, "{hit:?}");
+}
+
+/// [`assert_fillings_duplicate`] over the `describe` of `DESCRIBES` for `ext`, with `MSG` as
+/// `a` in one copy and `b` in the other.
+#[track_caller]
+fn assert_messages_duplicate(ext: &str, a: &str, b: &str) {
+    let describe = DESCRIBES.iter().find(|(e, _)| *e == ext).unwrap().1;
+    assert_fillings_duplicate(ext, |m| describe.replace("MSG", m), a, b);
+}
+
+// Every grammar's literal text drops out, escapes and the pieces between them included: an
+// empty message and one of escaped lines leave the copies alike.
+#[test]
+fn every_grammar_hashes_a_string_by_its_kind_alone() {
+    let lines = "\"over\\nthe\\nlimit\"";
+    assert_messages_duplicate("py", "\"\"", lines);
+    assert_messages_duplicate("js", "\"\"", lines);
+    assert_messages_duplicate("js", "\"\"", "'over\\nthe\\nlimit'");
+    assert_messages_duplicate("ts", "\"\"", lines);
+    assert_messages_duplicate("jsx", "\"\"", "\"over &amp; out\"");
+    assert_messages_duplicate("rb", "\"\"", lines);
+    assert_messages_duplicate("php", "\"\"", lines);
+    assert_messages_duplicate("jl", "\"\"", lines);
+    assert_messages_duplicate("sh", "\"\"", lines);
+    assert_messages_duplicate("c", "\"\"", lines);
+    assert_messages_duplicate("cpp", "\"\"", lines);
+    assert_messages_duplicate("cpp", "R\"(over the limit)\"", "R\"x(over the limit)x\"");
+    assert_messages_duplicate("java", "\"\"", lines);
+    assert_messages_duplicate(
+        "java",
+        "\"\"",
+        "\"\"\"\n            over\n            the limit\"\"\"",
+    );
+    assert_messages_duplicate("go", "\"\"", lines);
+    assert_messages_duplicate("go", "``", "`over the limit`");
+    // Bash reads a heredoc's text as a node only after an expansion.
+    let heredoc = |between: &str| {
+        format!(
+            "describe() {{\n  if [ \"$1\" -gt 10 ]; then\n    cat <<EOF\nover ${{1}}{between}${{2}}\nEOF\n    return 1\n  fi\n  emit \"fine\" \"$1\"\n  return 0\n}}\n"
+        )
+    };
+    assert_fillings_duplicate("sh", heredoc, "", " to ");
+}
+
+/// Asserts the `describe` of `DESCRIBES` for `ext` splits into two copies when its message
+/// interpolates `x` in one and a longer expression in the other, `open` and `close` around
+/// each.
+#[track_caller]
+fn assert_interpolations_apart(ext: &str, (open, close): (&str, &str), (a, b): (&str, &str)) {
+    let describe = DESCRIBES.iter().find(|(e, _)| *e == ext).unwrap().1;
+    let message = |inner: &str| describe.replace("MSG", &format!("{open}{inner}{close}"));
+    assert_fillings_apart(ext, message, a, b);
+}
+
 // An interpolation is code inside the literal, so copies interpolating different
 // expressions stay apart.
 #[test]
 fn an_interpolation_keeps_its_code_in_a_clone() {
-    let describe = |inner: &str| {
-        format!(
-            "def describe(x):\n    if x > 10:\n        emit(f\"over {{{inner}}}\", x)\n        return x - 10\n    emit(\"fine\", x)\n    return x\n"
-        )
-    };
-    assert_fillings_apart("py", describe, "x", "limit(x, 10) * scale(x)");
+    let calls = ("x", "limit(x, 10) * scale(x)");
+    assert_interpolations_apart("py", ("f\"over {", "}\""), calls);
+    assert_interpolations_apart("js", ("`over ${", "}`"), calls);
+    assert_interpolations_apart("ts", ("`over ${", "}`"), calls);
+    assert_interpolations_apart("rb", ("\"over #{", "}\""), calls);
+    assert_interpolations_apart("jl", ("\"over $(", ")\""), calls);
+    assert_interpolations_apart("php", ("\"over {", "}\""), ("$x", "$limits->over($x, 10)"));
+    assert_interpolations_apart("sh", ("\"over $(", ")\""), ("x", "limit \"$1\" 10 | scale"));
 }
 
 /// `rows` literal `(name, count)` cases, numbered from `from`, as `open name, count close`

@@ -1,7 +1,7 @@
 //! The corpus passes give byte-identical output at any thread count, over a corpus built so
 //! each of them reports something.
 
-use crate::support::findings::assert_some;
+use crate::support::findings::{assert_some, with_metric};
 
 use std::fmt::Write as _;
 use std::fs;
@@ -120,25 +120,9 @@ fn split_audience_is_deterministic_across_thread_counts() {
     let config = Config::from_toml("[bands]\nsplit_audience = [2, 3]\n", Path::new("c.toml"))
         .unwrap()
         .config;
-    let runs: Vec<Vec<_>> = [1, 4]
-        .into_iter()
-        .map(|threads| {
-            let req = AnalyzeRequest {
-                config: ConfigChoice::Given(config.clone()),
-                threads: Some(threads),
-                ..AnalyzeRequest {
-                    scripts: Some(LuaHost::builtin()),
-                    ..AnalyzeRequest::new(vec![dir.path().to_owned()])
-                }
-            };
-            let findings = analyze(&req, &Registry::new()).unwrap().findings;
-            findings
-                .iter()
-                .filter(|f| f.metric == "split_audience")
-                .cloned()
-                .collect()
-        })
-        .collect();
+    let runs = runs_under(dir.path(), "split_audience", || {
+        ConfigChoice::Given(config.clone())
+    });
     assert_eq!(runs[0], runs[1]);
     // A match on an empty result would prove nothing: the corpus is built to split.
     assert_eq!(runs[0].len(), 6);
@@ -177,6 +161,7 @@ fn dir_config(dir: &Path) -> ConfigChoice {
 
 /// The findings of `metric` over the corpus `build` writes, after checking that every
 /// thread count reports the same ones.
+#[track_caller]
 fn agreed(
     build: impl Fn(&Path),
     metric: &str,
@@ -205,12 +190,7 @@ fn runs_under(
                     ..AnalyzeRequest::new(vec![dir.to_owned()])
                 }
             };
-            let findings = analyze(&req, &Registry::new()).unwrap().findings;
-            findings
-                .iter()
-                .filter(|f| f.metric == metric)
-                .cloned()
-                .collect()
+            with_metric(&analyze(&req, &Registry::new()).unwrap().findings, metric)
         })
         .collect()
 }

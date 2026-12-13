@@ -1,6 +1,7 @@
 //! `:split_audience` over inline sources. Ports Dendro.jl's `test/split_audience.jl`.
 
 use crate::support::digests;
+use crate::support::findings::{assert_none, only, with_metric};
 use crate::support::passes::{pass_findings, reading};
 
 use std::fmt::Write as _;
@@ -159,10 +160,7 @@ fn split_audience_stays_silent_on_a_corpus_of_single_audience_files() {
         .collect();
     let spec = spliced(&files);
     // A cut of 0 puts every scored file at or above the percentile, the worst case.
-    assert_eq!(
-        split_audience(&julia(&spec), (3, 5), 0.0),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&split_audience(&julia(&spec), (3, 5), 0.0));
 }
 
 // A file whose consumed definitions each have a consumer of their own scores zero
@@ -302,13 +300,9 @@ fn split_audience_reaches_analyze_through_the_config_band() {
     let found = deadhead_core::analyze(&req, &deadhead_grammars::Registry::new())
         .unwrap()
         .findings;
-    let hits: Vec<_> = found
-        .iter()
-        .filter(|f| f.metric == "split_audience")
-        .collect();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].value, Some(2));
-    assert!(hits[0].locations[0].file.ends_with("f.jl"));
+    let hit = only(with_metric(&found, "split_audience"));
+    assert_eq!(hit.value, Some(2));
+    assert!(hit.locations[0].file.ends_with("f.jl"));
 }
 
 // Naming who each audience serves is what makes the split an edit.

@@ -56,6 +56,7 @@
 
 ; A string's literal text, which a clone reads as part of the one literal node.
 (string (string_content) @literal_text)
+(heredoc_content) @literal_text
 
 ; A write to a variable or place, which changes state rather than yielding a value.
 [(variable_assignment) (postfix_expression)] @assignment

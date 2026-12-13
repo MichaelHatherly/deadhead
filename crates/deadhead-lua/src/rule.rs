@@ -10,9 +10,9 @@ use deadhead_core::{
 };
 
 use crate::bundled::bundled_rule;
-use crate::runtime::{load_checked, modules_hash};
+use crate::runtime::{FileRun, call_in_run, load_checked, modules_hash};
 use crate::trust::{Trust, Verdict};
-use crate::{FileRun, LuaError, LuaPass, LuaPredicate, Script, call_in_run};
+use crate::{LuaError, LuaPass, LuaPredicate, Script};
 
 /// The script function a rule calls.
 const MEASURE: &str = "measure";

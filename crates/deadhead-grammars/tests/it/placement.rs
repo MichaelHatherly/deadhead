@@ -1,6 +1,7 @@
 //! `:misplaced` over inline corpora. Ports Dendro.jl's `test/placement.jl`.
 
 use crate::support::digests;
+use crate::support::findings::assert_none;
 use crate::support::passes::{pass_findings, reading};
 
 use std::fs;
@@ -79,10 +80,7 @@ fn misplaced_does_not_fire_on_a_thin_candidate_set() {
     );
     let c = ("julia", "c.jl", "c1() = 1\n");
     let d = ("julia", "d.jl", "d1() = 1\n");
-    assert_eq!(
-        misplaced(&[MOD, a, B, c, d], MIN_MISPLACED_REFS),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&misplaced(&[MOD, a, B, c, d], MIN_MISPLACED_REFS));
 }
 
 // `stray` leans on b.jl's `low1`/`low2`/`low3` and touches g.jl's `wide` once. Whether `wide`
@@ -142,10 +140,7 @@ fn misplaced_leaves_a_well_placed_unit_alone() {
         "helper(x) = x\nmix() = helper(helper(ext()))\n",
     );
     let b = ("julia", "b.jl", "ext() = 1\nother() = ext()\n");
-    assert_eq!(
-        misplaced(&[MOD, a, b], 1.0),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&misplaced(&[MOD, a, b], 1.0));
 }
 
 // A test couples to the code it exercises and to the helpers it calls, and neither is where

@@ -1,7 +1,7 @@
 //! `:distant_definition` over inline files. Ports Dendro.jl's `test/distant_definition.jl`.
 
 use crate::support::digests;
-use crate::support::findings::{only, scanned, unit_lines};
+use crate::support::findings::{assert_none, only, scanned, unit_lines};
 use crate::support::passes::{pass_findings, reading};
 
 use std::fmt::Write as _;
@@ -48,7 +48,7 @@ fn distant_definition_flags_a_definition_sitting_far_from_its_nearest_use() {
 #[test]
 fn distant_definition_leaves_a_definition_beside_its_use_alone() {
     let src = "const MESSAGE = \"boom\"\nuse() = MESSAGE\n\na() = 1\nb() = 2\nc() = 3\nd() = 4\n";
-    assert_eq!(distant(src, (3, 5)), [] as [deadhead_core::Finding; 0]);
+    assert_none(&distant(src, (3, 5)));
 }
 
 // `h` is read from the top of the file and from the bottom: a file-wide helper has a use
@@ -56,7 +56,7 @@ fn distant_definition_leaves_a_definition_beside_its_use_alone() {
 #[test]
 fn distant_definition_scores_the_nearest_use_not_the_mean_of_them() {
     let src = "top() = h()\nh() = 1\na() = 1\nb() = 2\nc() = 3\nbottom() = h()\n";
-    assert_eq!(distant(src, (2, 3)), [] as [deadhead_core::Finding; 0]);
+    assert_none(&distant(src, (2, 3)));
 }
 
 // Julia resolves a top-level name whatever the order, so a definition can sit below
@@ -96,14 +96,11 @@ fn distant_definition_runs_only_when_the_config_enables_it() {
     text.push_str("use() = MESSAGE\n");
     write(&src.join("f.jl"), &text);
 
-    assert_eq!(
-        scanned(
-            &src,
-            ConfigChoice::Given(Config::default()),
-            "distant_definition"
-        ),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&scanned(
+        &src,
+        ConfigChoice::Given(Config::default()),
+        "distant_definition",
+    ));
 
     let toml = dir.path().join("on.toml");
     write(
@@ -139,8 +136,5 @@ fn distant_definition_says_nothing_without_resolved_bindings() {
     )
     .unwrap();
     assert_eq!(file.index().bindings(), []);
-    assert_eq!(
-        distant_in(&[file], (0, 1)),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&distant_in(&[file], (0, 1)));
 }

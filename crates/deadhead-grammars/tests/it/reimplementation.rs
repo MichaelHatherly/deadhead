@@ -297,10 +297,7 @@ fn cluster_reimplementations_skips_pairs_far_apart_in_size() {
     ]);
     let sizes: Vec<usize> = reimpl_units(&files, 5).iter().map(|u| u.size).collect();
     assert!(2 * sizes[0] < sizes[1], "{sizes:?}");
-    assert_eq!(
-        reimplementations_at(&files, 0.1),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&reimplementations_at(&files, 0.1));
 }
 
 #[test]
@@ -326,16 +323,10 @@ fn cluster_reimplementations_defers_to_clone_findings() {
     let clones = cluster_near_duplicates(&files, settings, None);
     assert!(!clones.is_empty(), "the pair is a near-miss clone");
     let near = reimpl_config(0.1, "threshold = 0.8\nradius_factor = 0.5\n");
-    assert_eq!(
-        reimplementations_under(&files, &near),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&reimplementations_under(&files, &near));
     // Without the handoff the pair would fire.
     let exact_only = reimpl_config(0.1, "threshold = 1.0\n");
-    assert_ne!(
-        reimplementations_under(&files, &exact_only),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_some(&reimplementations_under(&files, &exact_only));
 }
 
 #[test]
@@ -444,10 +435,10 @@ fn repo_config(dir: &Path) -> ConfigChoice {
 fn analyze_runs_the_reimplementation_pass_only_when_enabled() {
     let dir = TempDir::new().unwrap();
     twins(dir.path());
-    assert_eq!(
-        reimpl_findings(dir.path(), ConfigChoice::Given(Config::default())),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&reimpl_findings(
+        dir.path(),
+        ConfigChoice::Given(Config::default()),
+    ));
 
     let found = reimpl_findings(dir.path(), ConfigChoice::Given(enabled()));
     assert_eq!(found.len(), 1);
@@ -463,20 +454,14 @@ fn analyze_runs_the_reimplementation_pass_only_when_enabled() {
         "[rules]\nreimplementation = true\n[reimplementation]\nthreshold = 0.2\n",
     )
     .unwrap();
-    assert_ne!(
-        reimpl_findings(dir.path(), repo_config(dir.path())),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_some(&reimpl_findings(dir.path(), repo_config(dir.path())));
 
     fs::write(
         &toml,
         "[rules]\nreimplementation = true\n[reimplementation]\nthreshold = 0.99\n",
     )
     .unwrap();
-    assert_eq!(
-        reimpl_findings(dir.path(), repo_config(dir.path())),
-        [] as [deadhead_core::Finding; 0]
-    );
+    assert_none(&reimpl_findings(dir.path(), repo_config(dir.path())));
 }
 
 #[test]

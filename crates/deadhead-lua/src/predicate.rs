@@ -8,8 +8,8 @@ use deadhead_core::{
 };
 use mlua::{IntoLua, Lua, Value, Variadic};
 
-use crate::runtime::load_checked;
-use crate::{FileRun, LuaError, Script, call_in_run};
+use crate::runtime::{FileRun, call_in_run, load_checked};
+use crate::{LuaError, Script};
 
 /// The script function a predicate calls.
 const TEST: &str = "test";

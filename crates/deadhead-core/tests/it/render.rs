@@ -17,8 +17,8 @@ use support::scripts;
 use tempfile::TempDir;
 
 /// Scans `source` written to a file named `name` in a fresh directory, and returns the
-/// file's path with the findings.
-fn scan(name: &str, source: &str) -> (PathBuf, Findings) {
+/// directory with the findings.
+fn scan(name: &str, source: &str) -> (TempDir, Findings) {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join(name);
     fs::write(&path, source).unwrap();
@@ -30,7 +30,7 @@ fn scan(name: &str, source: &str) -> (PathBuf, Findings) {
         }
     };
     let findings = analyze(&request, &TestGrammars::new()).unwrap().findings;
-    (path, findings)
+    (dir, findings)
 }
 
 fn finding(metric: &str, value: Option<i64>, absolute: Band, percentile: Option<f64>) -> Finding {
@@ -92,7 +92,7 @@ fn report_formatting() {
 
 #[test]
 fn github_annotations_render_a_warn_band_scalar_as_a_warning() {
-    let (path, findings) = scan("c.jl", "function f(a, b, c, d, e, f)\n    1\nend\n");
+    let (dir, findings) = scan("c.jl", "function f(a, b, c, d, e, f)\n    1\nend\n");
     let out = github_annotations(&findings);
     let lines: Vec<_> = out
         .lines()
@@ -102,7 +102,9 @@ fn github_annotations_render_a_warn_band_scalar_as_a_warning() {
         panic!("one parameter_count line expected: {out}")
     };
     assert!(line.starts_with("::warning "), "{line}");
-    let file = path
+    let file = dir
+        .path()
+        .join("c.jl")
         .to_string_lossy()
         .replace('\\', "/")
         .replace(':', "%3A")
