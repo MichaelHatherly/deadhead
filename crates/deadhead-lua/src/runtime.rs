@@ -51,7 +51,7 @@ pub fn call<R: FromLuaMulti>(
 /// The file a callback's tree reads, and the run naming it when the callback is one of many
 /// over the same file.
 #[derive(Clone, Copy)]
-pub struct FileRun<'a, 'v> {
+pub(crate) struct FileRun<'a, 'v> {
     pub(crate) view: &'a FileView<'v>,
     pub(crate) run: Option<u64>,
 }
@@ -59,7 +59,7 @@ pub struct FileRun<'a, 'v> {
 impl<'a, 'v> FileRun<'a, 'v> {
     /// `view` under `run`. No other view may ever carry `run`, so the buffers built for the
     /// run's first callback serve the rest.
-    pub fn in_run(view: &'a FileView<'v>, run: u64) -> Self {
+    pub(crate) fn in_run(view: &'a FileView<'v>, run: u64) -> Self {
         Self {
             view,
             run: Some(run),
@@ -75,7 +75,7 @@ impl<'a, 'v> FileRun<'a, 'v> {
 /// [`call`] for one of many callbacks over the same file, such as a predicate tested
 /// against each match of a query, so the buffers built for the run's first callback serve
 /// the rest.
-pub fn call_in_run<R: FromLuaMulti>(
+pub(crate) fn call_in_run<R: FromLuaMulti>(
     script: &Script,
     function: &'static str,
     file: FileRun<'_, '_>,

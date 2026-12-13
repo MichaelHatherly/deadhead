@@ -22,7 +22,7 @@ pub use ffi::LAYOUT_VERSION;
 pub use pass::LuaPass;
 pub use predicate::LuaPredicate;
 pub use rule::{LuaHost, LuaRule};
-pub use runtime::{FileRun, call, call_corpus, call_in_run, check};
+pub use runtime::{call, call_corpus, check};
 pub use trust::{
     TRUST_REPO_ENV, TRUST_STORE_ENV, Trust, TrustError, TrustStore, Verdict, scan_opt_in,
     scan_trust, trust_store_path, trust_store_path_in,
