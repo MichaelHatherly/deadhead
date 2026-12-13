@@ -41,3 +41,9 @@
   (field_identifier) @definition.field
   (pointer_declarator declarator: (field_identifier) @definition.field)
 ])
+
+; --- Macro bodies ---
+; The grammar leaves a macro body as unparsed text, and a macro's uses cannot be traced, so
+; every name in the body is a reference from where the macro is defined.
+([(preproc_def value: (preproc_arg) @reference.tokens)
+  (preproc_function_def value: (preproc_arg) @reference.tokens)])

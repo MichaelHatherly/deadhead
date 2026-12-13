@@ -136,8 +136,12 @@ pub(crate) enum Role {
     Reference {
         namespace: Namespace,
     },
-    /// A `@reference.braced` node, whose text is a template naming references in braces.
-    Braced,
+    /// A node whose text holds names the grammar leaves unparsed, which `scan` finds as byte
+    /// ranges: a `@reference.braced` template naming references in braces, or
+    /// `@reference.tokens` code whose every identifier token is a reference.
+    Names {
+        scan: fn(&str) -> Vec<Range<usize>>,
+    },
     Definition {
         kind: DefKind,
         namespace: Namespace,
@@ -157,7 +161,8 @@ impl Role {
             "scope" => return Some(Self::Scope { block: false }),
             "scope.block" => return Some(Self::Scope { block: true }),
             "function_scoped" => return Some(Self::FunctionScoped),
-            "reference.braced" => return Some(Self::Braced),
+            "reference.braced" => return Some(Self::Names { scan: braced_names }),
+            "reference.tokens" => return Some(Self::Names { scan: token_names }),
             "binds_after" => return Some(Self::BindsAfter),
             _ if name.starts_with('_') => return Some(Self::Helper),
             _ => {}
@@ -394,15 +399,19 @@ impl ScopeCollector {
                         namespace,
                     });
                 }
-                Role::Braced => {
+                Role::Names { scan } => {
                     let span = flat.byte_range(node);
                     self.references
-                        .extend(braced_names(&source[span.clone()]).map(|name| Reference {
-                            node,
-                            from: span.start + name.start,
-                            to: span.start + name.end,
-                            namespace: Namespace::Values,
-                        }));
+                        .extend(
+                            scan(&source[span.clone()])
+                                .into_iter()
+                                .map(|name| Reference {
+                                    node,
+                                    from: span.start + name.start,
+                                    to: span.start + name.end,
+                                    namespace: Namespace::Values,
+                                }),
+                        );
                 }
                 Role::Definition { kind, namespace } => self.definitions.push(Definition {
                     node,
@@ -625,7 +634,7 @@ fn bound_at(entries: &[(usize, NodeId)], at: usize) -> Option<NodeId> {
 /// The byte ranges, within a braced template's `text`, of the names its placeholders use:
 /// `{name}`, `{name:spec}`, and a `name$` width or precision in a spec. `{{` is a literal
 /// brace, and a positional `{0}` or `{}` names nothing.
-fn braced_names(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+fn braced_names(text: &str) -> Vec<Range<usize>> {
     let mut names = Vec::new();
     let mut rest = 0;
     while let Some(open) = text[rest..].find('{').map(|i| rest + i) {
@@ -654,9 +663,51 @@ fn braced_names(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
         }
         rest = close + 1;
     }
+    names.retain(|r| is_identifier(&text[r.clone()]));
     names
-        .into_iter()
-        .filter(move |r| is_identifier(&text[r.clone()]))
+}
+
+/// The byte ranges, within the unparsed code `text`, of its identifier tokens. A name inside
+/// a string or character literal or a comment is none, nor is a number's suffix.
+fn token_names(text: &str) -> Vec<Range<usize>> {
+    let mut names = Vec::new();
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let rest = &text[at..];
+        let len = if rest.starts_with("//") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if let Some(body) = rest.strip_prefix("/*") {
+            body.find("*/").map_or(rest.len(), |end| end + 4)
+        } else if c == '"' || c == '\'' {
+            quoted_len(rest, c)
+        } else if is_identifier_char(c) {
+            let len = rest.find(|c| !is_identifier_char(c)).unwrap_or(rest.len());
+            if !c.is_numeric() {
+                names.push(at..at + len);
+            }
+            len
+        } else {
+            c.len_utf8()
+        };
+        at += len;
+    }
+    names
+}
+
+/// The length of the literal `rest` opens with its `quote`, through the closing quote a
+/// backslash does not escape, or all of `rest` if none closes it.
+fn quoted_len(rest: &str, quote: char) -> usize {
+    let mut escaped = false;
+    for (i, c) in rest.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == quote {
+            return i + 1;
+        }
+    }
+    rest.len()
 }
 
 fn is_identifier_char(c: char) -> bool {
@@ -767,7 +818,7 @@ mod tests {
     #[test]
     fn braced_names_read_placeholders_and_dollar_arguments() {
         fn names(text: &str) -> Vec<&str> {
-            braced_names(text).map(|r| &text[r]).collect()
+            braced_names(text).into_iter().map(|r| &text[r]).collect()
         }
         assert_eq!(
             names("\"{a} {b:?} {} {0} {{c}} {d:>w$.p$}\""),
@@ -775,6 +826,13 @@ mod tests {
         );
         assert_eq!(names("{:1$} {x"), Vec::<&str>::new());
         assert_eq!(names("{ünï}"), ["ünï"]);
+    }
+
+    #[test]
+    fn token_names_read_identifiers_outside_literals_and_comments() {
+        let text = "do { f(x, 0x1f); g(\"h \\\" i\", 'j'); } /* k */ // l\n m##n";
+        let names: Vec<&str> = token_names(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(names, ["do", "f", "x", "g", "m", "n"]);
     }
 
     #[test]

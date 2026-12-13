@@ -659,6 +659,16 @@ fn unreferenced_reads_a_c_static_function_as_private() {
     assert_unreferenced("c", "m.c", src, &["dead"]);
 }
 
+// A macro body is text the grammar leaves unparsed, and a macro's uses cannot be traced, so
+// every name in it is a reference: `work` and `done` live through `POST`, and `run` through
+// a macro invoked inside another's body. A name inside a string or a comment is none.
+#[test]
+fn unreferenced_reads_the_names_in_a_c_macro_body() {
+    let src = "static int work(int x) { return x; }\nstatic int done(int x) { return x; }\nstatic int run(void) { return 0; }\nstatic int quoted(void) { return 0; }\nstatic int noted(void) { return 0; }\n#define POST(x) do { work(x); done(x); } while (0)\n#define IMPL(f) int bench_##f(void) { return f(); }\n#define ALL IMPL(run)\n#define NAME \"quoted\" /* noted */\nint entry(void) { return 1; }\n";
+    assert_unreferenced("c", "m.c", src, &["quoted", "noted"]);
+    assert_unreferenced("cpp", "m.cpp", src, &["quoted", "noted"]);
+}
+
 #[test]
 fn unreferenced_reads_a_cpp_static_function_as_private() {
     let src = "int entry() { return 1; }\nstatic int dead() { return 2; }\n";

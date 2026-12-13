@@ -1778,6 +1778,20 @@ sibling in the same unit. `misplaced` 250 to 257 and `scattered` 26 to 32 follow
 linking `regexec.c`, `regcomp.c` and `malloc.c` to their unit siblings, and `split_audience` 0
 to 1 (`malloc.c` used by `malloc-check.c`). jq does not move.
 
+## A C macro body names what it calls
+
+tree-sitter keeps a `#define` body as unparsed text, so Dendro.jl reads no name in it, and a
+`static` called only through a macro reports `unreferenced`. A macro's uses cannot be traced
+either. The port reads every identifier token in a C or C++ macro body as a reference from
+where the macro is defined, outside its string and character literals and comments. A
+`static` that a macro body names is therefore live whether or not anything expands the macro.
+
+Over the twelve snapshot corpora only libuv moves. `unreferenced` 72 to 52: the thirteen
+statics reached through `POST` and `BENCHMARK_IMPL`, and seven more such as
+`uv__queue_insert_head` and `isreallyatty`, each called from a macro. `unused_parameter` 1236 to
+1234, a `VK_CASE` macro inside `get_vt100_fn_key` reading its `shift` and `ctrl`. `back_edge`
+38 to 41: the field macros of `include/uv/unix.h`, `win.h` and `freertos.h` name
+`struct uv__queue` from `include/uv.h`.
 ## A Rust module file groups with its submodules' directory
 
 Dendro.jl contracts the file graph by each file's own directory, so a Rust `src/shapes.rs`

@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `unreferenced` no longer reports Go `init` functions, package `main`'s `main`, Java
   serialization hooks, or a JUnit test class, nor what those reach.
 - `unreferenced` no longer reports a JUnit factory that a `@MethodSource` string names.
+- `unreferenced` no longer reports a C or C++ function or type named in a macro body, which
+  deadhead now reads as references.
 - A Julia `include(joinpath(@__DIR__, "a", "b.jl"))` now joins the included file, so its
   helpers no longer report as `unreferenced`.
 - Two Julia scripts that include one shared file no longer see each other's definitions, so a

@@ -185,7 +185,7 @@ jackson-core	unreferenced	5
 jackson-core	unused_local	2
 jackson-core	unused_parameter	295
 libuv	commit	38a2ba80088ef38d968cfbf05455adcedd35919f
-libuv	back_edge	38
+libuv	back_edge	41
 libuv	boolean_complexity	220
 libuv	cognitive_complexity	186
 libuv	cyclomatic	195
@@ -213,9 +213,9 @@ libuv	stub_marker	133
 libuv	trivial_wrapper	263
 libuv	unnatural	141
 libuv	unreachable_after_jump	1
-libuv	unreferenced	72
+libuv	unreferenced	52
 libuv	unused_local	2
-libuv	unused_parameter	1236
+libuv	unused_parameter	1234
 monolog	commit	6d4cf3a1199b8fa9e38fdb540569579354242fc7
 monolog	boolean_complexity	1
 monolog	broad_catch	25
