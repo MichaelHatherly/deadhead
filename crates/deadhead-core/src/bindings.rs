@@ -23,8 +23,8 @@ use crate::query_index::QueryIndexError;
 type ReferencePairs = Vec<(NodeId, NodeId)>;
 
 /// A scope's definitions by name, each with the byte its binding starts at, in the order the
-/// scope gained them. A name bound throughout the scope starts at 0 and keeps only its first
-/// definition; one bound from its declaration on keeps every one, since each shadows the last.
+/// scope gained them. A name bound throughout the scope starts at 0, and a lookup takes its
+/// first such definition; one bound from its declaration on shadows the last.
 type NameTable = HashMap<Box<str>, Vec<(usize, NodeId)>>;
 
 /// What a `@definition.<kind>` capture introduces. The kind decides where the name binds
@@ -477,7 +477,7 @@ impl ScopeCaptures {
     }
 
     /// Files each definition under its owning scope, hoisted ones in the scope enclosing
-    /// it. Of the definitions binding a name throughout a scope, the first wins.
+    /// it.
     fn assign_definitions(&mut self, flat: &FlatTree, source: &str) {
         for i in 0..self.definitions.len() {
             let d = self.definitions[i];
@@ -485,13 +485,11 @@ impl ScopeCaptures {
                 continue;
             };
             let scope = &mut self.scopes[owner];
-            let entries = scope
+            scope
                 .table_mut(d.namespace)
                 .entry(name_text(flat, d.node, source).into())
-                .or_default();
-            if d.binds_from > 0 || entries.iter().all(|&(from, _)| from > 0) {
-                entries.push((d.binds_from, d.node));
-            }
+                .or_default()
+                .push((d.binds_from, d.node));
         }
     }
 

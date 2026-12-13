@@ -256,6 +256,18 @@ fn unreferenced_follows_a_qualified_reference_into_a_module_in_the_same_file() {
     );
 }
 
+// A macro block can scope `m` apart from a variable `m` in a sibling block, though both sit
+// in one scope here, so a reference after both reaches the function as well.
+#[test]
+fn unreferenced_reaches_a_function_sharing_its_name_with_a_variable_in_its_scope() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "@testset \"a\" begin\n  m = 1\n  f(m)\nend\n@testset \"b\" begin\n  m(x) = x\n  g(m, 2)\nend\n",
+        &[],
+    );
+}
+
 // `row.total` reads a field; the same-named definition in another file stays dead.
 #[test]
 fn unreferenced_does_not_read_a_field_access_as_a_bare_reference() {

@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   module calls from another file.
 - `unreferenced` no longer reports a Julia definition that a qualified `M.f` names from the
   file defining module `M`.
+- `unreferenced` no longer reports a definition sharing its name with a variable or property
+  in its scope, such as a Julia function beside a variable in a sibling `@testset`, or a PHP
+  method beside a same-named property.
 
 ## [0.2.0] - 2026-12-12
 

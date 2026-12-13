@@ -86,7 +86,7 @@ pub fn reach_graph(
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); table.defs.len()];
     let mut roots: Vec<usize> = plausible_overrides(table).collect();
     roots.extend(declared_roots(files, table, linkage_of, entry_points));
-    let classes = NameClasses::new(table, linkage_of);
+    let classes = NameClasses::new(files, table, linkage_of);
     let extents = table.def_spans(files);
     let mut attribute =
         |fi: usize, at: &Range<usize>, targets: &[usize]| match enclosing_def(&extents[fi], at) {
@@ -131,9 +131,12 @@ fn declared_roots(
     roots
 }
 
-/// Each definition by its file and name node, and per file and name the definitions a
-/// reference to that name reaches. Reaching one same-file same-name definition reaches all:
-/// name resolution cannot tell a type from its constructor or a method from its overload.
+/// Each definition, and each variable sharing a scope with one, by its file and name node,
+/// and per file and name the definitions a reference to that name reaches. Reaching one
+/// same-file same-name definition reaches all: name resolution cannot tell a type from its
+/// constructor or a method from its overload. A variable sharing a scope with a same-name
+/// definition reaches it too: a language rejecting the pair in one scope only meets it
+/// where a macro scopes each apart.
 struct NameClasses<'t> {
     table: &'t SymbolTable,
     by_id: HashMap<(usize, NodeId), usize>,
@@ -141,12 +144,25 @@ struct NameClasses<'t> {
 }
 
 impl<'t> NameClasses<'t> {
-    fn new(table: &'t SymbolTable, linkage_of: &ResolvedLinkage) -> Self {
+    fn new(files: &[FileDigest], table: &'t SymbolTable, linkage_of: &ResolvedLinkage) -> Self {
         let mut by_id: HashMap<(usize, NodeId), usize> = HashMap::new();
         let mut classes: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
         for (i, d) in table.defs.iter().enumerate() {
             by_id.insert((d.file, d.id), i);
             classes.entry((d.file, &d.name)).or_default().push(i);
+        }
+        for (fi, f) in files.iter().enumerate() {
+            for scope in f.index().scope_captures().scopes() {
+                let shared: HashMap<&str, usize> = scope
+                    .bindings()
+                    .filter_map(|(name, _, node)| Some((name, *by_id.get(&(fi, node))?)))
+                    .collect();
+                for (name, _, node) in scope.bindings() {
+                    if let Some(&di) = shared.get(name) {
+                        by_id.entry((fi, node)).or_insert(di);
+                    }
+                }
+            }
         }
         // A function's methods can sit in several files of one namespace, so a name class
         // also holds the same-name definitions its file sees across the boundary.
@@ -163,7 +179,7 @@ impl<'t> NameClasses<'t> {
     }
 
     /// The definitions a binding to name node `d` of file `fi` reaches, `None` when `d`
-    /// names no corpus definition.
+    /// names no corpus definition and shares no scope with a same-name one.
     fn targets(&self, fi: usize, d: NodeId) -> Option<&[usize]> {
         let &target = self.by_id.get(&(fi, d))?;
         Some(&self.classes[&(fi, self.table.defs[target].name.as_str())])

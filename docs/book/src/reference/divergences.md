@@ -1819,6 +1819,19 @@ definition `M` holds directly, beside the cross-file candidates it already had.
 Over the twelve snapshot corpora only Flux.jl moves: `unreferenced` 44 to 43, for
 `MacroTest.TwoThirds`.
 
+## A definition sharing its name with a variable stays in its scope
+
+Dendro.jl files only the first definition of a name bound throughout a scope, so a function
+or method sharing its name with an earlier variable or property never enters the scope, and
+a reference to it reads the variable. The port keeps every one; a lookup still takes the
+first, and `unreferenced` lets a reference to the variable reach the same-named definition.
+Julia rejects the pair in one scope, so it appears where a macro such as `@testset` scopes
+each block apart.
+
+Over the twelve snapshot corpora, `unreferenced` moves in two. Flux.jl goes 43 to 42, for a
+function `m` beside a variable `m` in an earlier `@testset`. monolog goes 4 to 2, for a
+`stacktracesParser` method beside its same-named property and the helper it calls.
+
 ## A Rust module file groups with its submodules' directory
 
 Dendro.jl contracts the file graph by each file's own directory, so a Rust `src/shapes.rs`

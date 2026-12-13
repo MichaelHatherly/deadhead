@@ -54,7 +54,7 @@ Flux.jl	split_audience	8
 Flux.jl	stub_marker	10
 Flux.jl	trivial_wrapper	527
 Flux.jl	unnatural	40
-Flux.jl	unreferenced	43
+Flux.jl	unreferenced	42
 Flux.jl	unused_local	17
 Flux.jl	unused_parameter	154
 axios	commit	1ac7a189c416c7ce37a3d876e3c04c20dcc79627
@@ -237,7 +237,7 @@ monolog	reimplementation	326
 monolog	return_count	109
 monolog	trivial_wrapper	34
 monolog	unnatural	66
-monolog	unreferenced	4
+monolog	unreferenced	2
 monolog	unused_parameter	37
 puma	commit	5d1991360faa034944fa709e377dcad87b200ba5
 puma	back_edge	1
