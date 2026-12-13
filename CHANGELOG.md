@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   module calls from another file.
 - `unreferenced` no longer reports a Julia definition that a qualified `M.f` names from the
   file defining module `M`.
+- A Julia short-form `f(x) = ...` now binds in its own module, as a long-form definition does,
+  so a bare `f()` outside the module no longer reaches it, and one nested in a function is no
+  longer a top-level definition.
 - `unreferenced` no longer reports a definition sharing its name with a variable or property
   in its scope, such as a Julia function beside a variable in a sibling `@testset`, or a PHP
   method beside a same-named property.

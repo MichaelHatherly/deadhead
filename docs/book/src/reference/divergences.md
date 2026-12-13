@@ -1819,6 +1819,18 @@ definition `M` holds directly, beside the cross-file candidates it already had.
 Over the twelve snapshot corpora only Flux.jl moves: `unreferenced` 44 to 43, for
 `MacroTest.TwoThirds`.
 
+## A Julia short-form function has its own scope
+
+Dendro.jl gives a long-form `function f ... end` a scope but not a short-form `f(x) = ...`,
+so hoisting the short form's name lifts it past the scope around it: out of `module M` into
+the module enclosing `M`, or out of a function into the file. A bare `f()` outside `M` then
+reaches `M`'s `f`, and a helper nested in a function reads as top-level. The port scopes the
+short form as it does the long one.
+
+Over the twelve snapshot corpora only Flux.jl moves. `unreferenced` 42 to 39 for three helpers
+nested in functions. `back_edge` 2 to 1 and `scattered` 2 to 3 follow, partly because a
+reference to an overloaded name now resolves to another of its methods.
+
 ## A definition sharing its name with a variable stays in its scope
 
 Dendro.jl files only the first definition of a name bound throughout a scope, so a function

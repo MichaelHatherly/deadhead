@@ -256,6 +256,24 @@ fn unreferenced_follows_a_qualified_reference_into_a_module_in_the_same_file() {
     );
 }
 
+// A short-form function binds in its own module, so `A.M.f` reaches it and `A.g` names
+// nothing there.
+#[test]
+fn unreferenced_binds_a_short_form_function_in_its_own_module() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "module A\nmodule M\nf() = 1\ng() = 2\nend\nend\nA.M.f()\nA.g()\n",
+        &["g"],
+    );
+}
+
+// A bare `f()` outside `module M` does not reach the `f` inside it.
+#[test]
+fn unreferenced_does_not_read_a_bare_call_into_a_module() {
+    assert_unreferenced("julia", "a.jl", "module M\nf() = 1\nend\nf()\n", &["f"]);
+}
+
 // A macro block can scope `m` apart from a variable `m` in a sibling block, though both sit
 // in one scope here, so a reference after both reaches the function as well.
 #[test]
