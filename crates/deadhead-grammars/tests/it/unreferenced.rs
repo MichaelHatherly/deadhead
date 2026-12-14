@@ -280,6 +280,18 @@ fn unreferenced_binds_a_short_form_function_in_its_own_module() {
     );
 }
 
+// A qualifier may name modules the file does not declare, `Main` or a package module an
+// `include` splices this file into, before the module it does declare.
+#[test]
+fn unreferenced_follows_a_qualifier_through_modules_declared_elsewhere() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "module M\nf() = 1\ng() = 2\nh() = 3\nend\nMain.M.f()\nPkg.M.g()\n",
+        &["h"],
+    );
+}
+
 // A bare `f()` outside `module M` does not reach the `f` inside it.
 #[test]
 fn unreferenced_does_not_read_a_bare_call_into_a_module() {

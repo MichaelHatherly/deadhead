@@ -652,7 +652,8 @@ pub fn reference_name(
 /// Each reference `view` left unbound that a qualified access names into a module the same
 /// file defines, `M.f` beside `module M`, paired with that module's definition of the name.
 /// The scope walk misses it because the module's scope does not enclose the reference. The
-/// qualifier resolves outward from the modules around the reference, as Julia looks it up.
+/// reference's full path, the modules around it then its qualifier, binds the longest
+/// module path it ends with, since its leading modules can be `Main` or declared elsewhere.
 pub(crate) fn module_bindings(
     view: &FileView<'_>,
     regions: &[ModuleRegion],
@@ -687,18 +688,12 @@ pub(crate) fn module_bindings(
         })
         .filter_map(|r| {
             let qualifier = qualifier_path(flat, source, r.node(), access)?;
-            let mut around = module_path_of(regions, &r.byte_range());
-            loop {
-                let path = around
-                    .iter()
-                    .map(String::as_str)
-                    .chain(qualifier.iter().copied());
-                let key = (path.map(str::to_owned).collect(), r.name(source));
-                if let Some(&d) = members.get(&key) {
-                    return Some((r.node(), d));
-                }
-                around.pop()?;
-            }
+            let mut path = module_path_of(regions, &r.byte_range());
+            path.extend(qualifier.iter().map(|&q| q.to_owned()));
+            (0..path.len()).find_map(|from| {
+                let key = (path[from..].to_vec(), r.name(source));
+                members.get(&key).map(|&d| (r.node(), d))
+            })
         })
         .collect()
 }
