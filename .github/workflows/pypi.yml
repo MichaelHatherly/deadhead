@@ -24,18 +24,20 @@ jobs:
           - { os: ubuntu-24.04-arm, target: aarch64, manylinux: auto }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, manylinux: musllinux_1_2, zig: true }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, manylinux: musllinux_1_2, zig: true }
-          - { os: macos-15-intel, target: x86_64 }
-          - { os: macos-latest, target: aarch64 }
+          - { os: ubuntu-latest, target: x86_64-apple-darwin, zig: true, macos: true }
+          - { os: ubuntu-latest, target: aarch64-apple-darwin, zig: true, macos: true }
           - { os: windows-latest, target: x64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The musl wheels build on the host with zig, as the release archives do. The action's venv
-      # serves maturin-action's `python3 -m pip` calls and pins the ziglang its own install would
-      # leave unpinned.
+      # The musl and macOS wheels build on the host with zig, as the release archives do. The
+      # action's venv serves maturin-action's `python3 -m pip` calls and pins the ziglang its own
+      # install would leave unpinned.
       - uses: ./.github/actions/zig
         if: matrix.zig
+        with:
+          macos: ${{ matrix.macos || false }}
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: ${{ matrix.target }}
