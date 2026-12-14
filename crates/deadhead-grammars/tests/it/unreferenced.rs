@@ -292,6 +292,18 @@ fn unreferenced_follows_a_qualifier_through_modules_declared_elsewhere() {
     );
 }
 
+// A short-form function nested in another is no top-level definition, so only the dead
+// outer function reports.
+#[test]
+fn unreferenced_skips_a_short_form_function_nested_in_another() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "function outer()\n  inner(x) = x\n  inner(1)\nend\n",
+        &["outer"],
+    );
+}
+
 // A bare `f()` outside `module M` does not reach the `f` inside it.
 #[test]
 fn unreferenced_does_not_read_a_bare_call_into_a_module() {
@@ -320,7 +332,21 @@ fn unreferenced_tells_a_php_method_from_a_same_named_property() {
         )
     };
     assert_unreferenced("php", "a.php", &class("$this->parser($t)"), &[]);
+    assert_unreferenced("php", "a.php", &class("$this?->parser($t)"), &[]);
     assert_unreferenced("php", "a.php", &class("($this->parser)($t)"), &["parser"]);
+    assert_unreferenced("php", "a.php", &class("$this?->parser"), &["parser"]);
+    assert_unreferenced("php", "a.php", &class("self::$parser"), &["parser"]);
+}
+
+// A promoted constructor parameter declares a property, which a property read reaches.
+#[test]
+fn unreferenced_tells_a_php_method_from_a_same_named_promoted_property() {
+    assert_unreferenced(
+        "php",
+        "a.php",
+        "<?php\nclass Fmt {\n  public function __construct(private $parser) {}\n  public function run($t) { return $this->parser; }\n  private function parser($t) { return $t; }\n}\n",
+        &["parser"],
+    );
 }
 
 // A PHP `$parser` local names no function or method, so a same-named method stays dead.
