@@ -91,7 +91,7 @@ jobs:
         run: |
           mkdir bin
           case "$TARGET" in
-            *-windows-*) unzip -q "archive/deadhead-$TARGET.zip" -d bin ;;
+            *-windows-*) 7z x -bso0 -obin "archive/deadhead-$TARGET.zip" ;;
             *) tar -xJf "archive/deadhead-$TARGET.tar.xz" -C bin --strip-components 1 ;;
           esac
       - name: Run deadhead
