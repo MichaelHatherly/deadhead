@@ -17,7 +17,7 @@ use rayon::prelude::*;
 use crate::community::communities;
 use crate::corpus_graph::fold_edges;
 use crate::digest::FileDigest;
-use crate::linkage::{CorpusPaths, linkage, posix_dirname, resolved_targets};
+use crate::linkage::{CorpusPaths, LinkageFlag, linkage, posix_dirname, resolved_targets};
 use crate::query_index::Unit;
 use crate::report::Location;
 use crate::resolution::{ResolvedLinkage, SymbolTable};
@@ -233,7 +233,7 @@ fn declared_edges(
 
 /// `path` without its extension, where `file`'s language makes it the root of that directory.
 fn namesake_dir<'p>(file: &FileDigest, path: &'p str) -> Option<&'p str> {
-    linkage(file.language()).filter(|l| l.roots_namesake_dir)?;
+    linkage(file.language()).filter(|l| l.has(LinkageFlag::RootsNamesakeDir))?;
     let (stem, ext) = path.rsplit_once('.')?;
     (!ext.contains('/')).then_some(stem)
 }

@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 use Visibility::{Private, Public, Unknown};
 use deadhead_core::{
-    CorpusPaths, DefKind, FileDigest, Visibility, corpus_symbols, corpus_visibility,
+    CorpusPaths, DefKind, FileDigest, Namespace, Visibility, corpus_symbols, corpus_visibility,
     resolve_linkage, unbound_references,
 };
 use digests::{digest, digest_in};
@@ -759,6 +759,37 @@ fn a_bare_name_never_reaches_a_method_in_another_file() {
         .map(|r| (r.file, r.candidates.len()))
         .collect();
     assert_eq!(files_reaching_run, [(2, 2)]);
+}
+
+#[test]
+fn a_php_variable_never_reaches_a_class_in_another_file() {
+    // `$Fmt` names a variable, not the class `App/Fmt.php` declares; the import and
+    // `new Fmt` reach it.
+    let files = digest(&[
+        (
+            "php",
+            "App/Fmt.php",
+            "<?php\nnamespace App;\nclass Fmt {}\n",
+        ),
+        (
+            "php",
+            "b.php",
+            "<?php\nuse App\\Fmt;\nfunction keep($Fmt) { return $Fmt; }\n\
+             function make() { return new Fmt(); }\n",
+        ),
+    ]);
+    let table = corpus_symbols(&files);
+    let linkage = resolve_linkage(&files, &table);
+    let reaching_fmt: Vec<_> = linkage
+        .references
+        .iter()
+        .filter(|r| r.reference.name == "Fmt")
+        .map(|r| (r.file, r.reference.namespace))
+        .collect();
+    assert_eq!(
+        reaching_fmt,
+        [(1, Namespace::Values), (1, Namespace::Values)]
+    );
 }
 
 #[test]

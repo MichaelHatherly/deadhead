@@ -15,11 +15,11 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
-use crate::bindings::DefKind;
+use crate::bindings::{DefKind, ScopeEntry};
 use crate::corpus_cx::{CorpusCx, CorpusPass};
 use crate::digest::FileDigest;
 use crate::flat_tree::NodeId;
-use crate::linkage::{is_type_kind, linkage};
+use crate::linkage::{LinkageFlag, is_type_kind, linkage};
 use crate::report::{Band, Finding, FindingKind, Location};
 use crate::resolution::{ResolvedLinkage, SymbolTable};
 use crate::rules::relational;
@@ -134,9 +134,9 @@ fn declared_roots(
 /// Each definition, and each variable sharing a scope with one, by its file and name node,
 /// and per file and name the definitions a reference to that name reaches. Reaching one
 /// same-file same-name definition reaches all: name resolution cannot tell a type from its
-/// constructor or a method from its overload. A variable sharing a scope with a same-name
-/// definition reaches it too: a language rejecting the pair in one scope only meets it
-/// where a macro scopes each apart.
+/// constructor or a method from its overload. Where the language has
+/// [`LinkageFlag::OneBindingPerName`], a variable sharing a scope with a same-name definition
+/// reaches it too.
 struct NameClasses<'t> {
     table: &'t SymbolTable,
     by_id: HashMap<(usize, NodeId), usize>,
@@ -152,15 +152,9 @@ impl<'t> NameClasses<'t> {
             classes.entry((d.file, &d.name)).or_default().push(i);
         }
         for (fi, f) in files.iter().enumerate() {
-            for scope in f.index().scope_captures().scopes() {
-                let shared: HashMap<&str, usize> = scope
-                    .bindings()
-                    .filter_map(|(name, _, node)| Some((name, *by_id.get(&(fi, node))?)))
-                    .collect();
-                for (name, _, node) in scope.bindings() {
-                    if let Some(&di) = shared.get(name) {
-                        by_id.entry((fi, node)).or_insert(di);
-                    }
+            if linkage(f.language()).is_some_and(|l| l.has(LinkageFlag::OneBindingPerName)) {
+                for scope in f.index().scope_captures().scopes() {
+                    alias_scope_variables(&mut by_id, fi, scope);
                 }
             }
         }
@@ -183,6 +177,24 @@ impl<'t> NameClasses<'t> {
     fn targets(&self, fi: usize, d: NodeId) -> Option<&[usize]> {
         let &target = self.by_id.get(&(fi, d))?;
         Some(&self.classes[&(fi, self.table.defs[target].name.as_str())])
+    }
+}
+
+/// Files each variable of `scope`, in file `fi`, under the definition `by_id` holds for a
+/// name the scope also binds to one.
+fn alias_scope_variables(
+    by_id: &mut HashMap<(usize, NodeId), usize>,
+    fi: usize,
+    scope: &ScopeEntry,
+) {
+    let shared: HashMap<&str, usize> = scope
+        .bindings()
+        .filter_map(|(name, _, node)| Some((name, *by_id.get(&(fi, node))?)))
+        .collect();
+    for (name, _, node) in scope.bindings() {
+        if let Some(&di) = shared.get(name) {
+            by_id.entry((fi, node)).or_insert(di);
+        }
     }
 }
 

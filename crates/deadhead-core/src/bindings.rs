@@ -116,13 +116,17 @@ pub(crate) fn deliberately_unused(name: &str) -> bool {
 /// values. `@definition.type.<kind>` binds in the types, a language's second namespace, and
 /// `@reference.type` marks a type position. `@definition.member.<kind>` binds a name only a
 /// qualified access reaches, a Rust method behind `self.` or `Self::`, and `@reference.member`
-/// marks such an access. A reference reads its own namespace, then falls back to the values.
+/// marks such an access. `@definition.variable.<kind>` and `@reference.variable` name a
+/// variable a sigil sets apart from every other name, PHP's `$name`. A type or member
+/// reference reads its own namespace, then falls back to the values; a variable reference
+/// reads only the variables.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Namespace {
     #[default]
     Values,
     Types,
     Members,
+    Variables,
 }
 
 /// How a scopes query capture is read.
@@ -179,6 +183,7 @@ impl Role {
             "" => Namespace::Values,
             ".type" => Namespace::Types,
             ".member" => Namespace::Members,
+            ".variable" => Namespace::Variables,
             _ => return None,
         };
         Some(Self::Reference { namespace })
@@ -190,6 +195,8 @@ impl Role {
             (Namespace::Types, kind)
         } else if let Some(kind) = rest.strip_prefix("member.") {
             (Namespace::Members, kind)
+        } else if let Some(kind) = rest.strip_prefix("variable.") {
+            (Namespace::Variables, kind)
         } else {
             (Namespace::Values, rest)
         };
@@ -236,6 +243,7 @@ pub struct ScopeEntry {
     defs: NameTable,
     types: NameTable,
     members: NameTable,
+    variables: NameTable,
 }
 
 impl ScopeEntry {
@@ -273,6 +281,7 @@ impl ScopeEntry {
             Namespace::Values => &self.defs,
             Namespace::Types => &self.types,
             Namespace::Members => &self.members,
+            Namespace::Variables => &self.variables,
         }
     }
 
@@ -281,6 +290,7 @@ impl ScopeEntry {
             Namespace::Values => &mut self.defs,
             Namespace::Types => &mut self.types,
             Namespace::Members => &mut self.members,
+            Namespace::Variables => &mut self.variables,
         }
     }
 
@@ -327,6 +337,16 @@ pub struct Reference {
 }
 
 impl Reference {
+    /// A use of the name spanning `span` within `node`, read in `namespace`.
+    fn at(node: NodeId, span: Range<usize>, namespace: Namespace) -> Self {
+        Self {
+            node,
+            from: span.start,
+            to: span.end,
+            namespace,
+        }
+    }
+
     pub fn node(&self) -> NodeId {
         self.node
     }
@@ -392,26 +412,15 @@ impl ScopeCollector {
                 Role::Scope { block } => self.spans.push((flat.byte_range(node), block)),
                 Role::Reference { namespace } => {
                     let span = flat.byte_range(node);
-                    self.references.push(Reference {
-                        node,
-                        from: span.start,
-                        to: span.end,
-                        namespace,
-                    });
+                    self.references.push(Reference::at(node, span, namespace));
                 }
                 Role::Names { scan } => {
-                    let span = flat.byte_range(node);
-                    self.references
-                        .extend(
-                            scan(&source[span.clone()])
-                                .into_iter()
-                                .map(|name| Reference {
-                                    node,
-                                    from: span.start + name.start,
-                                    to: span.start + name.end,
-                                    namespace: Namespace::Values,
-                                }),
-                        );
+                    let start = flat.byte_range(node).start;
+                    let names = scan(&source[flat.byte_range(node)]).into_iter();
+                    self.references.extend(names.map(|name| {
+                        let span = start + name.start..start + name.end;
+                        Reference::at(node, span, Namespace::Values)
+                    }));
                 }
                 Role::Definition { kind, namespace } => self.definitions.push(Definition {
                     node,
@@ -560,7 +569,7 @@ impl ScopeCaptures {
     /// The definition a reference spanning `range` resolves to: the nearest enclosing scope
     /// binding `name` where the reference sits, the latest binding there when several
     /// shadow one another, or `None` for a free name (an import from elsewhere, a builtin). A
-    /// reference reading another namespace tries it first and falls back to the values, where
+    /// type or member reference tries its namespace first and falls back to the values, where
     /// a class declares its type and a path names a free function.
     pub fn lookup_definition(
         &self,
@@ -584,10 +593,12 @@ impl ScopeCaptures {
             }
             None
         };
-        (namespace != Namespace::Values)
-            .then(|| nearest(namespace))
-            .flatten()
-            .or_else(|| nearest(Namespace::Values))
+        match namespace {
+            Namespace::Values | Namespace::Variables => nearest(namespace),
+            Namespace::Types | Namespace::Members => {
+                nearest(namespace).or_else(|| nearest(Namespace::Values))
+            }
+        }
     }
 
     /// Each reference's definition, split into in-file bindings and imports, both sorted by
@@ -666,30 +677,43 @@ fn braced_names(text: &str) -> Vec<Range<usize>> {
 }
 
 /// The byte ranges, within the unparsed code `text`, of its identifier tokens. A name inside
-/// a string or character literal or a comment is none, nor is a number's suffix.
+/// a string or character literal or a comment is none, nor is a number's suffix, nor a
+/// member read after `.` or `->`.
 fn token_names(text: &str) -> Vec<Range<usize>> {
     let mut names = Vec::new();
     let mut at = 0;
+    let mut member = false;
     while let Some(c) = text[at..].chars().next() {
         let rest = &text[at..];
-        let len = if rest.starts_with("//") {
-            rest.find('\n').unwrap_or(rest.len())
-        } else if let Some(body) = rest.strip_prefix("/*") {
-            body.find("*/").map_or(rest.len(), |end| end + 4)
-        } else if c == '"' || c == '\'' {
-            quoted_len(rest, c)
-        } else if is_identifier_char(c) {
-            let len = rest.find(|c| !is_identifier_char(c)).unwrap_or(rest.len());
-            if !c.is_numeric() {
-                names.push(at..at + len);
-            }
-            len
-        } else {
-            c.len_utf8()
-        };
+        let len = token_len(rest, c);
+        if is_identifier_char(c) && !c.is_numeric() && !member {
+            names.push(at..at + len);
+        }
+        let token = &rest[..len];
+        if !c.is_whitespace() && !token.starts_with("//") && !token.starts_with("/*") {
+            member = token == "." || token == "->";
+        }
         at += len;
     }
     names
+}
+
+/// The length of the token `rest` opens with, its first character `c`: a comment, a string or
+/// character literal, an identifier or number, `--` or `->`, or else that one character.
+fn token_len(rest: &str, c: char) -> usize {
+    if rest.starts_with("//") {
+        rest.find('\n').unwrap_or(rest.len())
+    } else if let Some(body) = rest.strip_prefix("/*") {
+        body.find("*/").map_or(rest.len(), |end| end + 4)
+    } else if c == '"' || c == '\'' {
+        quoted_len(rest, c)
+    } else if is_identifier_char(c) {
+        rest.find(|c| !is_identifier_char(c)).unwrap_or(rest.len())
+    } else if rest.starts_with("--") || rest.starts_with("->") {
+        2
+    } else {
+        c.len_utf8()
+    }
 }
 
 /// The length of the literal `rest` opens with its `quote`, through the closing quote a
@@ -740,6 +764,7 @@ fn scope_forest(mut spans: Vec<(Range<usize>, bool)>) -> Vec<ScopeEntry> {
             defs: HashMap::new(),
             types: HashMap::new(),
             members: HashMap::new(),
+            variables: HashMap::new(),
         });
     }
     scopes
@@ -828,9 +853,30 @@ mod tests {
 
     #[test]
     fn token_names_read_identifiers_outside_literals_and_comments() {
-        let text = "do { f(x, 0x1f); g(\"h \\\" i\", 'j'); } /* k */ // l\n m##n";
-        let names: Vec<&str> = token_names(text).into_iter().map(|r| &text[r]).collect();
-        assert_eq!(names, ["do", "f", "x", "g", "m", "n"]);
+        assert_eq!(
+            token_texts("do { f(x, 0x1f); g(\"h \\\" i\", 'j'); } /* k */ // l\n m##n"),
+            ["do", "f", "x", "g", "m", "n"]
+        );
+    }
+
+    #[test]
+    fn token_names_skip_a_member_after_a_dot_or_arrow() {
+        assert_eq!(
+            token_texts("(p)->count + v . size + ns::helper(q.r->s)"),
+            ["p", "v", "ns", "helper", "q"]
+        );
+    }
+
+    #[test]
+    fn token_names_find_an_arrow_as_c_lexes_one() {
+        assert_eq!(
+            token_texts("x-->count + (p)-> /* c */ size"),
+            ["x", "count", "p"]
+        );
+    }
+
+    fn token_texts(text: &str) -> Vec<&str> {
+        token_names(text).into_iter().map(|r| &text[r]).collect()
     }
 
     #[test]

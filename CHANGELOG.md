@@ -34,14 +34,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `unreferenced` no longer reports a JUnit factory that a `@MethodSource` string names.
 - `unreferenced` no longer reports a C or C++ function or type named in a macro body, which
-  deadhead now reads as references.
+  deadhead now reads as references, outside a field read after `.` or `->`.
 - `unreferenced` no longer reports a Ruby method that a subclass or a class mixing in its
   module calls from another file.
 - `unreferenced` no longer reports a Julia definition that a qualified `M.f` names from the
   file defining module `M`.
-- `unreferenced` no longer reports a definition sharing its name with a variable or property
-  in its scope, such as a Julia function beside a variable in a sibling `@testset`, or a PHP
-  method beside a same-named property.
+- A Julia short-form `f(x) = ...` now binds in its own module, as a long-form definition does,
+  so a bare `f()` outside the module no longer reaches it, and one nested in a function is no
+  longer a top-level definition.
+- `unreferenced` no longer reports a Julia function sharing its name with a variable in its
+  scope, as when sibling `@testset` blocks hold each.
+- A PHP method call no longer binds to a same-named property, nor a property read or a
+  `$name` variable to a method or function, so `unreferenced` reports a method only a
+  property's or a variable's name matches.
 
 ## [0.2.0] - 2026-12-12
 

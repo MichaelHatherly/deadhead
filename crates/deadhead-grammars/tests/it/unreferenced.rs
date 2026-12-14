@@ -54,12 +54,24 @@ fn assert_unreferenced(lang: &str, file: &str, src: &str, dead: &[&str]) {
     assert_sites(&[(lang, file, src)], &expected);
 }
 
+/// [`assert_unreferenced`] over `src` as each `(language, file)` of `langs`.
+#[track_caller]
+fn assert_unreferenced_as(langs: &[(&str, &str)], src: &str, dead: &[&str]) {
+    for &(lang, file) in langs {
+        assert_unreferenced(lang, file, src, dead);
+    }
+}
+
 /// [`assert_unreferenced`] over `src` as JavaScript `a.js` and as TypeScript `a.ts`.
 #[track_caller]
 fn assert_unreferenced_ecmascript(src: &str, dead: &[&str]) {
-    for (lang, file) in [("javascript", "a.js"), ("typescript", "a.ts")] {
-        assert_unreferenced(lang, file, src, dead);
-    }
+    assert_unreferenced_as(&[("javascript", "a.js"), ("typescript", "a.ts")], src, dead);
+}
+
+/// [`assert_unreferenced`] over `src` as C `m.c` and as C++ `m.cpp`.
+#[track_caller]
+fn assert_unreferenced_c_family(src: &str, dead: &[&str]) {
+    assert_unreferenced_as(&[("c", "m.c"), ("cpp", "m.cpp")], src, dead);
 }
 
 /// [`assert_sites`] over a corpus of `(file, src)` files all in `lang`.
@@ -256,6 +268,59 @@ fn unreferenced_follows_a_qualified_reference_into_a_module_in_the_same_file() {
     );
 }
 
+// A short-form function binds in its own module, so `A.M.f` reaches it and `A.g` names
+// nothing there.
+#[test]
+fn unreferenced_binds_a_short_form_function_in_its_own_module() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "module A\nmodule M\nf() = 1\ng() = 2\nend\nend\nA.M.f()\nA.g()\n",
+        &["g"],
+    );
+}
+
+// A qualifier may name modules the file does not declare, `Main` or a package module an
+// `include` splices this file into, before the module it does declare.
+#[test]
+fn unreferenced_follows_a_qualifier_through_modules_declared_elsewhere() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "module M\nf() = 1\ng() = 2\nh() = 3\nend\nMain.M.f()\nPkg.M.g()\n",
+        &["h"],
+    );
+}
+
+// A short-form function nested in another is no top-level definition, so only the dead
+// outer function reports.
+#[test]
+fn unreferenced_skips_a_short_form_function_nested_in_another() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "function outer()\n  inner(x) = x\n  inner(1)\nend\n",
+        &["outer"],
+    );
+}
+
+// Inside `A.B`, `M.f` names the sibling `A.M`, found by resolving outward from `B`.
+#[test]
+fn unreferenced_follows_a_qualifier_into_a_sibling_module() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "module A\nmodule M\nf() = 1\nend\nmodule B\nusing ..M\ng() = M.f()\nend\nend\nA.B.g()\n",
+        &[],
+    );
+}
+
+// A bare `f()` outside `module M` does not reach the `f` inside it.
+#[test]
+fn unreferenced_does_not_read_a_bare_call_into_a_module() {
+    assert_unreferenced("julia", "a.jl", "module M\nf() = 1\nend\nf()\n", &["f"]);
+}
+
 // A macro block can scope `m` apart from a variable `m` in a sibling block, though both sit
 // in one scope here, so a reference after both reaches the function as well.
 #[test]
@@ -265,6 +330,56 @@ fn unreferenced_reaches_a_function_sharing_its_name_with_a_variable_in_its_scope
         "a.jl",
         "@testset \"a\" begin\n  m = 1\n  f(m)\nend\n@testset \"b\" begin\n  m(x) = x\n  g(m, 2)\nend\n",
         &[],
+    );
+}
+
+// A PHP method call reads the methods and a property access the properties, so a method
+// beside a same-named property is live only when something calls it.
+#[test]
+fn unreferenced_tells_a_php_method_from_a_same_named_property() {
+    let class = |run: &str| {
+        format!(
+            "<?php\nclass Fmt {{\n  private $parser;\n  public function run($t) {{ return {run}; }}\n  private function parser($t) {{ return $t; }}\n}}\n"
+        )
+    };
+    assert_unreferenced("php", "a.php", &class("$this->parser($t)"), &[]);
+    assert_unreferenced("php", "a.php", &class("$this?->parser($t)"), &[]);
+    assert_unreferenced("php", "a.php", &class("($this->parser)($t)"), &["parser"]);
+    assert_unreferenced("php", "a.php", &class("$this?->parser"), &["parser"]);
+    assert_unreferenced("php", "a.php", &class("self::$parser"), &["parser"]);
+}
+
+// A promoted constructor parameter declares a property, which a property read reaches.
+#[test]
+fn unreferenced_tells_a_php_method_from_a_same_named_promoted_property() {
+    assert_unreferenced(
+        "php",
+        "a.php",
+        "<?php\nclass Fmt {\n  public function __construct(private $parser) {}\n  public function run($t) { return $this->parser; }\n  private function parser($t) { return $t; }\n}\n",
+        &["parser"],
+    );
+}
+
+// A PHP `$parser` local names no function or method, so a same-named method stays dead.
+#[test]
+fn unreferenced_flags_a_php_method_beside_a_same_named_local() {
+    assert_unreferenced(
+        "php",
+        "a.php",
+        "<?php\nclass Fmt {\n  public function run($t) { $parser = $t; return $parser; }\n  private function parser($t) { return $t; }\n}\n",
+        &["parser"],
+    );
+}
+
+// Only a language that rejects a variable and a function sharing a scope lets a reference to
+// the variable reach the function.
+#[test]
+fn unreferenced_flags_a_ruby_method_beside_a_same_named_local() {
+    assert_unreferenced(
+        "ruby",
+        "m.rb",
+        "class C\n  helper = 1\n  puts helper\n  private\n  def helper\n    2\n  end\nend\n",
+        &["helper"],
     );
 }
 
@@ -708,8 +823,14 @@ fn unreferenced_reads_a_c_static_function_as_private() {
 #[test]
 fn unreferenced_reads_the_names_in_a_c_macro_body() {
     let src = "static int work(int x) { return x; }\nstatic int done(int x) { return x; }\nstatic int run(void) { return 0; }\nstatic int quoted(void) { return 0; }\nstatic int noted(void) { return 0; }\n#define POST(x) do { work(x); done(x); } while (0)\n#define IMPL(f) int bench_##f(void) { return f(); }\n#define ALL IMPL(run)\n#define NAME \"quoted\" /* noted */\nint entry(void) { return 1; }\n";
-    assert_unreferenced("c", "m.c", src, &["quoted", "noted"]);
-    assert_unreferenced("cpp", "m.cpp", src, &["quoted", "noted"]);
+    assert_unreferenced_c_family(src, &["quoted", "noted"]);
+}
+
+// A field or member a macro body reads after `->` or `.` names no function.
+#[test]
+fn unreferenced_does_not_read_a_member_in_a_c_macro_body_as_a_call() {
+    let src = "static int count(void) { return 0; }\nstatic int size(void) { return 0; }\n#define COUNT(p) ((p)->count)\n#define SIZE(v) ((v).size)\nint entry(void) { return 1; }\n";
+    assert_unreferenced_c_family(src, &["count", "size"]);
 }
 
 #[test]

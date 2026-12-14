@@ -27,7 +27,7 @@ Catch2	unreachable_after_jump	3
 Catch2	unused_local	52
 Catch2	unused_parameter	68
 Flux.jl	commit	3335eb4b42a293314bae222e3d42a91d8445413e
-Flux.jl	back_edge	2
+Flux.jl	back_edge	1
 Flux.jl	boolean_complexity	2
 Flux.jl	cognitive_complexity	105
 Flux.jl	cyclomatic	102
@@ -48,13 +48,13 @@ Flux.jl	npath	121
 Flux.jl	parameter_count	93
 Flux.jl	reimplementation	97
 Flux.jl	return_count	4
-Flux.jl	scattered	2
+Flux.jl	scattered	3
 Flux.jl	shadowed_variable	28
 Flux.jl	split_audience	8
 Flux.jl	stub_marker	10
 Flux.jl	trivial_wrapper	527
 Flux.jl	unnatural	40
-Flux.jl	unreferenced	42
+Flux.jl	unreferenced	39
 Flux.jl	unused_local	17
 Flux.jl	unused_parameter	154
 axios	commit	1ac7a189c416c7ce37a3d876e3c04c20dcc79627
@@ -221,7 +221,7 @@ monolog	boolean_complexity	1
 monolog	broad_catch	25
 monolog	cognitive_complexity	84
 monolog	cyclomatic	110
-monolog	distant_definition	17
+monolog	distant_definition	23
 monolog	duplicate	79
 monolog	empty_body	10
 monolog	empty_catch	10

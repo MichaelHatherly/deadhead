@@ -651,7 +651,9 @@ pub fn reference_name(
 
 /// Each reference `view` left unbound that a qualified access names into a module the same
 /// file defines, `M.f` beside `module M`, paired with that module's definition of the name.
-/// The scope walk misses it because the module's scope does not enclose the reference.
+/// The scope walk misses it because the module's scope does not enclose the reference. The
+/// qualifier resolves outward from the modules around the reference, then without its
+/// leading modules, which can be `Main` or declared in another file.
 pub(crate) fn module_bindings(
     view: &FileView<'_>,
     regions: &[ModuleRegion],
@@ -660,16 +662,16 @@ pub(crate) fn module_bindings(
     let (flat, source) = (view.flat, view.source);
     let caps = view.index.scope_captures();
     let scopes = caps.scopes();
-    let mut members: HashMap<String, NodeId> = HashMap::new();
+    let mut members: HashMap<(Vec<String>, &str), NodeId> = HashMap::new();
     for d in caps.definitions() {
         let Some(owner) = caps.definition_scope(d, flat.byte_range(d.node())) else {
             continue;
         };
         let span = scopes[owner].byte_range();
-        if let Some(region) = regions.iter().find(|r| r.span == span) {
+        if regions.iter().any(|r| r.span == span) {
             let name = name_text(flat, d.node(), source);
             members
-                .entry(format!("{}{}{name}", region.name, access.separator))
+                .entry((module_path_of(regions, &span), name))
                 .or_insert(d.node());
         }
     }
@@ -685,10 +687,43 @@ pub(crate) fn module_bindings(
                 && view.index.import(n).is_none()
         })
         .filter_map(|r| {
-            let key = reference_name(view, Some(access), r.node(), r.name(source));
-            Some((r.node(), *members.get(&key)?))
+            let qualifier = qualifier_path(flat, source, r.node(), access)?;
+            let around = module_path_of(regions, &r.byte_range());
+            (0..qualifier.len()).find_map(|from| {
+                (0..=around.len()).rev().find_map(|depth| {
+                    let path = around[..depth]
+                        .iter()
+                        .map(String::as_str)
+                        .chain(qualifier[from..].iter().copied());
+                    let key = (path.map(str::to_owned).collect(), r.name(source));
+                    members.get(&key).map(|&d| (r.node(), d))
+                })
+            })
         })
         .collect()
+}
+
+/// The modules a qualified access names before `node`, its last component: `[B, M]` for `Q`
+/// in `B.M.Q`. `None` when `node` is no qualified access's last component.
+fn qualifier_path<'s>(
+    flat: &FlatTree,
+    source: &'s str,
+    node: NodeId,
+    access: &ModuleAccess,
+) -> Option<Vec<&'s str>> {
+    let parent = flat.parent(node)?;
+    if flat.kind_name(parent) != access.access || flat.children(parent).last() != Some(node) {
+        return None;
+    }
+    let mut qualifier = flat.first_child(parent).filter(|&q| q != node)?;
+    let mut path = Vec::new();
+    while flat.kind_name(qualifier) == access.access {
+        path.push(name_text(flat, flat.children(qualifier).last()?, source));
+        qualifier = flat.first_child(qualifier)?;
+    }
+    path.push(name_text(flat, qualifier, source));
+    path.reverse();
+    Some(path)
 }
 
 /// How a linkage model lets one file see another's names.
@@ -714,18 +749,11 @@ pub enum LinkageModel {
 /// `external_linkage`, where set, makes a splice a translation unit. A definition is then
 /// visible from the files that reach its own along include edges, in the include direction,
 /// and across the rest of the inclusion component only when the linker joins it. Unset, a
-/// splice shares every file-scope name across its component, unless `splice_per_root` is
-/// set: then a file sees only the files it shares a root with, its includers and what they
-/// and it include, so two scripts including one setup file stay apart.
+/// splice shares every file-scope name across its component, unless the language has
+/// [`LinkageFlag::SplicePerRoot`]. `flags` lists that and the language's other traits.
 ///
 /// Visible to another file and public are different questions: a Julia name is visible
 /// across an `include` splice without being exported.
-///
-/// `roots_namesake_dir` marks a language where `a/b.rs` is the module whose submodules sit
-/// in `a/b/`, so the file belongs with that directory.
-///
-/// `inherits_members` marks a language where a class calls the members of the classes it
-/// extends or mixes in bare, so a file sees the members of its classes' ancestors.
 #[derive(Clone, Copy)]
 pub struct Linkage {
     pub model: LinkageModel,
@@ -736,9 +764,31 @@ pub struct Linkage {
     pub external_root: fn(&FlatTree, &str, NodeId) -> bool,
     pub access: Option<ModuleAccess>,
     pub external_linkage: Option<fn(&CorpusDef) -> bool>,
-    pub splice_per_root: bool,
-    pub roots_namesake_dir: bool,
-    pub inherits_members: bool,
+    pub flags: &'static [LinkageFlag],
+}
+
+impl Linkage {
+    pub fn has(&self, flag: LinkageFlag) -> bool {
+        self.flags.contains(&flag)
+    }
+}
+
+/// A trait of a language's linkage that most languages lack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkageFlag {
+    /// A file in a splice sees only the files it shares a root with, its includers and what
+    /// they and it include, so two scripts including one setup file stay apart.
+    SplicePerRoot,
+    /// `a/b.rs` is the module whose submodules sit in `a/b/`, so the file belongs with that
+    /// directory.
+    RootsNamesakeDir,
+    /// A class calls the members of the classes it extends or mixes in bare, so a file sees
+    /// the members of its classes' ancestors.
+    InheritsMembers,
+    /// The language rejects a variable and a function sharing a name in one scope. A scope
+    /// table holding both then means a macro scoped each apart, so a reference to the
+    /// variable may name the function.
+    OneBindingPerName,
 }
 
 impl std::fmt::Debug for Linkage {
@@ -767,9 +817,7 @@ const fn link(
         external_root: no_external_root,
         access: None,
         external_linkage: None,
-        splice_per_root: false,
-        roots_namesake_dir: false,
-        inherits_members: false,
+        flags: &[],
     }
 }
 
@@ -782,7 +830,7 @@ pub static LINKAGES: [(&str, Linkage); 11] = {
             "julia",
             Linkage {
                 external_root: julia_external_root,
-                splice_per_root: true,
+                flags: &[LinkageFlag::SplicePerRoot, LinkageFlag::OneBindingPerName],
                 access: Some(ModuleAccess {
                     access: "field_expression",
                     separator: ".",
@@ -825,7 +873,7 @@ pub static LINKAGES: [(&str, Linkage); 11] = {
         (
             "ruby",
             Linkage {
-                inherits_members: true,
+                flags: &[LinkageFlag::InheritsMembers],
                 ..link(
                     Splice,
                     ruby_resolve,
@@ -878,7 +926,7 @@ pub static LINKAGES: [(&str, Linkage); 11] = {
         (
             "rust",
             Linkage {
-                roots_namesake_dir: true,
+                flags: &[LinkageFlag::RootsNamesakeDir],
                 ..link(
                     Import,
                     rust_resolve,
@@ -1421,28 +1469,27 @@ impl VisibilityIndex<'_> {
         let here = self.splice(at);
         let none = BTreeSet::new();
         let unit = link.external_linkage.map(|linked| (linked, self.reach(at)));
-        let namespace = link.splice_per_root.then(|| self.namespace(at));
-        let ancestors = if link.inherits_members {
+        let namespace = link
+            .has(LinkageFlag::SplicePerRoot)
+            .then(|| self.namespace(at));
+        let ancestors = if link.has(LinkageFlag::InheritsMembers) {
             self.ancestors(at, members)
         } else {
             BTreeSet::new()
         };
-        for &di in members {
-            let d = &self.defs[di];
-            if d.file == at
+        let hidden = |d: &CorpusDef| {
+            d.file == at
                 || unit
                     .as_ref()
                     .is_some_and(|(linked, reach)| !linked(d) && !reach.contains(&d.file))
                 || namespace.as_ref().is_some_and(|ns| !ns.contains(&d.file))
-            {
+        };
+        for &di in members {
+            let d = &self.defs[di];
+            if hidden(d) {
                 continue;
             }
-            if (link.is_exported)(d, &none)
-                || self.in_namespace(d, here)
-                || d.module_path
-                    .last()
-                    .is_some_and(|class| ancestors.contains(class.as_str()))
-            {
+            if (link.is_exported)(d, &none) || self.named_bare(d, here, &ancestors) {
                 see(&mut names, d.name.clone(), di);
             }
             if let Some(key) = self.qualified_name(d, link.access.as_ref()) {
@@ -1450,6 +1497,15 @@ impl VisibilityIndex<'_> {
             }
         }
         names
+    }
+
+    /// Whether a file spliced into namespace `here` names `d` bare: `d` shares that namespace,
+    /// or sits in one of the `ancestors` the file's classes inherit from.
+    fn named_bare(&self, d: &CorpusDef, here: &[String], ancestors: &BTreeSet<&str>) -> bool {
+        self.in_namespace(d, here)
+            || d.module_path
+                .last()
+                .is_some_and(|class| ancestors.contains(class.as_str()))
     }
 
     /// The classes and modules whose members `at` calls bare: those its own classes extend or

@@ -19,6 +19,19 @@
 (do_clause) @scope
 (comprehension_expression) @scope
 (generator) @scope
+; A short-form `f(x) = ...` is a function too, so its name hoists out of it to the
+; enclosing module, as a long-form definition's does.
+(assignment . [
+  (call_expression . (identifier))
+  (typed_expression . [
+    (call_expression . (identifier))
+    (where_expression . (call_expression . (identifier)))
+  ])
+  (where_expression . [
+    (call_expression . (identifier))
+    (typed_expression . (call_expression . (identifier)))
+  ])
+]) @scope
 
 ; --- Function and macro names (hoisted to the enclosing scope) ---
 ; Each signature shape is an alternative under one root: tree-sitter analyses a parent

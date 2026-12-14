@@ -148,10 +148,10 @@ pub use libraries::{
     reference_indices,
 };
 pub use linkage::{
-    CorpusDef, CorpusPaths, ImportStatement, LINKAGES, Linkage, LinkageCaptures, LinkageModel,
-    ModuleAccess, ModuleRegion, SpliceTarget, Visibility, Visible, file_symbols, is_symbol_kind,
-    is_type_kind, linkage, module_path_of, posix_dirname, reference_name, resolved_targets,
-    to_posix,
+    CorpusDef, CorpusPaths, ImportStatement, LINKAGES, Linkage, LinkageCaptures, LinkageFlag,
+    LinkageModel, ModuleAccess, ModuleRegion, SpliceTarget, Visibility, Visible, file_symbols,
+    is_symbol_kind, is_type_kind, linkage, module_path_of, posix_dirname, reference_name,
+    resolved_targets, to_posix,
 };
 pub use mermaid::{
     EdgeDelta, Focus, Granularity, GraphKind, GraphRequest, GraphViewError, MERMAID_MAX_EDGES,

@@ -304,9 +304,18 @@ pub fn corpus_visibility(files: &[FileDigest], table: &SymbolTable) -> Vec<Visib
     visible_defs(files, table, &corpus, &DeclaredLinkage::new(files, &corpus))
 }
 
+/// Whether a reference reading `reference` can reach a definition bound in `def`.
+fn reaches(reference: Namespace, def: Namespace) -> bool {
+    match def {
+        Namespace::Members | Namespace::Variables => reference == def,
+        Namespace::Values | Namespace::Types => reference != Namespace::Variables,
+    }
+}
+
 /// Every cross-file reference in `files` its file's `visible` map admits, in file order,
 /// each with the candidates among `table`'s definitions its name reaches. A member, such as
-/// a Go method, is reached only by a member reference, as within a file. A reference in
+/// a Go method, is reached only by a member reference and a variable only by a variable
+/// reference, as within a file. A reference in
 /// top-level code is kept: the reachability pass reads it as a root edge.
 pub fn corpus_references(
     files: &[FileDigest],
@@ -324,10 +333,7 @@ pub fn corpus_references(
                         .get(&reference.name)?
                         .iter()
                         .copied()
-                        .filter(|&di| {
-                            table.defs[di].namespace != Namespace::Members
-                                || reference.namespace == Namespace::Members
-                        })
+                        .filter(|&di| reaches(reference.namespace, table.defs[di].namespace))
                         .collect();
                     if candidates.is_empty() {
                         return None;

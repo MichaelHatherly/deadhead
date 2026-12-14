@@ -1783,7 +1783,8 @@ to 1 (`malloc.c` used by `malloc-check.c`). jq does not move.
 tree-sitter keeps a `#define` body as unparsed text, so Dendro.jl reads no name in it, and a
 `static` called only through a macro reports `unreferenced`. A macro's uses cannot be traced
 either. The port reads every identifier token in a C or C++ macro body as a reference from
-where the macro is defined, outside its string and character literals and comments. A
+where the macro is defined, outside its string and character literals and comments. A name
+after `.` or `->` is a field the macro reads, so it names nothing. A
 `static` that a macro body names is therefore live whether or not anything expands the macro.
 
 Over the twelve snapshot corpora only libuv moves. `unreferenced` 72 to 52: the thirteen
@@ -1814,23 +1815,53 @@ Over the twelve snapshot corpora only puma moves. `unreferenced` 36 to 3: 30 pri
 Dendro.jl resolves a qualified `M.f` only against other files, so a file that defines
 `module M` and calls `M.f` outside it leaves `f` `unreferenced`: the scope walk climbs from the
 reference and never enters `M`. The port binds such a reference in the file to the
-definition `M` holds directly, beside the cross-file candidates it already had.
+definition `M` holds directly, beside the cross-file candidates it already had. It resolves the
+qualifier outward from the modules around the reference, so `B.M.f` reaches `B`'s `M` when
+another module of the file holds an `M` too, and `M.f` inside `A.B` reaches a sibling `A.M`.
+Failing that, it drops the qualifier's leading modules, which can be `Main` or declared in
+another file, so `Main.M.f` still reaches `M`. A module another package declares under the
+same name is read as the file's own, so `Other.M.f` keeps `M`'s `f` live too.
 
 Over the twelve snapshot corpora only Flux.jl moves: `unreferenced` 44 to 43, for
 `MacroTest.TwoThirds`.
 
+## A Julia short-form function has its own scope
+
+Dendro.jl gives a long-form `function f ... end` a scope but not a short-form `f(x) = ...`,
+so hoisting the short form's name lifts it past the scope around it: out of `module M` into
+the module enclosing `M`, or out of a function into the file. A bare `f()` outside `M` then
+reaches `M`'s `f`, and a helper nested in a function reads as top-level. The port scopes the
+short form as it does the long one.
+
+Over the twelve snapshot corpora only Flux.jl moves. `unreferenced` 42 to 39 for three helpers
+nested in functions. `back_edge` 2 to 1 and `scattered` 2 to 3 follow, partly because a
+reference to an overloaded name now resolves to another of its methods.
+
 ## A definition sharing its name with a variable stays in its scope
 
 Dendro.jl files only the first definition of a name bound throughout a scope, so a function
-or method sharing its name with an earlier variable or property never enters the scope, and
-a reference to it reads the variable. The port keeps every one; a lookup still takes the
-first, and `unreferenced` lets a reference to the variable reach the same-named definition.
-Julia rejects the pair in one scope, so it appears where a macro such as `@testset` scopes
-each block apart.
+sharing its name with an earlier variable never enters the scope. The port keeps every one,
+and a lookup still takes the first. Julia rejects a variable and a function sharing a name
+in one scope, so the pair appears only where a macro such as `@testset` scopes each block
+apart. There `unreferenced` lets a reference to the variable reach the same-named function;
+other languages keep the variable alone.
 
-Over the twelve snapshot corpora, `unreferenced` moves in two. Flux.jl goes 43 to 42, for a
-function `m` beside a variable `m` in an earlier `@testset`. monolog goes 4 to 2, for a
+Over the twelve snapshot corpora only Flux.jl moves: `unreferenced` 43 to 42, for a function
+`m` beside a variable `m` in an earlier `@testset`.
+
+## A PHP property read names a member
+
+Dendro.jl reads every PHP name in one namespace, so a `$this->parser($e)` call beside a
+property `$parser` declared first binds to the property, and the method reports
+`unreferenced`. The port binds properties as members and reads `$this->name`,
+`$object?->name` and `Class::$name` as member references. A call then reaches the method and
+a property read the property. A bare `$name` reads a variable namespace of its own, which no
+function, method or constant shares, in its file or another.
+
+Over the twelve snapshot corpora only monolog moves. `unreferenced` goes 4 to 2, for a
 `stacktracesParser` method beside its same-named property and the helper it calls.
+`distant_definition` goes 17 to 23: a parameter such as `$useAttachment` no longer counts as
+a use of the method `useAttachment`, and the percentile cutoff falls with those false uses.
 
 ## A Rust module file groups with its submodules' directory
 
