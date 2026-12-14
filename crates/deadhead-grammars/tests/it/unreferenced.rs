@@ -323,6 +323,17 @@ fn unreferenced_tells_a_php_method_from_a_same_named_property() {
     assert_unreferenced("php", "a.php", &class("($this->parser)($t)"), &["parser"]);
 }
 
+// A PHP `$parser` local names no function or method, so a same-named method stays dead.
+#[test]
+fn unreferenced_flags_a_php_method_beside_a_same_named_local() {
+    assert_unreferenced(
+        "php",
+        "a.php",
+        "<?php\nclass Fmt {\n  public function run($t) { $parser = $t; return $parser; }\n  private function parser($t) { return $t; }\n}\n",
+        &["parser"],
+    );
+}
+
 // Only a language that rejects a variable and a function sharing a scope lets a reference to
 // the variable reach the function.
 #[test]

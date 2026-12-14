@@ -116,13 +116,17 @@ pub(crate) fn deliberately_unused(name: &str) -> bool {
 /// values. `@definition.type.<kind>` binds in the types, a language's second namespace, and
 /// `@reference.type` marks a type position. `@definition.member.<kind>` binds a name only a
 /// qualified access reaches, a Rust method behind `self.` or `Self::`, and `@reference.member`
-/// marks such an access. A reference reads its own namespace, then falls back to the values.
+/// marks such an access. `@definition.variable.<kind>` and `@reference.variable` name a
+/// variable a sigil sets apart from every other name, PHP's `$name`. A type or member
+/// reference reads its own namespace, then falls back to the values; a variable reference
+/// reads only the variables.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Namespace {
     #[default]
     Values,
     Types,
     Members,
+    Variables,
 }
 
 /// How a scopes query capture is read.
@@ -179,6 +183,7 @@ impl Role {
             "" => Namespace::Values,
             ".type" => Namespace::Types,
             ".member" => Namespace::Members,
+            ".variable" => Namespace::Variables,
             _ => return None,
         };
         Some(Self::Reference { namespace })
@@ -190,6 +195,8 @@ impl Role {
             (Namespace::Types, kind)
         } else if let Some(kind) = rest.strip_prefix("member.") {
             (Namespace::Members, kind)
+        } else if let Some(kind) = rest.strip_prefix("variable.") {
+            (Namespace::Variables, kind)
         } else {
             (Namespace::Values, rest)
         };
@@ -236,6 +243,7 @@ pub struct ScopeEntry {
     defs: NameTable,
     types: NameTable,
     members: NameTable,
+    variables: NameTable,
 }
 
 impl ScopeEntry {
@@ -273,6 +281,7 @@ impl ScopeEntry {
             Namespace::Values => &self.defs,
             Namespace::Types => &self.types,
             Namespace::Members => &self.members,
+            Namespace::Variables => &self.variables,
         }
     }
 
@@ -281,6 +290,7 @@ impl ScopeEntry {
             Namespace::Values => &mut self.defs,
             Namespace::Types => &mut self.types,
             Namespace::Members => &mut self.members,
+            Namespace::Variables => &mut self.variables,
         }
     }
 
@@ -559,7 +569,7 @@ impl ScopeCaptures {
     /// The definition a reference spanning `range` resolves to: the nearest enclosing scope
     /// binding `name` where the reference sits, the latest binding there when several
     /// shadow one another, or `None` for a free name (an import from elsewhere, a builtin). A
-    /// reference reading another namespace tries it first and falls back to the values, where
+    /// type or member reference tries its namespace first and falls back to the values, where
     /// a class declares its type and a path names a free function.
     pub fn lookup_definition(
         &self,
@@ -583,10 +593,12 @@ impl ScopeCaptures {
             }
             None
         };
-        (namespace != Namespace::Values)
-            .then(|| nearest(namespace))
-            .flatten()
-            .or_else(|| nearest(Namespace::Values))
+        match namespace {
+            Namespace::Values | Namespace::Variables => nearest(namespace),
+            Namespace::Types | Namespace::Members => {
+                nearest(namespace).or_else(|| nearest(Namespace::Values))
+            }
+        }
     }
 
     /// Each reference's definition, split into in-file bindings and imports, both sorted by
@@ -752,6 +764,7 @@ fn scope_forest(mut spans: Vec<(Range<usize>, bool)>) -> Vec<ScopeEntry> {
             defs: HashMap::new(),
             types: HashMap::new(),
             members: HashMap::new(),
+            variables: HashMap::new(),
         });
     }
     scopes

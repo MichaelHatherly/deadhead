@@ -22,10 +22,11 @@
 
 ; --- References ---
 ; A property read names a member, kept apart from the methods and functions a call reads,
-; so a method beside a same-named property is reached only by a call.
+; so a method beside a same-named property is reached only by a call. A `$name` local
+; names a variable, which no function or method shares.
 ((name) @reference
   (#not-has-parent? @reference variable_name member_access_expression nullsafe_member_access_expression))
-((variable_name (name) @reference) @_variable
+((variable_name (name) @reference.variable) @_variable
   (#not-has-parent? @_variable scoped_property_access_expression))
 (member_access_expression name: (name) @reference.member)
 (nullsafe_member_access_expression name: (name) @reference.member)

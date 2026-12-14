@@ -44,8 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer a top-level definition.
 - `unreferenced` no longer reports a Julia function sharing its name with a variable in its
   scope, as when sibling `@testset` blocks hold each.
-- A PHP method call no longer binds to a same-named property, nor a property read to a
-  method, so `unreferenced` reports a method only a property's name matches.
+- A PHP method call no longer binds to a same-named property, nor a property read or a
+  `$name` variable to a method or function, so `unreferenced` reports a method only a
+  property's or a variable's name matches.
 
 ## [0.2.0] - 2026-12-12
 

@@ -1852,11 +1852,14 @@ Over the twelve snapshot corpora only Flux.jl moves: `unreferenced` 43 to 42, fo
 Dendro.jl reads every PHP name in one namespace, so a `$this->parser($e)` call beside a
 property `$parser` declared first binds to the property, and the method reports
 `unreferenced`. The port binds properties as members and reads `$this->name`,
-`$object?->name` and `Class::$name` as member references. A call then reaches the method, a
-property read the property, and a bare `$name`, a local, neither.
+`$object?->name` and `Class::$name` as member references. A call then reaches the method and
+a property read the property. A bare `$name` reads a variable namespace of its own, which no
+function, method or constant shares, in its file or another.
 
-Over the twelve snapshot corpora only monolog moves: `unreferenced` 4 to 2, for a
+Over the twelve snapshot corpora only monolog moves. `unreferenced` goes 4 to 2, for a
 `stacktracesParser` method beside its same-named property and the helper it calls.
+`distant_definition` goes 17 to 23: a parameter such as `$useAttachment` no longer counts as
+a use of the method `useAttachment`, and the percentile cutoff falls with those false uses.
 
 ## A Rust module file groups with its submodules' directory
 

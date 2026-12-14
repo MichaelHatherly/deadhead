@@ -221,7 +221,7 @@ monolog	boolean_complexity	1
 monolog	broad_catch	25
 monolog	cognitive_complexity	84
 monolog	cyclomatic	110
-monolog	distant_definition	17
+monolog	distant_definition	23
 monolog	duplicate	79
 monolog	empty_body	10
 monolog	empty_catch	10
