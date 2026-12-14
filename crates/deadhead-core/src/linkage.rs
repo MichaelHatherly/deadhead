@@ -23,12 +23,22 @@ use crate::units::FileView;
 
 /// A namespace region: its byte span and name, a Julia `module`, a Rust `mod`, a C++
 /// `namespace`. A class region also carries the name of the class it extends, empty when it
-/// extends nothing or the language tags no base.
+/// extends nothing or the language tags no base, and the modules it mixes in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleRegion {
     pub span: Range<usize>,
     pub name: String,
     pub base: String,
+    pub mixins: Vec<String>,
+}
+
+impl ModuleRegion {
+    /// The classes and modules whose members the region inherits: its base, then its mixins.
+    pub fn parents(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.base.as_str())
+            .filter(|b| !b.is_empty())
+            .chain(self.mixins.iter().map(String::as_str))
+    }
 }
 
 /// One import statement: the module string its `@import.from` names, the names it brings
@@ -56,6 +66,7 @@ pub(crate) enum Role {
     Module,
     ModuleName,
     ModuleBase,
+    ModuleMixin,
     Export,
     ExternalRoot,
     Import,
@@ -67,10 +78,11 @@ pub(crate) enum Role {
 }
 
 /// Each imports query capture name a role reads, by name.
-const ROLE_NAMES: [(&str, Role); 9] = [
+const ROLE_NAMES: [(&str, Role); 10] = [
     ("module", Role::Module),
     ("module.name", Role::ModuleName),
     ("module.base", Role::ModuleBase),
+    ("module.mixin", Role::ModuleMixin),
     ("export", Role::Export),
     ("external_root", Role::ExternalRoot),
     ("import", Role::Import),
@@ -108,6 +120,7 @@ struct RawCaptures {
     modules: Vec<NodeId>,
     module_names: Vec<NodeId>,
     module_bases: Vec<NodeId>,
+    module_mixins: Vec<NodeId>,
     imports: Vec<NodeId>,
     froms: Vec<NodeId>,
     names: Vec<NodeId>,
@@ -121,6 +134,7 @@ impl RawCaptures {
             Role::Module => &mut self.modules,
             Role::ModuleName => &mut self.module_names,
             Role::ModuleBase => &mut self.module_bases,
+            Role::ModuleMixin => &mut self.module_mixins,
             Role::Import => &mut self.imports,
             Role::ImportFrom => &mut self.froms,
             Role::ImportName => &mut self.names,
@@ -176,13 +190,20 @@ impl LinkageCollector {
         out.external_roots.sort_unstable();
         out.external_roots.dedup();
         let spans: Vec<_> = raw.modules.iter().map(|&n| flat.byte_range(n)).collect();
-        let names = region_labels(&spans, &raw.module_names, flat, source);
-        let bases = region_labels(&spans, &raw.module_bases, flat, source);
+        let names = region_texts(&spans, &raw.module_names, flat, source);
+        let bases = region_texts(&spans, &raw.module_bases, flat, source);
+        let mixins = region_texts(&spans, &raw.module_mixins, flat, source);
         out.regions = spans
             .into_iter()
             .zip(names)
             .zip(bases)
-            .map(|((span, name), base)| ModuleRegion { span, name, base })
+            .zip(mixins)
+            .map(|(((span, name), base), mixins)| ModuleRegion {
+                span,
+                name: first(name),
+                base: first(base),
+                mixins,
+            })
             .collect();
         out.imports = import_statements(&raw, flat, source);
         out
@@ -235,15 +256,14 @@ fn contains(outer: &Range<usize>, inner: &Range<usize>) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
 }
 
-/// One label per span: the text of the first node whose innermost containing span it is,
-/// or "".
-fn region_labels(
+/// Per span, the text of each node whose innermost containing span it is, in node order.
+fn region_texts(
     spans: &[Range<usize>],
     nodes: &[NodeId],
     flat: &FlatTree,
     source: &str,
-) -> Vec<String> {
-    let mut labels = vec![String::new(); spans.len()];
+) -> Vec<Vec<String>> {
+    let mut texts = vec![Vec::new(); spans.len()];
     for &n in nodes {
         let range = flat.byte_range(n);
         let mut best: Option<usize> = None;
@@ -252,13 +272,16 @@ fn region_labels(
                 best = Some(k);
             }
         }
-        if let Some(b) = best
-            && labels[b].is_empty()
-        {
-            name_text(flat, n, source).clone_into(&mut labels[b]);
+        if let Some(b) = best {
+            texts[b].push(name_text(flat, n, source).to_owned());
         }
     }
-    labels
+    texts
+}
+
+/// The first of a region's `texts`, or "" when it has none.
+fn first(texts: Vec<String>) -> String {
+    texts.into_iter().next().unwrap_or_default()
 }
 
 /// Each `@import` statement paired with the first `@import.from` inside it and every
@@ -626,6 +649,48 @@ pub fn reference_name(
     qualified.unwrap_or_else(|| name.to_owned())
 }
 
+/// Each reference `view` left unbound that a qualified access names into a module the same
+/// file defines, `M.f` beside `module M`, paired with that module's definition of the name.
+/// The scope walk misses it because the module's scope does not enclose the reference.
+pub(crate) fn module_bindings(
+    view: &FileView<'_>,
+    regions: &[ModuleRegion],
+    access: &ModuleAccess,
+) -> Vec<(NodeId, NodeId)> {
+    let (flat, source) = (view.flat, view.source);
+    let caps = view.index.scope_captures();
+    let scopes = caps.scopes();
+    let mut members: HashMap<String, NodeId> = HashMap::new();
+    for d in caps.definitions() {
+        let Some(owner) = caps.definition_scope(d, flat.byte_range(d.node())) else {
+            continue;
+        };
+        let span = scopes[owner].byte_range();
+        if let Some(region) = regions.iter().find(|r| r.span == span) {
+            let name = name_text(flat, d.node(), source);
+            members
+                .entry(format!("{}{}{name}", region.name, access.separator))
+                .or_insert(d.node());
+        }
+    }
+    if members.is_empty() {
+        return Vec::new();
+    }
+    caps.references()
+        .iter()
+        .filter(|r| {
+            let n = r.node();
+            !caps.is_definition(n)
+                && view.index.binding(n).is_none()
+                && view.index.import(n).is_none()
+        })
+        .filter_map(|r| {
+            let key = reference_name(view, Some(access), r.node(), r.name(source));
+            Some((r.node(), *members.get(&key)?))
+        })
+        .collect()
+}
+
 /// How a linkage model lets one file see another's names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkageModel {
@@ -658,6 +723,9 @@ pub enum LinkageModel {
 ///
 /// `roots_namesake_dir` marks a language where `a/b.rs` is the module whose submodules sit
 /// in `a/b/`, so the file belongs with that directory.
+///
+/// `inherits_members` marks a language where a class calls the members of the classes it
+/// extends or mixes in bare, so a file sees the members of its classes' ancestors.
 #[derive(Clone, Copy)]
 pub struct Linkage {
     pub model: LinkageModel,
@@ -670,6 +738,7 @@ pub struct Linkage {
     pub external_linkage: Option<fn(&CorpusDef) -> bool>,
     pub splice_per_root: bool,
     pub roots_namesake_dir: bool,
+    pub inherits_members: bool,
 }
 
 impl std::fmt::Debug for Linkage {
@@ -700,6 +769,7 @@ const fn link(
         external_linkage: None,
         splice_per_root: false,
         roots_namesake_dir: false,
+        inherits_members: false,
     }
 }
 
@@ -754,13 +824,16 @@ pub static LINKAGES: [(&str, Linkage); 11] = {
         ),
         (
             "ruby",
-            link(
-                Splice,
-                ruby_resolve,
-                splice_exported,
-                modifier_public,
-                ruby_visibility,
-            ),
+            Linkage {
+                inherits_members: true,
+                ..link(
+                    Splice,
+                    ruby_resolve,
+                    splice_exported,
+                    modifier_public,
+                    ruby_visibility,
+                )
+            },
         ),
         (
             "go",
@@ -1349,6 +1422,11 @@ impl VisibilityIndex<'_> {
         let none = BTreeSet::new();
         let unit = link.external_linkage.map(|linked| (linked, self.reach(at)));
         let namespace = link.splice_per_root.then(|| self.namespace(at));
+        let ancestors = if link.inherits_members {
+            self.ancestors(at, members)
+        } else {
+            BTreeSet::new()
+        };
         for &di in members {
             let d = &self.defs[di];
             if d.file == at
@@ -1359,7 +1437,12 @@ impl VisibilityIndex<'_> {
             {
                 continue;
             }
-            if (link.is_exported)(d, &none) || self.in_namespace(d, here) {
+            if (link.is_exported)(d, &none)
+                || self.in_namespace(d, here)
+                || d.module_path
+                    .last()
+                    .is_some_and(|class| ancestors.contains(class.as_str()))
+            {
                 see(&mut names, d.name.clone(), di);
             }
             if let Some(key) = self.qualified_name(d, link.access.as_ref()) {
@@ -1367,6 +1450,26 @@ impl VisibilityIndex<'_> {
             }
         }
         names
+    }
+
+    /// The classes and modules whose members `at` calls bare: those its own classes extend or
+    /// mix in, then theirs in turn among the classes of the files defining `members`, each
+    /// matched by name.
+    fn ancestors(&self, at: usize, members: &[usize]) -> BTreeSet<&str> {
+        let regions = |f: usize| self.files[f].linkage().regions();
+        let files: BTreeSet<usize> = members.iter().map(|&di| self.defs[di].file).collect();
+        let mut parents: HashMap<&str, Vec<&str>> = HashMap::new();
+        for r in files.into_iter().flat_map(regions) {
+            parents.entry(&r.name).or_default().extend(r.parents());
+        }
+        let mut out = BTreeSet::new();
+        let mut pending: Vec<&str> = regions(at).iter().flat_map(ModuleRegion::parents).collect();
+        while let Some(name) = pending.pop() {
+            if out.insert(name) {
+                pending.extend(parents.get(name).into_iter().flatten());
+            }
+        }
+        out
     }
 
     /// The files `at` compiles alongside: whatever `at`, and every file including it directly

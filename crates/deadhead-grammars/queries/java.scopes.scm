@@ -46,3 +46,14 @@
 ; --- Fields ---
 ; A field binds in the class body, where `this.name` and a bare `name` both find it.
 (field_declaration declarator: (variable_declarator name: (identifier) @definition.field))
+
+; --- Factory names in strings ---
+; JUnit calls a `@MethodSource` factory by the name its string spells, so a bare name there
+; reads the members as a call does. A `Class#method` name reaches outside the file.
+((annotation
+   name: [(identifier) @_source (scoped_identifier name: (identifier) @_source)]
+   arguments: (annotation_argument_list
+     [(string_literal (string_fragment) @reference.member)
+      (element_value_array_initializer (string_literal (string_fragment) @reference.member))]))
+ (#eq? @_source "MethodSource")
+ (#match? @reference.member "^[A-Za-z_$][A-Za-z0-9_$]*$"))

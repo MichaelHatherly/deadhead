@@ -13,7 +13,7 @@ use tracing::info_span;
 use crate::clones::{SubtreeHashes, kind_hashes};
 use crate::file_query::FileQuery;
 use crate::flat_tree::{FlatTree, ParsedFile, StoredTree};
-use crate::linkage::LinkageCaptures;
+use crate::linkage::{LinkageCaptures, linkage, module_bindings};
 use crate::patterns::{PatternQuery, index_patterns};
 use crate::predicates::PredicateError;
 use crate::profile::LanguageProfile;
@@ -382,6 +382,15 @@ fn digest(
     let read = info_span!("queries").in_scope(|| language.compiled.queries.run(parsed));
     let scan = matches!(reading, Reading::Scan(_));
     let mut index = QueryIndex::from_captures(parsed, read.concepts, read.scopes, scan);
+    if scan && let Some(access) = linkage(&language.profile().name).and_then(|l| l.access.as_ref())
+    {
+        let pairs = module_bindings(
+            &FileView::new(&tree, &index, &source),
+            read.linkage.regions(),
+            access,
+        );
+        index.add_bindings(pairs);
+    }
     if scan && !language.patterns.is_empty() {
         add_patterns(language, parsed, &mut index, path)?;
     }

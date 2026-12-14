@@ -15,3 +15,11 @@
 ; The class a class extends, its final name, so a method there can read as an override
 ; the base calls.
 (class superclass: (superclass [(constant) @module.base (scope_resolution name: (constant) @module.base)]))
+
+; --- Mixins ---
+; A module `include`, `prepend` or `extend` mixes into a class, its final name, so the class
+; calls its methods bare.
+(call
+  method: (identifier) @_m
+  arguments: (argument_list [(constant) @module.mixin (scope_resolution name: (constant) @module.mixin)])
+  (#any-of? @_m "include" "prepend" "extend"))

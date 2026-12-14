@@ -44,6 +44,7 @@ fn every_imports_query_uses_only_known_capture_names() {
         "module",
         "module.name",
         "module.base",
+        "module.mixin",
         "export",
         "external_root",
         "import",

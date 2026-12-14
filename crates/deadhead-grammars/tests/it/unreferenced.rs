@@ -245,6 +245,29 @@ fn unreferenced_reads_a_nested_splice_as_the_innermost_module() {
     );
 }
 
+// `M.Qual` names a module defined in the same file; `Unused` stays dead.
+#[test]
+fn unreferenced_follows_a_qualified_reference_into_a_module_in_the_same_file() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "module M\nstruct Unused; a; end\nstruct Qual; a; end\nend\nx = M.Qual(1)\n",
+        &["Unused"],
+    );
+}
+
+// A macro block can scope `m` apart from a variable `m` in a sibling block, though both sit
+// in one scope here, so a reference after both reaches the function as well.
+#[test]
+fn unreferenced_reaches_a_function_sharing_its_name_with_a_variable_in_its_scope() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "@testset \"a\" begin\n  m = 1\n  f(m)\nend\n@testset \"b\" begin\n  m(x) = x\n  g(m, 2)\nend\n",
+        &[],
+    );
+}
+
 // `row.total` reads a field; the same-named definition in another file stays dead.
 #[test]
 fn unreferenced_does_not_read_a_field_access_as_a_bare_reference() {
@@ -560,6 +583,14 @@ fn unreferenced_roots_a_java_class_holding_a_registered_method() {
     assert_unreferenced("java", "CTest.java", src, &["Plain", "DeadHelper"]);
 }
 
+// JUnit calls a `@MethodSource` factory by the name its string spells; a string naming no
+// method, or one in another annotation, references nothing.
+#[test]
+fn unreferenced_reads_a_java_method_source_string_as_a_call() {
+    let src = "class CTest {\n  @ParameterizedTest\n  @MethodSource(\"cases\")\n  void each(int a) { }\n  @ParameterizedTest\n  @org.junit.jupiter.params.provider.MethodSource({\"more\", \"other\"})\n  void again(int a) { }\n  private static int[] cases() { return null; }\n  private static int[] more() { return null; }\n  private static int[] other() { return null; }\n  @SuppressWarnings(\"dead\")\n  private static int[] dead() { return null; }\n}\n";
+    assert_unreferenced("java", "CTest.java", src, &["dead"]);
+}
+
 #[test]
 fn unreferenced_roots_a_php_method_function_or_class_an_attribute_registers() {
     let src = "<?php\n#[AsCommand('x')]\nclass Cmd {\n  #[Route('/x')]\n  private function handler() { }\n  #[\\Override]\n  private function dead() { }\n}\n";
@@ -588,6 +619,26 @@ fn unreferenced_roots_a_rust_item_an_attribute_registers() {
 fn unreferenced_roots_a_ruby_method_its_base_class_plausibly_calls() {
     let src = "class Base\n  def run\n    render\n  end\n  def render\n  end\nend\nclass View < Base\n  private\n  def render\n    1\n  end\n  def dead\n  end\nend\nclass Ext < Outside::Thing\n  private\n  def hook\n  end\nend\n";
     assert_unreferenced("ruby", "v.rb", src, &["dead"]);
+}
+
+// A subclass or a class mixing a module in calls the ancestor's methods bare from another
+// file, along the whole chain of bases. A file holding no descendant does not reach them.
+#[test]
+fn unreferenced_reads_a_ruby_call_into_an_ancestor_in_another_file() {
+    let base = "class Base\n  private\n  def helper\n  end\n  def deep\n  end\n  def only_base\n  end\n  def unused\n  end\nend\nmodule Paths\n  private\n  def tmp_path\n  end\nend\n";
+    let mid = "require_relative 'base'\nclass Mid < Base\n  def run\n    helper\n  end\nend\n";
+    let leaf = "require_relative 'mid'\nrequire_relative 'base'\nclass Leaf < Mid\n  include Paths\n  def run\n    deep\n    tmp_path\n  end\nend\n";
+    let other = "require_relative 'base'\nclass Other\n  def run\n    only_base\n  end\nend\n";
+    assert_sites_in(
+        "ruby",
+        &[
+            ("base.rb", base),
+            ("mid.rb", mid),
+            ("leaf.rb", leaf),
+            ("other.rb", other),
+        ],
+        &[("base.rb", "only_base"), ("base.rb", "unused")],
+    );
 }
 
 // A Python, C++, TypeScript, or JavaScript class body is no namespace, so its methods are
@@ -649,6 +700,16 @@ fn unreferenced_reads_rust_pub_as_the_public_surface() {
 fn unreferenced_reads_a_c_static_function_as_private() {
     let src = "int entry() { return used(); }\nstatic int used() { return 1; }\nstatic int dead() { return 2; }\n";
     assert_unreferenced("c", "m.c", src, &["dead"]);
+}
+
+// A macro body is text the grammar leaves unparsed, and a macro's uses cannot be traced, so
+// every name in it is a reference: `work` and `done` live through `POST`, and `run` through
+// a macro invoked inside another's body. A name inside a string or a comment is none.
+#[test]
+fn unreferenced_reads_the_names_in_a_c_macro_body() {
+    let src = "static int work(int x) { return x; }\nstatic int done(int x) { return x; }\nstatic int run(void) { return 0; }\nstatic int quoted(void) { return 0; }\nstatic int noted(void) { return 0; }\n#define POST(x) do { work(x); done(x); } while (0)\n#define IMPL(f) int bench_##f(void) { return f(); }\n#define ALL IMPL(run)\n#define NAME \"quoted\" /* noted */\nint entry(void) { return 1; }\n";
+    assert_unreferenced("c", "m.c", src, &["quoted", "noted"]);
+    assert_unreferenced("cpp", "m.cpp", src, &["quoted", "noted"]);
 }
 
 #[test]

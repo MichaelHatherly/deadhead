@@ -1778,6 +1778,60 @@ sibling in the same unit. `misplaced` 250 to 257 and `scattered` 26 to 32 follow
 linking `regexec.c`, `regcomp.c` and `malloc.c` to their unit siblings, and `split_audience` 0
 to 1 (`malloc.c` used by `malloc-check.c`). jq does not move.
 
+## A C macro body names what it calls
+
+tree-sitter keeps a `#define` body as unparsed text, so Dendro.jl reads no name in it, and a
+`static` called only through a macro reports `unreferenced`. A macro's uses cannot be traced
+either. The port reads every identifier token in a C or C++ macro body as a reference from
+where the macro is defined, outside its string and character literals and comments. A
+`static` that a macro body names is therefore live whether or not anything expands the macro.
+
+Over the twelve snapshot corpora only libuv moves. `unreferenced` 72 to 52: the thirteen
+statics reached through `POST` and `BENCHMARK_IMPL`, and seven more such as
+`uv__queue_insert_head` and `isreallyatty`, each called from a macro. `unused_parameter` 1236 to
+1234, a `VK_CASE` macro inside `get_vt100_fn_key` reading its `shift` and `ctrl`. `back_edge`
+38 to 41: the field macros of `include/uv/unix.h`, `win.h` and `freertos.h` name
+`struct uv__queue` from `include/uv.h`.
+
+## A Ruby class reaches its ancestors' methods across files
+
+Dendro.jl makes only a Ruby file's top-level names visible across a `require_relative`, so a
+method inside a class never reaches another file, and a subclass calling its base's private
+helper bare leaves the helper `unreferenced`. The port lets a file see the methods of every
+class and module its own classes extend, `include`, `prepend` or `extend`, then theirs in turn,
+each matched by name across the files the `require_relative` component joins. Visibility is
+per file, so a class in the same file as a subclass sees the base's methods too.
+
+Over the twelve snapshot corpora only puma moves. `unreferenced` 36 to 3: 30 private helpers of
+`TestIntegration` called from its subclasses, the `TmpPath` mixin's `tmp_path`, and two
+`Runner` methods its `Cluster` and `Single` subclasses call. `back_edge` 0 to 1, from
+`TestIntegration` in `test/helpers/` to its base `PumaTest` in `test/`. `misplaced` 0 to 1 for a
+`Client` method reading the `ClientEnv` mixin, and `scattered` 2 to 4 and `divisible_package`
+0 to 1 reshuffle with the graph.
+
+## A qualified reference reaches a module in its own file
+
+Dendro.jl resolves a qualified `M.f` only against other files, so a file that defines
+`module M` and calls `M.f` outside it leaves `f` `unreferenced`: the scope walk climbs from the
+reference and never enters `M`. The port binds such a reference in the file to the
+definition `M` holds directly, beside the cross-file candidates it already had.
+
+Over the twelve snapshot corpora only Flux.jl moves: `unreferenced` 44 to 43, for
+`MacroTest.TwoThirds`.
+
+## A definition sharing its name with a variable stays in its scope
+
+Dendro.jl files only the first definition of a name bound throughout a scope, so a function
+or method sharing its name with an earlier variable or property never enters the scope, and
+a reference to it reads the variable. The port keeps every one; a lookup still takes the
+first, and `unreferenced` lets a reference to the variable reach the same-named definition.
+Julia rejects the pair in one scope, so it appears where a macro such as `@testset` scopes
+each block apart.
+
+Over the twelve snapshot corpora, `unreferenced` moves in two. Flux.jl goes 43 to 42, for a
+function `m` beside a variable `m` in an earlier `@testset`. monolog goes 4 to 2, for a
+`stacktracesParser` method beside its same-named property and the helper it calls.
+
 ## A Rust module file groups with its submodules' directory
 
 Dendro.jl contracts the file graph by each file's own directory, so a Rust `src/shapes.rs`
@@ -1802,6 +1856,10 @@ method. Over the snapshot corpora `unreferenced` drops on
 caddy from 198 to 1 (95 `init` functions, the parsers and commands they register, and
 `main`) and on jackson-core from 248 to 5 (239 test classes and 6 serialization hooks). No
 other count moves.
+
+JUnit calls a `@MethodSource("cases")` factory by the name its string spells, so the port
+reads a bare name there as a call of that method. A `Class#method` name reaches another file
+and stays unread. jackson-core's `unreferenced` drops from 7 to 5.
 
 ## `low_cohesion` never scores a test file
 

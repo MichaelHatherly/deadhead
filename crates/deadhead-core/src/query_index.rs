@@ -469,6 +469,12 @@ impl QueryIndex {
         self.patterns = patterns;
     }
 
+    /// Adds in-file `pairs` the scope walk could not make, keeping [`Self::bindings`] sorted.
+    pub(crate) fn add_bindings(&mut self, pairs: Vec<(NodeId, NodeId)>) {
+        self.bindings.extend(pairs);
+        self.bindings.sort_unstable();
+    }
+
     /// The units in source order: by first line, then last.
     /// Sizes the bitsets a decoded index rebuilt from its concepts' nodes to the tree's
     /// `node_count` nodes, as a freshly built index has them. False when a node lies past
