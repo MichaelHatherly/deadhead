@@ -677,8 +677,9 @@ fn token_names(text: &str) -> Vec<Range<usize>> {
         if is_identifier_char(c) && !c.is_numeric() && !member {
             names.push(at..at + len);
         }
-        if !c.is_whitespace() {
-            member = c == '.' || rest.starts_with("->");
+        let token = &rest[..len];
+        if !c.is_whitespace() && !token.starts_with("//") && !token.starts_with("/*") {
+            member = token == "." || token == "->";
         }
         at += len;
     }
@@ -686,7 +687,7 @@ fn token_names(text: &str) -> Vec<Range<usize>> {
 }
 
 /// The length of the token `rest` opens with, its first character `c`: a comment, a string or
-/// character literal, an identifier or number, `->`, or else that one character.
+/// character literal, an identifier or number, `--` or `->`, or else that one character.
 fn token_len(rest: &str, c: char) -> usize {
     if rest.starts_with("//") {
         rest.find('\n').unwrap_or(rest.len())
@@ -696,7 +697,7 @@ fn token_len(rest: &str, c: char) -> usize {
         quoted_len(rest, c)
     } else if is_identifier_char(c) {
         rest.find(|c| !is_identifier_char(c)).unwrap_or(rest.len())
-    } else if rest.starts_with("->") {
+    } else if rest.starts_with("--") || rest.starts_with("->") {
         2
     } else {
         c.len_utf8()
@@ -850,6 +851,14 @@ mod tests {
         assert_eq!(
             token_texts("(p)->count + v . size + ns::helper(q.r->s)"),
             ["p", "v", "ns", "helper", "q"]
+        );
+    }
+
+    #[test]
+    fn token_names_find_an_arrow_as_c_lexes_one() {
+        assert_eq!(
+            token_texts("x-->count + (p)-> /* c */ size"),
+            ["x", "count", "p"]
         );
     }
 
