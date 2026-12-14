@@ -34,6 +34,13 @@ Each build job packs its archive with `taiki-e/upload-rust-binary-action` and up
 The publish job writes the checksums and creates the release with every archive at once, so a
 failed target leaves no partial release.
 
+Before publishing, the smoke jobs in both workflows run every archive and wheel on its own
+platform. `.github/smoke-test.sh` checks a fixture and fails unless both a Rust rule and a
+Lua rule report, which catches a LuaJIT that built but does not run. The gnu archives also
+fail when they need a glibc newer than 2.30. Publishing waits on every smoke job except the
+macOS ones, because macOS runners can queue past a job's timeout. A manual run before the
+tag shows their result.
+
 ## Dependency updates
 
 Dependabot opens one grouped pull request a week for each of the Cargo dependencies, the
