@@ -304,6 +304,17 @@ fn unreferenced_skips_a_short_form_function_nested_in_another() {
     );
 }
 
+// Inside `A.B`, `M.f` names the sibling `A.M`, found by resolving outward from `B`.
+#[test]
+fn unreferenced_follows_a_qualifier_into_a_sibling_module() {
+    assert_unreferenced(
+        "julia",
+        "a.jl",
+        "module A\nmodule M\nf() = 1\nend\nmodule B\nusing ..M\ng() = M.f()\nend\nend\nA.B.g()\n",
+        &[],
+    );
+}
+
 // A bare `f()` outside `module M` does not reach the `f` inside it.
 #[test]
 fn unreferenced_does_not_read_a_bare_call_into_a_module() {

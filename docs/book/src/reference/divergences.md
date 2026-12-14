@@ -1815,10 +1815,12 @@ Over the twelve snapshot corpora only puma moves. `unreferenced` 36 to 3: 30 pri
 Dendro.jl resolves a qualified `M.f` only against other files, so a file that defines
 `module M` and calls `M.f` outside it leaves `f` `unreferenced`: the scope walk climbs from the
 reference and never enters `M`. The port binds such a reference in the file to the
-definition `M` holds directly, beside the cross-file candidates it already had. It joins the
-modules around the reference to its qualifier and binds the longest module path that ends
-the result. `B.M.f` reaches `B`'s `M` when another module of the file holds an `M` too, and
-`Main.M.f` still reaches `M`, since a leading module can be `Main` or declared in another file.
+definition `M` holds directly, beside the cross-file candidates it already had. It resolves the
+qualifier outward from the modules around the reference, so `B.M.f` reaches `B`'s `M` when
+another module of the file holds an `M` too, and `M.f` inside `A.B` reaches a sibling `A.M`.
+Failing that, it drops the qualifier's leading modules, which can be `Main` or declared in
+another file, so `Main.M.f` still reaches `M`. A module another package declares under the
+same name is read as the file's own, so `Other.M.f` keeps `M`'s `f` live too.
 
 Over the twelve snapshot corpora only Flux.jl moves: `unreferenced` 44 to 43, for
 `MacroTest.TwoThirds`.
