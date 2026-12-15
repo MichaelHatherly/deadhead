@@ -117,9 +117,9 @@ pub(crate) fn deliberately_unused(name: &str) -> bool {
 /// `@reference.type` marks a type position. `@definition.member.<kind>` binds a name only a
 /// qualified access reaches, a Rust method behind `self.` or `Self::`, and `@reference.member`
 /// marks such an access. `@definition.variable.<kind>` and `@reference.variable` name a
-/// variable a sigil sets apart from every other name, PHP's `$name`. A type or member
-/// reference reads its own namespace, then falls back to the values; a variable reference
-/// reads only the variables.
+/// variable a sigil sets apart from every other name, PHP's `$name` or Julia's `@name`
+/// macro. A type or member reference reads its own namespace, then falls back to the values;
+/// a variable reference reads only the variables.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Namespace {
     #[default]

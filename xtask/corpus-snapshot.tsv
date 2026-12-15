@@ -31,7 +31,7 @@ Flux.jl	back_edge	1
 Flux.jl	boolean_complexity	2
 Flux.jl	cognitive_complexity	105
 Flux.jl	cyclomatic	102
-Flux.jl	dependency_cycle	1
+Flux.jl	dependency_cycle	2
 Flux.jl	distant_definition	22
 Flux.jl	divisible_package	1
 Flux.jl	duplicate	54
