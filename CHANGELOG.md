@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `identical_operands` reads more operators as ones where equal operands are written on
+  purpose, so Catch2's count goes from 45 to 44:
+  - `x ^ x`, a power or a xor to zero
+  - `x // x`, an identity
+  - Lua's `x ~= x`, the NaN check
+  - Lua's `s .. s`, a doubling
 - A Julia macro is reached only as `@name`, so a plain `name`, such as a parameter, no
   longer counts as a use of a same-named macro, and `@name` no longer reaches a function.
   A macro used only through a plain name now reports `unreferenced`, and Flux's
