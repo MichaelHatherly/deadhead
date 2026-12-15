@@ -321,6 +321,32 @@ fn unreferenced_does_not_read_a_bare_call_into_a_module() {
     assert_unreferenced("julia", "a.jl", "module M\nf() = 1\nend\nf()\n", &["f"]);
 }
 
+// A Julia macro is reached only as `@layer`, so a plain `layer` names something else.
+#[test]
+fn unreferenced_reaches_a_julia_macro_only_through_its_sigil() {
+    let file = |entry: &str| format!("export entry\nmacro layer(x)\n  x\nend\n{entry}\n");
+    assert_unreferenced("julia", "a.jl", &file("entry(layer) = layer"), &["layer"]);
+    assert_unreferenced("julia", "a.jl", &file("entry() = @layer 1"), &[]);
+}
+
+// Across an include, too, a plain `layer` does not reach the macro, and `@layer` does.
+#[test]
+fn unreferenced_reaches_a_julia_macro_across_files_only_through_its_sigil() {
+    let corpus = |entry| {
+        [
+            ("mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
+            ("a.jl", "macro layer(x)\n  x\nend\n"),
+            ("b.jl", entry),
+        ]
+    };
+    assert_sites_in(
+        "julia",
+        &corpus("export entry\nentry(layer) = layer\n"),
+        &[("a.jl", "layer")],
+    );
+    assert_sites_in("julia", &corpus("export entry\nentry() = @layer 1\n"), &[]);
+}
+
 // A macro block can scope `m` apart from a variable `m` in a sibling block, though both sit
 // in one scope here, so a reference after both reaches the function as well.
 #[test]

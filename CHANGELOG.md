@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The macOS release binaries and wheels are cross-compiled on Linux with cargo-zigbuild, as
   the Linux ones are.
 
+### Fixed
+
+- A Julia macro is reached only as `@name`, so a plain `name`, such as a parameter, no
+  longer counts as a use of a same-named macro, and `@name` no longer reaches a function.
+  A macro used only through a plain name now reports `unreferenced`, and Flux's
+  `dependency_cycle` count goes from 1 to 2 as false edges into `layers/macro.jl` drop.
+
 ## [0.3.0] - 2026-12-14
 
 ### Changed

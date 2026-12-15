@@ -47,7 +47,9 @@
     (where_expression (call_expression . (identifier) @definition.function))
   ])
 ]))
-(macro_definition (signature (call_expression . (identifier) @definition.macro)))
+; A macro is called only as `@name`, a name its sigil sets apart from every other, so it
+; binds among the variables, which only a `@name` reference reads.
+(macro_definition (signature (call_expression . (identifier) @definition.variable.macro)))
 
 ; Short-form `f(x) = ...`: the name is the first identifier of the signature call,
 ; anchored to the assignment's first child so a plain `z = ...` never matches here.
@@ -100,4 +102,6 @@
 (block (assignment . (identifier) @definition.assign))
 
 ; --- References: every identifier use ---
-(identifier) @reference
+((identifier) @reference
+  (#not-has-parent? @reference macro_identifier))
+(macro_identifier (identifier) @reference.variable)
