@@ -28,7 +28,7 @@ use std::time::{Duration, SystemTime};
 use crate::digest::{DigestKey, FileDigest, StoredSource, decode_digest, encode_digest};
 use crate::generated::CommentSyntax;
 use crate::reference_cache::user_cache_dir;
-use file_io::{read_at, remove, write_at};
+use file_io::{read_at, remove, replace, write_at};
 use pack::{
     HEADER_LEN, INDEX_NAME, Index, Kind, LOCK_NAME, Listing, Slot, TEMP_PREFIX, check_record,
     fresh_pack_id, pack_path, record,
@@ -239,9 +239,7 @@ impl Writer {
 
     /// Renames the pack into place in `dir`, returning its entries; the caller holds the lock.
     fn persist(self, dir: &Path) -> io::Result<HashMap<[u8; 32], Slot>> {
-        self.file
-            .persist(pack_path(dir, self.pack))
-            .map_err(|e| e.error)?;
+        replace(self.file, &pack_path(dir, self.pack))?;
         Ok(self.slots)
     }
 }
