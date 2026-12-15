@@ -3,7 +3,7 @@
 ; marks the binding, @import.from the module string and @import.alias the name it binds.
 ; A `require` whose result is not bound brings no name into scope.
 (assignment_statement
-  (variable_list . name: (identifier) @import.alias .)
+  (variable_list . name: (identifier) @import.alias . (attribute)? .)
   (expression_list . value: (function_call
     name: (identifier) @_require
     arguments: (arguments . (string content: (string_content) @import.from) .)) .)

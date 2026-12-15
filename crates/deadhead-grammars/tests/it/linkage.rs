@@ -679,7 +679,8 @@ fn a_lua_require_sees_the_module_members_under_its_alias() {
 }
 
 // `require "x"` passes its string without parentheses, and a package directory's module is
-// its `init.lua`, as Lua's default search path reads them.
+// its `init.lua`, as Lua's default search path reads them. A `<const>` attribute on the
+// local binds the module all the same.
 #[test]
 fn a_lua_require_resolves_a_bare_string_and_a_package_init() {
     let files = digest_in(
@@ -688,7 +689,7 @@ fn a_lua_require_resolves_a_bare_string_and_a_package_init() {
             ("lib/init.lua", LUA_MODULE),
             (
                 "main.lua",
-                "local lib = require \"lib\"\nreturn lib.helper()\n",
+                "local lib <const> = require \"lib\"\nreturn lib.helper()\n",
             ),
         ],
     );
@@ -701,7 +702,7 @@ fn a_lua_require_resolves_a_bare_string_and_a_package_init() {
 }
 
 #[test]
-fn a_lua_local_function_is_private_and_a_table_member_public() {
+fn a_lua_local_is_private_and_a_table_member_public() {
     let files = digest_in(
         "lua",
         &[(
@@ -712,6 +713,7 @@ fn a_lua_local_function_is_private_and_a_table_member_public() {
     assert_visibilities(
         &files,
         &[
+            (0, "M", Private),
             (0, "closed", Private),
             (0, "open", Public),
             (0, "open_global", Public),

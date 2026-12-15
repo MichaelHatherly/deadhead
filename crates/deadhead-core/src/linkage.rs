@@ -490,13 +490,20 @@ fn has_modifier(flat: &FlatTree, decl: NodeId, keyword: &str) -> bool {
         .any(|c| flat.children(c).any(|m| flat.kind_name(m) == keyword))
 }
 
-/// Lua: a `local function` is private to its file; a global function or a member of a
-/// table is reachable from outside it.
+/// Lua: a `local function` or `local` name is private to its file; a global function or a
+/// member of a table is reachable from outside it. A `local` declaration holds its names in
+/// a list, directly or under the assignment giving them values.
 fn lua_visibility(flat: &FlatTree, _: &str, def: NodeId) -> Visibility {
     let local = flat
         .parent(def)
-        .filter(|&decl| flat.kind_name(decl) == "function_declaration")
-        .is_some_and(|decl| flat.children(decl).any(|c| flat.kind_name(c) == "local"));
+        .is_some_and(|holder| match flat.kind_name(holder) {
+            "function_declaration" => flat.children(holder).any(|c| flat.kind_name(c) == "local"),
+            "variable_list" => flat
+                .ancestors(holder)
+                .take(2)
+                .any(|n| flat.kind_name(n) == "variable_declaration"),
+            _ => false,
+        });
     if local {
         Visibility::Private
     } else {
@@ -1354,11 +1361,6 @@ const JS_SOURCE_EXTENSIONS: [&str; 6] = [".js", ".jsx", ".mjs", ".cjs", ".ts", "
 /// with the extension dropped.
 const JS_OUTPUT_EXTENSIONS: [&str; 4] = [".js", ".jsx", ".mjs", ".cjs"];
 
-/// A JavaScript or TypeScript module specifier. A relative one names a path beside the
-/// importing file, and a bare one the paths its project config's `paths` or `baseUrl` map
-/// it to; a bare one no config maps names a package. Each path is tried as written, under
-/// each source extension, as a directory's `index`, and with a compiled extension dropped.
-/// A specifier matching under several forms resolves to each.
 /// Lua: `require("a.b")` names `a/b.lua`, or the package `a/b/init.lua`, along a search
 /// path the source does not hold, so either matches by suffix.
 fn lua_resolve(target: &str, _: &str, corpus: &CorpusPaths) -> Vec<usize> {
@@ -1366,6 +1368,11 @@ fn lua_resolve(target: &str, _: &str, corpus: &CorpusPaths) -> Vec<usize> {
     corpus.suffix_match(&[format!("{rel}.lua"), format!("{rel}/init.lua")])
 }
 
+/// A JavaScript or TypeScript module specifier. A relative one names a path beside the
+/// importing file, and a bare one the paths its project config's `paths` or `baseUrl` map
+/// it to; a bare one no config maps names a package. Each path is tried as written, under
+/// each source extension, as a directory's `index`, and with a compiled extension dropped.
+/// A specifier matching under several forms resolves to each.
 fn js_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
     let spec = strip_quotes(target, &['"', '\'', '`']);
     let bases = if spec.starts_with('.') {

@@ -1140,6 +1140,8 @@ fn unused_locals_across_languages() {
             ("ruby", "def f\n  x = 1\n  x\nend\n", 0),
             ("rust", "fn f() -> i32 {\n  let a = 1;\n  2\n}\n", 1),
             ("rust", "fn f() -> i32 {\n  let a = 1;\n  a\n}\n", 0),
+            ("lua", "function f()\n  local x = 1\n  return 2\nend\n", 1),
+            ("lua", "function f()\n  local x = 1\n  return x\nend\n", 0),
         ],
     );
 }

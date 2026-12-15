@@ -5,12 +5,14 @@
 
 ; --- Scope regions ---
 ; Every block scopes the locals declared in it. A `for` scopes its loop variables, which sit
-; in its clause outside the block.
+; in its clause outside the block. A `repeat` body's locals reach its `until` condition, so
+; the statement is the scope and its block none.
 (chunk) @scope
 (function_declaration) @scope
 (function_definition) @scope
 (for_statement) @scope
-(block) @scope
+(repeat_statement) @scope
+((block) @scope (#not-has-parent? @scope repeat_statement))
 
 ; --- Functions (hoisted) ---
 (function_declaration name: (identifier) @definition.function)
@@ -25,9 +27,21 @@
 
 ; --- Locals ---
 ; `local x = x` reads the enclosing `x` on its right, so a local binds after its statement.
-(variable_declaration (variable_list name: (identifier) @definition.local)) @binds_after
-(variable_declaration
+; A module-level `local` is a definition of the file, as a function is: nothing outside the
+; file reaches it, so an unused one is dead. A name starting `_` opts out: `_` discards a
+; value, and every global access reads `_ENV`.
+((variable_declaration (variable_list name: (identifier) @definition.const)) @binds_after
+  (#has-parent? @binds_after chunk)
+  (#not-match? @definition.const "^_"))
+((variable_declaration
+  (assignment_statement (variable_list name: (identifier) @definition.const))) @binds_after
+  (#has-parent? @binds_after chunk)
+  (#not-match? @definition.const "^_"))
+((variable_declaration (variable_list name: (identifier) @definition.local)) @binds_after
+  (#not-has-parent? @binds_after chunk))
+((variable_declaration
   (assignment_statement (variable_list name: (identifier) @definition.local))) @binds_after
+  (#not-has-parent? @binds_after chunk))
 (for_numeric_clause name: (identifier) @definition.local)
 (for_generic_clause (variable_list name: (identifier) @definition.local))
 
