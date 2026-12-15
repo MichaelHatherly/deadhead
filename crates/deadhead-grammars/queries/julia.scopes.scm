@@ -103,5 +103,10 @@
 
 ; --- References: every identifier use ---
 ((identifier) @reference
-  (#not-has-parent? @reference macro_identifier))
+  (#not-has-ancestor? @reference macro_identifier))
+; A macro call names the macro among the variables. `@M.N.m` spells its qualifier inside
+; the macro name, as one flat access whose last identifier is the macro and whose others
+; name modules.
 (macro_identifier (identifier) @reference.variable)
+(macro_identifier (field_expression (identifier) @reference.variable .))
+(macro_identifier (field_expression (identifier) @reference . (identifier)))

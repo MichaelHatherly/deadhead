@@ -305,7 +305,7 @@ pub fn corpus_visibility(files: &[FileDigest], table: &SymbolTable) -> Vec<Visib
 }
 
 /// Whether a reference reading `reference` can reach a definition bound in `def`.
-fn reaches(reference: Namespace, def: Namespace) -> bool {
+pub(crate) fn reaches(reference: Namespace, def: Namespace) -> bool {
     match def {
         Namespace::Members | Namespace::Variables => reference == def,
         Namespace::Values | Namespace::Types => reference != Namespace::Variables,
