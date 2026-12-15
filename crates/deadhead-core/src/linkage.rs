@@ -17,6 +17,7 @@ use crate::bindings::{DefKind, Namespace, ScopeEntry, name_text};
 use crate::digest::FileDigest;
 use crate::flat_tree::{FlatTree, NodeId};
 use crate::graph_edges::UnitLookup;
+use crate::resolution::reaches;
 use crate::suppress::line_of;
 use crate::tsconfig::JsAliases;
 use crate::units::FileView;
@@ -609,31 +610,45 @@ pub struct ModuleAccess {
     pub macro_name: Option<&'static str>,
 }
 
-/// The qualifier written before the name `node`: `M` in `M.f`, `M.N` in `M.N.f` or
-/// `M.N.@m`. `None` when `node` is not the name side of a qualified access, which keeps
-/// `Mod` in `Mod.f` bare.
-fn qualifier_of(flat: &FlatTree, node: NodeId, access: &ModuleAccess) -> Option<NodeId> {
+/// The modules the qualifier before the name `node` names, outermost first: `[M, N]` for
+/// `f` in `M.N.f`, or for `m` in `M.N.@m` and `@M.N.m`, whose access is one flat node.
+/// `None` when `node` is not the name side of a qualified access, which keeps `Mod` in
+/// `Mod.f` bare.
+fn qualifier_components(
+    flat: &FlatTree,
+    node: NodeId,
+    access: &ModuleAccess,
+) -> Option<Vec<NodeId>> {
     let mut name = node;
     let mut parent = flat.parent(node)?;
     if Some(flat.kind_name(parent)) == access.macro_name {
         name = parent;
         parent = flat.parent(parent)?;
     }
-    if flat.kind_name(parent) != access.access {
+    if flat.kind_name(parent) != access.access || flat.children(parent).last() != Some(name) {
         return None;
     }
-    let qualifier = flat.first_child(parent)?;
-    (qualifier != name && flat.children(parent).last() == Some(name)).then_some(qualifier)
+    let mut path = Vec::new();
+    for qualifier in flat.named_children(parent).take_while(|&c| c != name) {
+        push_components(flat, qualifier, access, &mut path);
+    }
+    (!path.is_empty()).then_some(path)
 }
 
-/// The namespace a `qualifier` names directly: its innermost component, `Inner` in
-/// `Outer.Inner`. Only the innermost is read, since a definition's module path is per file
-/// and the outer modules can be declared in another.
-fn namespace_node(flat: &FlatTree, qualifier: NodeId, access: &ModuleAccess) -> Option<NodeId> {
-    if flat.kind_name(qualifier) != access.access {
-        return Some(qualifier);
+/// Appends the components `qualifier` spells to `path`, an access's own in order.
+fn push_components(
+    flat: &FlatTree,
+    qualifier: NodeId,
+    access: &ModuleAccess,
+    path: &mut Vec<NodeId>,
+) {
+    if flat.kind_name(qualifier) == access.access {
+        for part in flat.named_children(qualifier) {
+            push_components(flat, part, access, path);
+        }
+    } else {
+        path.push(qualifier);
     }
-    flat.children(qualifier).last()
 }
 
 /// The name `node` resolves under across the file boundary. A reference qualified by a
@@ -648,8 +663,9 @@ pub fn reference_name(
 ) -> String {
     let (flat, source) = (view.flat, view.source);
     let qualified = access.and_then(|access| {
-        let qualifier = qualifier_of(flat, node, access)?;
-        let ns = namespace_node(flat, qualifier, access)?;
+        // Only the innermost module is read, since a definition's module path is per file
+        // and the outer modules can be declared in another.
+        let ns = *qualifier_components(flat, node, access)?.last()?;
         Some(format!(
             "{}{}{name}",
             name_text(flat, ns, source),
@@ -692,24 +708,22 @@ pub(crate) fn module_bindings(
                         .iter()
                         .map(String::as_str)
                         .chain(qualifier[from..].iter().copied());
-                    let key = (
-                        path.map(str::to_owned).collect(),
-                        r.name(source),
-                        r.namespace(),
-                    );
-                    members.get(&key).map(|&d| (r.node(), d))
+                    let key = (path.map(str::to_owned).collect(), r.name(source));
+                    let defs = members.get(&key)?;
+                    let &(_, d) = defs.iter().find(|&&(ns, _)| reaches(r.namespace(), ns))?;
+                    Some((r.node(), d))
                 })
             })
         })
         .collect()
 }
 
-/// The definitions `view` binds directly in the module `regions`, keyed by the module path,
-/// name and namespace a qualified reference to each reads.
-fn module_members<'s>(
-    view: &FileView<'s>,
-    regions: &[ModuleRegion],
-) -> HashMap<(Vec<String>, &'s str, Namespace), NodeId> {
+/// The definitions a file binds directly in its modules, by module path and name, each
+/// with its namespace, in definition order.
+type ModuleMembers<'s> = HashMap<(Vec<String>, &'s str), Vec<(Namespace, NodeId)>>;
+
+/// The [`ModuleMembers`] of `view` in the module `regions`.
+fn module_members<'s>(view: &FileView<'s>, regions: &[ModuleRegion]) -> ModuleMembers<'s> {
     let (flat, source) = (view.flat, view.source);
     let caps = view.index.scope_captures();
     let mut members = HashMap::new();
@@ -721,8 +735,9 @@ fn module_members<'s>(
         if regions.iter().any(|r| r.span == span) {
             let name = name_text(flat, d.node(), source);
             members
-                .entry((module_path_of(regions, &span), name, d.namespace()))
-                .or_insert(d.node());
+                .entry((module_path_of(regions, &span), name))
+                .or_insert_with(Vec::new)
+                .push((d.namespace(), d.node()));
         }
     }
     members
@@ -736,15 +751,13 @@ fn qualifier_path<'s>(
     node: NodeId,
     access: &ModuleAccess,
 ) -> Option<Vec<&'s str>> {
-    let mut qualifier = qualifier_of(flat, node, access)?;
-    let mut path = Vec::new();
-    while flat.kind_name(qualifier) == access.access {
-        path.push(name_text(flat, flat.children(qualifier).last()?, source));
-        qualifier = flat.first_child(qualifier)?;
-    }
-    path.push(name_text(flat, qualifier, source));
-    path.reverse();
-    Some(path)
+    let components = qualifier_components(flat, node, access)?;
+    Some(
+        components
+            .into_iter()
+            .map(|c| name_text(flat, c, source))
+            .collect(),
+    )
 }
 
 /// How a linkage model lets one file see another's names.

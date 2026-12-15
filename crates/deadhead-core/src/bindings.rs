@@ -120,7 +120,7 @@ pub(crate) fn deliberately_unused(name: &str) -> bool {
 /// variable a sigil sets apart from every other name, PHP's `$name` or Julia's `@name`
 /// macro. A type or member reference reads its own namespace, then falls back to the values;
 /// a variable reference reads only the variables.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Namespace {
     #[default]
     Values,

@@ -684,24 +684,35 @@ fn a_go_method_is_reached_only_through_a_selector() {
     );
 }
 
-/// The in-file bindings of the references to `name` in the Julia file `src`, the qualified
-/// ones a digest binds into the file's own modules included.
-fn julia_bindings_of(src: &str, name: &str) -> Vec<(Site, Site)> {
+/// Asserts the in-file bindings of the names `expected` lists in the Julia file `src` are
+/// `expected`, in order, the qualified ones a digest binds into the file's own modules
+/// included.
+#[track_caller]
+fn assert_julia_digest_binds(src: &str, expected: &[(&str, usize, usize)]) {
     let file = &support::digests::digest(&[("julia", "a.jl", src)])[0];
-    pairs(file.tree(), file.index().bindings(), src)
+    let found: Vec<_> = pairs(file.tree(), file.index().bindings(), src)
         .into_iter()
-        .filter(|(r, _)| r.0 == name)
-        .collect()
+        .filter(|((n, _), _)| expected.iter().any(|&(name, _, _)| name == n))
+        .collect();
+    let want: Vec<_> = expected.iter().map(|&(n, r, d)| bind(n, r, d)).collect();
+    assert_eq!(found, want, "{src}");
 }
 
 // `M.@layer` binds the macro its module holds and `M.layer` the same-named function.
 #[test]
 fn a_julia_qualified_macro_call_binds_the_macro_not_a_same_named_function() {
-    let src =
-        "module M\nlayer(x) = x\nmacro layer(x)\n  x\nend\nend\na = M.@layer 1\nb = M.layer(1)\n";
-    assert_eq!(
-        julia_bindings_of(src, "layer"),
-        [bind("layer", 7, 3), bind("layer", 8, 2)]
+    assert_julia_digest_binds(
+        "module M\nlayer(x) = x\nmacro layer(x)\n  x\nend\nend\na = M.@layer 1\nb = M.layer(1)\n",
+        &[("layer", 7, 3), ("layer", 8, 2)],
+    );
+}
+
+// `@M.N.deep` names the macro `M.N` holds, as `M.N.@deep` does, not the one in `M`.
+#[test]
+fn a_julia_sigil_first_macro_call_binds_the_module_its_whole_path_names() {
+    assert_julia_digest_binds(
+        "module M\nmacro deep(x)\n  x\nend\nmodule N\nmacro deep(x)\n  x\nend\nend\nend\na = @M.N.deep 1\nb = M.N.@deep 1\nc = @M.deep 1\n",
+        &[("deep", 11, 6), ("deep", 12, 6), ("deep", 13, 2)],
     );
 }
 
@@ -709,9 +720,8 @@ fn a_julia_qualified_macro_call_binds_the_macro_not_a_same_named_function() {
 // two same-named modules in one file each keep their own members.
 #[test]
 fn a_julia_qualified_reference_reaches_the_module_its_whole_path_names() {
-    let src = "module A\nmodule M\nstruct Q; a; end\nend\nend\nmodule B\nmodule M\nstruct Q; a; end\nend\nx = M.Q(1)\nend\ny = B.M.Q(2)\nz = A.M.Q(3)\n";
-    assert_eq!(
-        julia_bindings_of(src, "Q"),
-        [bind("Q", 10, 8), bind("Q", 12, 8), bind("Q", 13, 3)]
+    assert_julia_digest_binds(
+        "module A\nmodule M\nstruct Q; a; end\nend\nend\nmodule B\nmodule M\nstruct Q; a; end\nend\nx = M.Q(1)\nend\ny = B.M.Q(2)\nz = A.M.Q(3)\n",
+        &[("Q", 10, 8), ("Q", 12, 8), ("Q", 13, 3)],
     );
 }

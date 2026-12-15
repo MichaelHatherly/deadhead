@@ -347,13 +347,16 @@ fn unreferenced_reaches_a_julia_macro_across_files_only_through_its_sigil() {
     assert_sites_in("julia", &corpus("export entry\nentry() = @layer 1\n"), &[]);
 }
 
-// `M.@layer` and `M.N.@layer` name the macro their module holds, as `M.f` names a function.
+// `M.@layer` and `M.N.@layer` name the macro their module holds, as `M.f` names a function,
+// and so do `@M.layer` and `@M.N.layer`.
 #[test]
 fn unreferenced_follows_a_qualified_julia_macro_call_into_its_module() {
     let module =
         "module M\nmacro layer(x)\n  x\nend\nmodule N\nmacro deep(x)\n  x\nend\nend\nend\n";
-    let src = format!("{module}export entry\nentry() = M.@layer M.N.@deep 1\n");
-    assert_unreferenced("julia", "a.jl", &src, &[]);
+    for call in ["M.@layer M.N.@deep 1", "@M.layer @M.N.deep 1"] {
+        let src = format!("{module}export entry\nentry() = {call}\n");
+        assert_unreferenced("julia", "a.jl", &src, &[]);
+    }
 }
 
 // Across an include, `M.@layer` reaches the macro module `M` holds in another file.
@@ -364,10 +367,24 @@ fn unreferenced_follows_a_qualified_julia_macro_call_across_files() {
         &[
             ("mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
             ("a.jl", "module M\nmacro layer(x)\n  x\nend\nend\n"),
-            ("b.jl", "export entry\nentry() = M.@layer 1\n"),
+            ("b.jl", "export entry\nentry() = M.@layer @M.layer 1\n"),
         ],
         &[],
     );
+    for call in ["M.@layer 1", "@M.layer 1"] {
+        assert_sites_in(
+            "julia",
+            &[
+                ("mod.jl", "include(\"a.jl\")\ninclude(\"b.jl\")\n"),
+                (
+                    "a.jl",
+                    "module M\nmacro layer(x)\n  x\nend\nmacro dead(x)\n  x\nend\nend\n",
+                ),
+                ("b.jl", &format!("export entry\nentry() = {call}\n")),
+            ],
+            &[("a.jl", "dead")],
+        );
+    }
 }
 
 // A macro block can scope `m` apart from a variable `m` in a sibling block, though both sit
