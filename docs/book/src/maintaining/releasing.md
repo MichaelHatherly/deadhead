@@ -34,6 +34,13 @@ Each build job packs its archive with `taiki-e/upload-rust-binary-action` and up
 The publish job writes the checksums and creates the release with every archive at once, so a
 failed target leaves no partial release.
 
+Before publishing, the smoke jobs in both workflows run every archive and wheel on its own
+platform. `.github/smoke-test.sh` checks a fixture and fails unless both a Rust rule and a
+Lua rule report, which catches a LuaJIT that built but does not run. The gnu archives also
+fail when they need a glibc newer than 2.30. Publishing waits on every smoke job except the
+macOS ones, because macOS runners can queue past a job's timeout. A manual run before the
+tag shows their result.
+
 ## Dependency updates
 
 Dependabot opens one grouped pull request a week for each of the Cargo dependencies, the
@@ -45,22 +52,33 @@ waits seven days after an upstream release. `.github/dependabot.yml` holds the c
 
 | Target | Runner | Build |
 | --- | --- | --- |
-| `aarch64-apple-darwin` | `macos-latest` | native |
-| `x86_64-apple-darwin` | `macos-15-intel` | native |
-| `aarch64-unknown-linux-gnu` | `macos-latest` | cargo-zigbuild |
-| `x86_64-unknown-linux-gnu` | `macos-latest` | cargo-zigbuild |
-| `aarch64-unknown-linux-musl` | `macos-latest` | cargo-zigbuild |
-| `x86_64-unknown-linux-musl` | `macos-latest` | cargo-zigbuild |
+| `aarch64-apple-darwin` | `ubuntu-latest` | cargo-zigbuild |
+| `x86_64-apple-darwin` | `ubuntu-latest` | cargo-zigbuild |
+| `aarch64-unknown-linux-gnu` | `ubuntu-latest` | cargo-zigbuild |
+| `x86_64-unknown-linux-gnu` | `ubuntu-latest` | cargo-zigbuild |
+| `aarch64-unknown-linux-musl` | `ubuntu-latest` | cargo-zigbuild |
+| `x86_64-unknown-linux-musl` | `ubuntu-24.04-arm` | cargo-zigbuild |
 | `x86_64-pc-windows-msvc` | `windows-latest` | native |
 
-The `build` job's matrix assigns the runners. The Linux targets cross-compile from macOS with
-cargo-zigbuild. On a Linux runner, the musl target of the runner's own architecture would
-link LuaJIT's `luajit` executable against the host glibc's `libgcc_eh` and fail.
+The `build` job's matrix assigns the runners. Every target but Windows cross-compiles on Linux
+with cargo-zigbuild. Each musl target builds on the runner of the other architecture. On its
+own architecture, LuaJIT's `luajit` executable would link against the host glibc's
+`libgcc_eh` and fail. The Windows build stays native because luajit-src builds LuaJIT for
+MSVC with `msvcbuild.bat` and `cl.exe`, which no cross-compiler replaces.
 
-The `.github/actions/zig` action runs before each Linux build. It installs pinned
-cargo-zigbuild and zig into a venv, and sets `TARGET_LIBS=-lunwind`: zig leaves the unwinder
-out when it links LuaJIT's `luajit` executable, and luajit-src runs LuaJIT's `make -e`, which
-reads the variable.
+The `.github/actions/zig` action runs before each cross-build. It installs pinned
+cargo-zigbuild and zig into a venv and sets two variables for LuaJIT's `make -e`, which
+luajit-src runs:
+
+- `TARGET_LIBS=-lunwind`, because zig leaves the unwinder out when it links LuaJIT's
+  `luajit` executable.
+- `TARGET_STRIP=true`, because the host's `strip` cannot read that executable when it targets
+  another architecture.
+
+For a macOS target, the action also copies the macOS SDK out of a digest-pinned
+cargo-zigbuild image into `SDKROOT`. It sets `TARGET_SYS=Darwin`, because luajit-src names no
+target system for macOS and LuaJIT would otherwise build for the Linux host. The `PyPI`
+workflow builds its musl and macOS wheels the same way.
 
 The gnu binaries need glibc 2.30 or later, set by the symbols they use. The musl binaries
 are static.

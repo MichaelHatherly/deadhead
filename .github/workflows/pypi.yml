@@ -24,18 +24,20 @@ jobs:
           - { os: ubuntu-24.04-arm, target: aarch64, manylinux: auto }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, manylinux: musllinux_1_2, zig: true }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, manylinux: musllinux_1_2, zig: true }
-          - { os: macos-15-intel, target: x86_64 }
-          - { os: macos-latest, target: aarch64 }
+          - { os: ubuntu-latest, target: x86_64-apple-darwin, zig: true, macos: true }
+          - { os: ubuntu-latest, target: aarch64-apple-darwin, zig: true, macos: true }
           - { os: windows-latest, target: x64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The musl wheels build on the host with zig, as the release archives do. The action's venv
-      # serves maturin-action's `python3 -m pip` calls and pins the ziglang its own install would
-      # leave unpinned.
+      # The musl and macOS wheels build on the host with zig, as the release archives do. The
+      # action's venv serves maturin-action's `python3 -m pip` calls and pins the ziglang its own
+      # install would leave unpinned.
       - uses: ./.github/actions/zig
         if: matrix.zig
+        with:
+          macos: ${{ matrix.macos || false }}
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: ${{ matrix.target }}
@@ -62,9 +64,70 @@ jobs:
           name: sdist
           path: dist
 
+  # Installs each wheel on its own platform and runs it. Publish waits on every wheel but the
+  # macOS ones, whose runners can queue for longer than a release should wait.
+  smoke:
+    name: smoke (${{ matrix.name }})
+    needs: wheels
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: manylinux x86_64, os: ubuntu-latest, wheel: "manylinux*_x86_64" }
+          - { name: manylinux aarch64, os: ubuntu-24.04-arm, wheel: "manylinux*_aarch64" }
+          - { name: musllinux x86_64, os: ubuntu-latest, wheel: "musllinux*_x86_64", alpine: true }
+          - { name: musllinux aarch64, os: ubuntu-24.04-arm, wheel: "musllinux*_aarch64", alpine: true }
+          - { name: windows x86_64, os: windows-latest, wheel: win_amd64 }
+    env:
+      WHEEL: ${{ matrix.wheel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: ${{ !matrix.alpine }}
+      - name: Run deadhead
+        if: ${{ !matrix.alpine }}
+        shell: bash
+        run: |
+          # shellcheck disable=SC2086 # WHEEL is a glob
+          .github/smoke-test.sh uvx --from dist/*-$WHEEL.whl deadhead
+      - name: Run deadhead on Alpine
+        if: matrix.alpine
+        run: |
+          docker run --rm --env WHEEL --volume "$PWD:/work" --workdir /work python:3.12-alpine \
+            sh -c 'pip install --quiet --root-user-action=ignore dist/*-$WHEEL.whl && .github/smoke-test.sh deadhead'
+
+  smoke-macos:
+    needs: wheels
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wheel-*-apple-darwin
+          path: dist
+          merge-multiple: true
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Run deadhead
+        run: .github/smoke-test.sh uvx --from dist/*_arm64.whl deadhead
+      # uv installs the x86_64 wheel only into an x86_64 Python, which runs under Rosetta.
+      - name: Run deadhead under Rosetta
+        run: .github/smoke-test.sh uvx --python cpython-3.12-macos-x86_64-none --from dist/*_x86_64.whl deadhead
+
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [wheels, sdist]
+    needs: [wheels, sdist, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:

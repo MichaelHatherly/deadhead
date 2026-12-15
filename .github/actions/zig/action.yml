@@ -1,5 +1,9 @@
 name: Install zig
 description: Puts the pinned cargo-zigbuild and zig first on PATH and links libunwind into LuaJIT.
+inputs:
+  macos:
+    description: Set up a build for a macOS target.
+    default: "false"
 runs:
   using: composite
   steps:
@@ -10,6 +14,20 @@ runs:
         "$RUNNER_TEMP/zig/bin/pip" install --requirement "$GITHUB_ACTION_PATH/requirements.txt"
         echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
     # zig leaves the unwinder out of LuaJIT's `luajit` executable; luajit-src runs LuaJIT's
-    # `make -e`, which reads TARGET_LIBS from the environment.
+    # `make -e`, which reads TARGET_LIBS from the environment. TARGET_STRIP skips stripping that
+    # executable, which the host's strip cannot read for another architecture.
     - shell: bash
-      run: echo "TARGET_LIBS=-lunwind" >> "$GITHUB_ENV"
+      run: |
+        echo "TARGET_LIBS=-lunwind" >> "$GITHUB_ENV"
+        echo "TARGET_STRIP=true" >> "$GITHUB_ENV"
+    # zig links against the macOS SDK that the cargo-zigbuild image ships. luajit-src names no
+    # target system for macOS, so LuaJIT would otherwise build for the Linux host.
+    - if: inputs.macos == 'true'
+      shell: bash
+      run: |
+        image=ghcr.io/rust-cross/cargo-zigbuild@sha256:ea4ead607c097ff56803a672b2c6516ae231fa104fe75002b21c44865e4756b5
+        container=$(docker create "$image")
+        docker cp "$container:/opt/MacOSX11.3.sdk" "$RUNNER_TEMP/MacOSX.sdk"
+        docker rm "$container"
+        echo "SDKROOT=$RUNNER_TEMP/MacOSX.sdk" >> "$GITHUB_ENV"
+        echo "TARGET_SYS=Darwin" >> "$GITHUB_ENV"

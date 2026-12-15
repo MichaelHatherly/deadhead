@@ -20,16 +20,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The Linux targets cross-compile from macOS with cargo-zigbuild. On a Linux runner the
-        # musl target of the runner's own architecture would link LuaJIT against the host
-        # glibc's libgcc_eh.
+        # Every target but Windows cross-compiles on Linux with cargo-zigbuild. Each musl target
+        # builds on the runner of the other architecture: on its own one, LuaJIT's `luajit`
+        # executable would link against the host glibc's libgcc_eh.
         include:
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: macos-15-intel, target: x86_64-apple-darwin }
-          - { os: macos-latest, target: aarch64-unknown-linux-gnu, zig: true }
-          - { os: macos-latest, target: x86_64-unknown-linux-gnu, zig: true }
-          - { os: macos-latest, target: aarch64-unknown-linux-musl, zig: true }
-          - { os: macos-latest, target: x86_64-unknown-linux-musl, zig: true }
+          - { os: ubuntu-latest, target: aarch64-apple-darwin, zig: true, macos: true }
+          - { os: ubuntu-latest, target: x86_64-apple-darwin, zig: true, macos: true }
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-gnu, zig: true }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, zig: true }
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-musl, zig: true }
+          - { os: ubuntu-24.04-arm, target: x86_64-unknown-linux-musl, zig: true }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,6 +37,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/zig
         if: matrix.zig
+        with:
+          macos: ${{ matrix.macos || false }}
       # Builds and packs the archive only; the publish job uploads every archive at once.
       - uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
         with:
@@ -58,9 +60,77 @@ jobs:
           path: deadhead-${{ matrix.target }}.*
           if-no-files-found: error
 
+  # Runs each archive on its own platform. Publish waits on every target but macOS, whose
+  # runners can queue for longer than a release should wait.
+  smoke:
+    name: smoke (${{ matrix.target }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, glibc: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, glibc: true }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive-${{ matrix.target }}
+          path: archive
+      - name: Unpack the archive
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir bin
+          case "$TARGET" in
+            *-windows-*) 7z x -bso0 -obin "archive/deadhead-$TARGET.zip" ;;
+            *) tar -xJf "archive/deadhead-$TARGET.tar.xz" -C bin --strip-components 1 ;;
+          esac
+      - name: Run deadhead
+        shell: bash
+        run: .github/smoke-test.sh bin/deadhead
+      - name: Check the glibc floor
+        if: matrix.glibc
+        run: |
+          newest=$(objdump -T bin/deadhead | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+          if ! printf '%s\n' "$newest" GLIBC_2.30 | sort -C -V; then
+            echo "::error::deadhead needs $newest, above the documented glibc 2.30"
+            exit 1
+          fi
+
+  smoke-macos:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*-apple-darwin
+          path: archive
+          merge-multiple: true
+      # The x86_64 binary runs under Rosetta.
+      - name: Run deadhead
+        run: |
+          for arch in aarch64 x86_64; do
+            mkdir "bin-$arch"
+            tar -xJf "archive/deadhead-$arch-apple-darwin.tar.xz" -C "bin-$arch" --strip-components 1
+            .github/smoke-test.sh "bin-$arch/deadhead"
+          done
+
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
