@@ -565,10 +565,18 @@ impl QueryIndex {
         self.units.sort_by_key(|u| (u.firstline, u.lastline));
     }
 
+    /// Each `@def_name` under its parent, and under each further ancestor it ends: Lua
+    /// wraps an assignment's targets in a list, so `f` in `M.f = function` ends the
+    /// `M.f` and the list, and the statement holding them holds it.
     fn index_def_name_parents(&mut self, flat: &FlatTree) {
         for &n in self.concepts[ConceptName::DefName as usize].nodes() {
-            if let Some(p) = flat.parent(n) {
+            let mut child = n;
+            while let Some(p) = flat.parent(child) {
                 self.def_name_parents.entry(p).or_insert(n);
+                if flat.named_children(p).last() != Some(child) {
+                    break;
+                }
+                child = p;
             }
         }
     }

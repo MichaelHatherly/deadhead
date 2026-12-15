@@ -39,7 +39,7 @@ const C: &[TestPath] = &[TestPath::Dir("test"), TestPath::Dir("tests")];
 
 /// Every language's test-path conventions, by name. A language missing here has no test
 /// files, so placement reads every one of its files alike.
-pub static TEST_PATHS: [(&str, &[TestPath]); 12] = {
+pub static TEST_PATHS: [(&str, &[TestPath]); 13] = {
     use TestPath::{Dir, Name, Prefix, Suffix};
     [
         ("go", &[Suffix("_test.go")]),
@@ -66,6 +66,16 @@ pub static TEST_PATHS: [(&str, &[TestPath]); 12] = {
             ],
         ),
         ("julia", &[Dir("test")]),
+        (
+            "lua",
+            &[
+                Suffix("_spec.lua"),
+                Suffix("_test.lua"),
+                Dir("spec"),
+                Dir("test"),
+                Dir("tests"),
+            ],
+        ),
         ("php", &[Dir("tests")]),
         ("c", C),
         ("cpp", C),

@@ -132,6 +132,21 @@ fn a_javascript_unit_bound_to_a_name_takes_it_from_its_binder() {
     ]);
 }
 
+// Lua wraps each side of an assignment in a list, so a function bound by `local f =` or
+// `M.f =` sits two levels below the statement naming it.
+#[test]
+fn a_lua_unit_takes_its_last_name_component_or_its_binder() {
+    assert_names(&[
+        ("lua", "function f(x) end\n", "f"),
+        ("lua", "local function f(x) end\n", "f"),
+        ("lua", "function M.f(x) end\n", "f"),
+        ("lua", "function M.sub:f(x) end\n", "f"),
+        ("lua", "local f = function(x) end\n", "f"),
+        ("lua", "M.f = function(x) end\n", "f"),
+        ("lua", "local t = { f = function(x) end }\n", "f"),
+    ]);
+}
+
 #[test]
 fn an_anonymous_callback_takes_no_name_from_its_body() {
     assert_names(&[
@@ -146,6 +161,24 @@ fn an_anonymous_callback_takes_no_name_from_its_body() {
         ),
         ("javascript", "onFrame(function () { draw(box); });\n", ""),
     ]);
+}
+
+// A closure a function returns binds no name, though it is the one statement of the body.
+#[test]
+fn a_returned_closure_takes_no_name_from_the_function_returning_it() {
+    let registry = Registry::new();
+    for (lang, src) in [
+        (
+            "typescript",
+            "function make(seed: number) {\n  return () => seed;\n}\n",
+        ),
+        (
+            "lua",
+            "local function make(seed)\n  return function() return seed end\nend\n",
+        ),
+    ] {
+        assert_eq!(names(&registry, lang, src), ["make", ""], "{lang}");
+    }
 }
 
 #[test]

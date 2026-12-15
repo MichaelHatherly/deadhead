@@ -38,6 +38,10 @@ fn each_language_names_its_own_test_paths() {
     assert!(test("ruby", "test/test_puma.rb"));
     assert!(test("julia", "test/layers.jl"));
     assert!(!test("julia", "src/layers.jl"));
+    assert!(test("lua", "spec/parser_spec.lua"));
+    assert!(test("lua", "src/parser_spec.lua"));
+    assert!(test("lua", "tests/run.lua"));
+    assert!(!test("lua", "src/parser.lua"));
     assert!(test("php", "tests/Monolog/LoggerTest.php"));
     assert!(test("c", "test/test-fs.c"));
     assert!(test("cpp", "tests/SelfTest/a.cpp"));
@@ -53,7 +57,7 @@ fn a_directory_matches_only_as_a_whole_directory_component() {
 
 #[test]
 fn a_language_without_an_entry_has_no_test_paths() {
-    assert!(!test("lua", "tests/a.lua"));
+    assert!(!test("starlark", "tests/a.bzl"));
 }
 
 // A test directory above the scan root says nothing about the files under it.
