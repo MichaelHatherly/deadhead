@@ -90,6 +90,9 @@
 ])
 
 (body_statement) @body
+; A brace block holds its statements in a `block_body`, where `do ... end` has a
+; `body_statement`.
+(block_body) @body
 
 (comment) @comment
 

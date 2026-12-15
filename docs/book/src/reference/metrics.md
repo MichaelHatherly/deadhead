@@ -427,8 +427,7 @@ modifier such as `x.close unless x.closed?`, and Rust's `Some(match self { ... }
 does a call whose block or closure holds more than one statement, such as a test framework's
 `describe('...', () => { it(...); it(...) })`; a comment counts as a statement, as it does in
 the definition's own body. A block holding one statement, such as `xs.map { |k| self[k] }`,
-still reports, and so does a conditional value such as `g(a || b)` or a ternary. A Ruby brace
-block `{ |x| a; b }` reads as one statement, since its body carries no `@body` tag.
+still reports, and so does a conditional value such as `g(a || b)` or a ternary.
 
 Off by default: its false-positive rate is higher than the flags that ship on.
 

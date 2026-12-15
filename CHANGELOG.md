@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   include, so a macro called only that way no longer reports `unreferenced`. In a module
   defining both, a qualified macro call reaches the macro and a qualified `M.name` the
   function, where either could reach whichever came first.
+- A Ruby brace block `{ |x| a; b }` counts its statements as a `do ... end` block does, so a
+  call carrying one with several statements no longer reports `trivial_wrapper`. Brace
+  blocks also count toward NPath, `duplicate_branches` and `duplicate`: puma's
+  `trivial_wrapper` count goes from 334 to 328 and its `duplicate` count from 114 to 115.
 - A scan publishes its cache while another deadhead process reads the cache index, where
   Windows used to refuse the publish with "Access is denied".
 
