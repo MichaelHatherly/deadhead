@@ -339,6 +339,8 @@ fn trivial_wrapper_skips_a_call_whose_block_holds_several_statements() {
                 "def f\n  with_mutex do\n    @a = 0\n  end\nend\n",
                 1,
             ),
+            ("ruby", "def f\n  with_mutex { t = @a; @a = 0 }\nend\n", 0),
+            ("ruby", "def f\n  with_mutex { @a = 0 }\nend\n", 1),
             (
                 "javascript",
                 "function f() {\n  describe('x', () => {\n    it('a', g);\n    it('b', h);\n  });\n}\n",

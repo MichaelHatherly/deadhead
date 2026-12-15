@@ -247,7 +247,7 @@ puma	cognitive_complexity	160
 puma	cyclomatic	149
 puma	distant_definition	34
 puma	divisible_package	1
-puma	duplicate	114
+puma	duplicate	115
 puma	empty_body	9
 puma	empty_catch	71
 puma	fan_out	163
@@ -264,7 +264,7 @@ puma	return_count	18
 puma	scattered	4
 puma	shadowed_variable	20
 puma	stub_marker	15
-puma	trivial_wrapper	334
+puma	trivial_wrapper	328
 puma	unnatural	82
 puma	unreferenced	3
 puma	unused_local	6
