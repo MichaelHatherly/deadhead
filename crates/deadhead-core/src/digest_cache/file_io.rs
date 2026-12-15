@@ -1,10 +1,12 @@
 //! The file operations the cache shares among threads and processes: positional reads and
-//! writes that move no cursor another reader relies on, and a removal that tolerates losing
-//! a race to another process.
+//! writes that move no cursor another reader relies on, a rename over a file another process
+//! reads, and a removal that tolerates losing a race to another process.
 
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
+
+use tempfile::NamedTempFile;
 
 /// Fills `buf` from `file` at `offset`, without moving a cursor another thread reads by.
 pub(super) fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
@@ -56,6 +58,15 @@ fn whole_at(
         }
     }
     Ok(())
+}
+
+/// Renames the temporary file `tmp` to `to`, replacing what is there. `std::fs::rename` does
+/// so on Windows while another process holds `to` open, where tempfile's `persist` is denied.
+pub(super) fn replace(tmp: NamedTempFile, to: &Path) -> io::Result<()> {
+    let (_, from) = tmp.keep().map_err(|e| e.error)?;
+    fs::rename(&from, to).inspect_err(|_| {
+        let _ = fs::remove_file(&from);
+    })
 }
 
 /// Removes `path`, reporting whether it was there: another process may have removed it.

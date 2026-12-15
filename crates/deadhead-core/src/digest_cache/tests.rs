@@ -461,6 +461,19 @@ fn a_pack_removed_mid_scan_misses_only_what_was_not_yet_opened() {
     assert_eq!(hits_are_right(&reader, 10..20), 0);
 }
 
+// A scan in another process reads the index without the lock, so a publish can find it open.
+// The publish still replaces it, as it does on Unix.
+#[test]
+fn a_publish_replaces_an_index_another_reader_holds_open() {
+    let dir = TempDir::new().unwrap();
+    write(&cache(dir.path()), 0..10);
+    let _held = fs::File::open(dir.path().join(INDEX_NAME)).unwrap();
+    let writer = cache(dir.path());
+    write(&writer, 10..20);
+    writer.publish().unwrap();
+    assert_eq!(hits_are_right(&cache(dir.path()), 0..20), 20);
+}
+
 // The same with eviction as the remover: one handle compacts every pack out from under a
 // reader's snapshot, and the reader still never reads an entry back wrong.
 #[test]

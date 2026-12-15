@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   include, so a macro called only that way no longer reports `unreferenced`. In a module
   defining both, a qualified macro call reaches the macro and a qualified `M.name` the
   function, where either could reach whichever came first.
+- A scan publishes its cache while another deadhead process reads the cache index, where
+  Windows used to refuse the publish with "Access is denied".
 
 ## [0.3.0] - 2026-12-14
 

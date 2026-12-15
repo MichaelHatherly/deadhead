@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::Holds;
+use super::file_io::replace;
 
 /// The first bytes of the index.
 const INDEX_MAGIC: &[u8; 8] = b"DHEAD_IX";
@@ -174,8 +175,7 @@ impl Index {
             .prefix(TEMP_PREFIX)
             .tempfile_in(dir)?;
         tmp.write_all(&self.encode())?;
-        tmp.persist(dir.join(INDEX_NAME)).map_err(|e| e.error)?;
-        Ok(())
+        replace(tmp, &dir.join(INDEX_NAME))
     }
 
     /// The bytes the index and every record it names take on disk.
