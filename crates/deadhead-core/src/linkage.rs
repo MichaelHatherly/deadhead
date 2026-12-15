@@ -599,18 +599,37 @@ fn julia_external_root(flat: &FlatTree, source: &str, def: NodeId) -> bool {
 /// How a language writes a reference into a namespace, for the languages whose splice
 /// carries namespaces. A definition inside a Julia `module` never joins the includer's
 /// namespace, so a caller writes `Mod.name`. `access` is the node kind of a qualified
-/// access, `separator` what joins the namespace to the name.
+/// access, `separator` what joins the namespace to the name. `macro_name`, where set, is the
+/// node kind wrapping a macro's name on the name side of an access: Julia's
+/// `macro_identifier` in `Mod.@name`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModuleAccess {
     pub access: &'static str,
     pub separator: &'static str,
+    pub macro_name: Option<&'static str>,
 }
 
-/// The namespace a qualified access names directly: the innermost component of its
-/// qualifier, `Inner` in `Outer.Inner.f`. Only the innermost is read, since a definition's
-/// module path is per file and the outer modules can be declared in another.
-fn namespace_node(flat: &FlatTree, access_node: NodeId, access: &ModuleAccess) -> Option<NodeId> {
-    let qualifier = flat.first_child(access_node)?;
+/// The qualifier written before the name `node`: `M` in `M.f`, `M.N` in `M.N.f` or
+/// `M.N.@m`. `None` when `node` is not the name side of a qualified access, which keeps
+/// `Mod` in `Mod.f` bare.
+fn qualifier_of(flat: &FlatTree, node: NodeId, access: &ModuleAccess) -> Option<NodeId> {
+    let mut name = node;
+    let mut parent = flat.parent(node)?;
+    if Some(flat.kind_name(parent)) == access.macro_name {
+        name = parent;
+        parent = flat.parent(parent)?;
+    }
+    if flat.kind_name(parent) != access.access {
+        return None;
+    }
+    let qualifier = flat.first_child(parent)?;
+    (qualifier != name && flat.children(parent).last() == Some(name)).then_some(qualifier)
+}
+
+/// The namespace a `qualifier` names directly: its innermost component, `Inner` in
+/// `Outer.Inner`. Only the innermost is read, since a definition's module path is per file
+/// and the outer modules can be declared in another.
+fn namespace_node(flat: &FlatTree, qualifier: NodeId, access: &ModuleAccess) -> Option<NodeId> {
     if flat.kind_name(qualifier) != access.access {
         return Some(qualifier);
     }
@@ -629,17 +648,8 @@ pub fn reference_name(
 ) -> String {
     let (flat, source) = (view.flat, view.source);
     let qualified = access.and_then(|access| {
-        let parent = flat.parent(node)?;
-        if flat.kind_name(parent) != access.access {
-            return None;
-        }
-        // Only the name side takes the qualified form; the qualifier left of the separator
-        // stays bare, or `Mod` in `Mod.f` would resolve under `Mod.f` too.
-        let kids: Vec<NodeId> = flat.children(parent).collect();
-        if kids.len() < 2 || kids.last() != Some(&node) {
-            return None;
-        }
-        let ns = namespace_node(flat, parent, access)?;
+        let qualifier = qualifier_of(flat, node, access)?;
+        let ns = namespace_node(flat, qualifier, access)?;
         Some(format!(
             "{}{}{name}",
             name_text(flat, ns, source),
@@ -661,20 +671,7 @@ pub(crate) fn module_bindings(
 ) -> Vec<(NodeId, NodeId)> {
     let (flat, source) = (view.flat, view.source);
     let caps = view.index.scope_captures();
-    let scopes = caps.scopes();
-    let mut members: HashMap<(Vec<String>, &str), NodeId> = HashMap::new();
-    for d in caps.definitions() {
-        let Some(owner) = caps.definition_scope(d, flat.byte_range(d.node())) else {
-            continue;
-        };
-        let span = scopes[owner].byte_range();
-        if regions.iter().any(|r| r.span == span) {
-            let name = name_text(flat, d.node(), source);
-            members
-                .entry((module_path_of(regions, &span), name))
-                .or_insert(d.node());
-        }
-    }
+    let members = module_members(view, regions);
     if members.is_empty() {
         return Vec::new();
     }
@@ -695,12 +692,40 @@ pub(crate) fn module_bindings(
                         .iter()
                         .map(String::as_str)
                         .chain(qualifier[from..].iter().copied());
-                    let key = (path.map(str::to_owned).collect(), r.name(source));
+                    let key = (
+                        path.map(str::to_owned).collect(),
+                        r.name(source),
+                        r.namespace(),
+                    );
                     members.get(&key).map(|&d| (r.node(), d))
                 })
             })
         })
         .collect()
+}
+
+/// The definitions `view` binds directly in the module `regions`, keyed by the module path,
+/// name and namespace a qualified reference to each reads.
+fn module_members<'s>(
+    view: &FileView<'s>,
+    regions: &[ModuleRegion],
+) -> HashMap<(Vec<String>, &'s str, Namespace), NodeId> {
+    let (flat, source) = (view.flat, view.source);
+    let caps = view.index.scope_captures();
+    let mut members = HashMap::new();
+    for d in caps.definitions() {
+        let Some(owner) = caps.definition_scope(d, flat.byte_range(d.node())) else {
+            continue;
+        };
+        let span = caps.scopes()[owner].byte_range();
+        if regions.iter().any(|r| r.span == span) {
+            let name = name_text(flat, d.node(), source);
+            members
+                .entry((module_path_of(regions, &span), name, d.namespace()))
+                .or_insert(d.node());
+        }
+    }
+    members
 }
 
 /// The modules a qualified access names before `node`, its last component: `[B, M]` for `Q`
@@ -711,11 +736,7 @@ fn qualifier_path<'s>(
     node: NodeId,
     access: &ModuleAccess,
 ) -> Option<Vec<&'s str>> {
-    let parent = flat.parent(node)?;
-    if flat.kind_name(parent) != access.access || flat.children(parent).last() != Some(node) {
-        return None;
-    }
-    let mut qualifier = flat.first_child(parent).filter(|&q| q != node)?;
+    let mut qualifier = qualifier_of(flat, node, access)?;
     let mut path = Vec::new();
     while flat.kind_name(qualifier) == access.access {
         path.push(name_text(flat, flat.children(qualifier).last()?, source));
@@ -834,6 +855,7 @@ pub static LINKAGES: [(&str, Linkage); 11] = {
                 access: Some(ModuleAccess {
                     access: "field_expression",
                     separator: ".",
+                    macro_name: Some("macro_identifier"),
                 }),
                 ..link(
                     Splice,

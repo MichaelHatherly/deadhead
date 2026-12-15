@@ -684,18 +684,34 @@ fn a_go_method_is_reached_only_through_a_selector() {
     );
 }
 
+/// The in-file bindings of the references to `name` in the Julia file `src`, the qualified
+/// ones a digest binds into the file's own modules included.
+fn julia_bindings_of(src: &str, name: &str) -> Vec<(Site, Site)> {
+    let file = &support::digests::digest(&[("julia", "a.jl", src)])[0];
+    pairs(file.tree(), file.index().bindings(), src)
+        .into_iter()
+        .filter(|(r, _)| r.0 == name)
+        .collect()
+}
+
+// `M.@layer` binds the macro its module holds and `M.layer` the same-named function.
+#[test]
+fn a_julia_qualified_macro_call_binds_the_macro_not_a_same_named_function() {
+    let src =
+        "module M\nlayer(x) = x\nmacro layer(x)\n  x\nend\nend\na = M.@layer 1\nb = M.layer(1)\n";
+    assert_eq!(
+        julia_bindings_of(src, "layer"),
+        [bind("layer", 7, 3), bind("layer", 8, 2)]
+    );
+}
+
 // A qualifier resolves outward from where the reference sits, as Julia looks a module up, so
 // two same-named modules in one file each keep their own members.
 #[test]
 fn a_julia_qualified_reference_reaches_the_module_its_whole_path_names() {
     let src = "module A\nmodule M\nstruct Q; a; end\nend\nend\nmodule B\nmodule M\nstruct Q; a; end\nend\nx = M.Q(1)\nend\ny = B.M.Q(2)\nz = A.M.Q(3)\n";
-    let file = &support::digests::digest(&[("julia", "a.jl", src)])[0];
-    let found: Vec<(Site, Site)> = pairs(file.tree(), file.index().bindings(), src)
-        .into_iter()
-        .filter(|(r, _)| r.0 == "Q")
-        .collect();
     assert_eq!(
-        found,
+        julia_bindings_of(src, "Q"),
         [bind("Q", 10, 8), bind("Q", 12, 8), bind("Q", 13, 3)]
     );
 }

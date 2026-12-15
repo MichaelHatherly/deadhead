@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer counts as a use of a same-named macro, and `@name` no longer reaches a function.
   A macro used only through a plain name now reports `unreferenced`, and Flux's
   `dependency_cycle` count goes from 1 to 2 as false edges into `layers/macro.jl` drop.
+- A qualified Julia macro call such as `M.@name` or `M.N.@name` reaches the macro its
+  module defines, in the same file or across an include, so a macro called only that way no
+  longer reports `unreferenced`. In a module defining both, it reaches the macro rather than
+  a same-named function.
 
 ## [0.3.0] - 2026-12-14
 
