@@ -18,7 +18,7 @@ Alamofire	local_count	271
 Alamofire	low_cohesion	27
 Alamofire	near_duplicate	124
 Alamofire	nesting_depth	197
-Alamofire	npath	293
+Alamofire	npath	289
 Alamofire	parameter_count	419
 Alamofire	reimplementation	1291
 Alamofire	return_count	354
@@ -45,7 +45,7 @@ Catch2	local_count	281
 Catch2	low_cohesion	92
 Catch2	near_duplicate	14
 Catch2	nesting_depth	330
-Catch2	npath	243
+Catch2	npath	267
 Catch2	parameter_count	233
 Catch2	reimplementation	541
 Catch2	return_count	347
@@ -154,7 +154,7 @@ axios	local_count	340
 axios	low_cohesion	7
 axios	near_duplicate	112
 axios	nesting_depth	5
-axios	npath	285
+axios	npath	303
 axios	parameter_count	801
 axios	reimplementation	188
 axios	return_count	35
@@ -201,7 +201,7 @@ caddy	low_cohesion	9
 caddy	misplaced	3
 caddy	near_duplicate	64
 caddy	nesting_depth	548
-caddy	npath	340
+caddy	npath	338
 caddy	parameter_count	317
 caddy	reimplementation	486
 caddy	return_count	520
@@ -257,7 +257,7 @@ jackson-core	local_count	389
 jackson-core	low_cohesion	35
 jackson-core	near_duplicate	199
 jackson-core	nesting_depth	405
-jackson-core	npath	337
+jackson-core	npath	344
 jackson-core	parameter_count	783
 jackson-core	reimplementation	1711
 jackson-core	return_count	352
@@ -285,7 +285,7 @@ libuv	low_cohesion	49
 libuv	misplaced	12
 libuv	near_duplicate	91
 libuv	nesting_depth	561
-libuv	npath	185
+libuv	npath	193
 libuv	parameter_count	370
 libuv	reimplementation	644
 libuv	return_count	292
@@ -423,7 +423,7 @@ zls	local_count	117
 zls	low_cohesion	2
 zls	near_duplicate	28
 zls	nesting_depth	175
-zls	npath	90
+zls	npath	89
 zls	parameter_count	122
 zls	reimplementation	304
 zls	return_count	181
@@ -451,7 +451,7 @@ zod	low_cohesion	31
 zod	misplaced	1
 zod	near_duplicate	148
 zod	nesting_depth	24
-zod	npath	619
+zod	npath	663
 zod	parameter_count	1283
 zod	reimplementation	1165
 zod	return_count	175

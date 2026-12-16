@@ -73,7 +73,10 @@
 
 (binary_expression) @binary_expr
 
-[(if_expression) (match_expression)] @conditional
+; A match arm's value is an expression, a block only sometimes, so comparing the block
+; arms alone would call two empty arms among different ones duplicates. `npath` reads the
+; match as a @switch.
+(if_expression) @conditional
 
 ; NPath construct families. Rust has no ternary (an `if` expression fills that role)
 ; or try construct; a match arm is its case body.

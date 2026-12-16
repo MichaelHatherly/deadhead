@@ -114,7 +114,15 @@
 
 (binary_expression) @binary_expr
 
-[(if_statement) (switch_statement)] @conditional
+; A switch arm holds its statements directly, so `duplicate_branches` has no arm blocks to
+; compare. `npath` reads the switch as a @switch.
+(if_statement) @conditional
+
+; The statement an `if` arm or a loop runs, a block or a bare statement: `npath` reads it as
+; a path, never as condition.
+[(if_statement consequence: (_) @branch) (else_clause (_) @branch)
+ (for_statement body: (_) @branch) (for_range_loop body: (_) @branch)
+ (while_statement body: (_) @branch) (do_statement body: (_) @branch)]
 
 ; NPath construct families.
 [(for_statement) (for_range_loop) (while_statement) (do_statement)] @loop

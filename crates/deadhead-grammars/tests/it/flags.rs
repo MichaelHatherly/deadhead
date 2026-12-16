@@ -93,6 +93,38 @@ fn duplicate_branches_across_languages() {
                 "f() {\n  case $x in\n    a) ((++i)); g ;;\n    b) ((++i)); h ;;\n  esac\n}\n",
                 0,
             ),
+            // A switch arm holds statements or an expression, a block only sometimes, so a switch
+            // is never compared: two empty block arms beside a different arm are no duplicates.
+            (
+                "javascript",
+                "function f(x) { switch (x) { case 1: { } break; case 2: { } break; default: g(x); } }",
+                0,
+            ),
+            (
+                "typescript",
+                "function f(x) { switch (x) { case 1: { } break; case 2: { } break; default: g(x); } }",
+                0,
+            ),
+            (
+                "php",
+                "<?php function f($x) { switch ($x) { case 1: { } break; case 2: { } break; default: g($x); } }",
+                0,
+            ),
+            (
+                "java",
+                "class A { void f(int x) { switch (x) { case 1 -> {} case 2 -> {} default -> g(x); } } }",
+                0,
+            ),
+            (
+                "go",
+                "package p\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\t{\n\t\t}\n\tcase 2:\n\t\t{\n\t\t}\n\tdefault:\n\t\tg(x)\n\t}\n}\n",
+                0,
+            ),
+            (
+                "bash",
+                "f() {\n  case $x in\n    a) { :; } ;;\n    b) { :; } ;;\n    *) g ;;\n  esac\n}\n",
+                0,
+            ),
         ],
     );
 }
@@ -627,9 +659,33 @@ fn zig_duplicate_branches() {
             (
                 "fn f(c: bool) i32 {\n    if (c) {\n        return 1;\n    } else {\n        return 2;\n    }\n}\n",
                 0,
-            ), // Only two arms are blocks; the others differ.
+            ),
+            // A switch is never compared, though two of its arms are equal blocks.
             (
                 "fn f(e: E) void {\n    switch (e) {\n        .a => {},\n        .b => {},\n        .c => log(e),\n    }\n}\n",
+                0,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn rust_duplicate_branches() {
+    check_in(
+        duplicate_branches,
+        "rust",
+        &[
+            (
+                "fn f(c: bool) -> i32 {\n    if c {\n        1\n    } else {\n        1\n    }\n}\n",
+                1,
+            ),
+            (
+                "fn f(c: bool) -> i32 {\n    if c {\n        1\n    } else {\n        2\n    }\n}\n",
+                0,
+            ),
+            // A match is never compared, though two of its arms are equal blocks.
+            (
+                "pub fn f(x: i32) {\n    match x {\n        1 => {}\n        2 => {}\n        _ => g(x),\n    }\n}\n",
                 0,
             ),
         ],

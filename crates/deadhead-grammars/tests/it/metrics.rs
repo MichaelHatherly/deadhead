@@ -262,6 +262,105 @@ fn npath_counts_each_link_of_an_else_if_chain() {
     );
 }
 
+// An arm written as a bare statement, with no block around it, is a path like a block arm:
+// a call, a switch, or a loop whose own body is bare.
+#[test]
+fn npath_counts_a_bare_statement_arm_as_a_path() {
+    let c_like = [
+        ("if(c) a();", 2),
+        ("if(c) a(); else b();", 2),
+        ("if(c) switch(x){case 1:a();break;default:b();}", 3),
+        (
+            "if(c) a(); else switch(x){case 1:a();break;default:b();}",
+            3,
+        ),
+        ("if(c) while(x) a();", 3),
+        ("if(c) if(x) a();", 3),
+        ("while(x) switch(x){case 1:a();break;default:b();}", 3),
+        ("for(;x;) if(c) a();", 3),
+        ("do if(c) a(); while(x);", 3),
+        ("if(c);", 2),
+        ("if(c); else if(x) a();", 3),
+    ];
+    let mut cases = Vec::new();
+    for (lang, open, close) in [
+        ("c", "int f(int c,int x){ ", " return 0; }"),
+        ("cpp", "int f(int c,int x){ ", " return 0; }"),
+        ("javascript", "function f(c,x){ ", " }"),
+        ("typescript", "function f(c,x){ ", " }"),
+        ("java", "class C{ void f(boolean c,int x){ ", " } }"),
+        ("csharp", "class C{ void f(bool c,int x){ ", " } }"),
+    ] {
+        for (body, want) in c_like {
+            cases.push((lang, format!("{open}{body}{close}"), want));
+        }
+    }
+    let others = [
+        ("php", "<?php function f($c){ if($c) a(); }", 2),
+        ("php", "<?php function f($c,$d){ if($c) if($d) a(); }", 3),
+        ("php", "<?php function f($c){ if($c) a(); else b(); }", 2),
+        (
+            "php",
+            "<?php function f($c,$x){ if($c) switch($x){ case 1: a(); break; default: b(); } }",
+            3,
+        ),
+        ("php", "<?php function f($c){ if($c): a(); endif; }", 2),
+        (
+            "php",
+            "<?php function f($c,$d){ if($c): a(); elseif($d): b(); endif; }",
+            3,
+        ),
+        (
+            "php",
+            "<?php function f($xs,$c){ foreach($xs as $x) if($c) a(); }",
+            3,
+        ),
+        ("zig", "fn f(c: bool) void { if (c) a(); }", 2),
+        ("zig", "fn f(c: bool) void { if (c) a() else b(); }", 2),
+        (
+            "zig",
+            "fn f(c: i32, x: bool) void { while (x) switch (c) { 1 => a(), else => b() }; }",
+            3,
+        ),
+        (
+            "zig",
+            "fn f(c: bool, x: i32) void { if (c) switch (x) { 1 => a(), else => b() }; }",
+            3,
+        ),
+        (
+            "zig",
+            "fn f(c: bool, d: bool) void { if (c) if (d) a(); }",
+            3,
+        ),
+        (
+            "zig",
+            "fn f(c: bool, d: bool) void { if (c) if (d) a() else b(); }",
+            3,
+        ),
+        (
+            "zig",
+            "fn f(c: bool, d: bool) void { while (c) if (d) a(); }",
+            3,
+        ),
+        (
+            "zig",
+            "fn f(xs: []i32, c: bool) void { for (xs) |x| if (c) a(x); }",
+            3,
+        ),
+        (
+            "zig",
+            "fn f(o: ?i32, c: bool) void { if (c) if (o) |v| a(v); }",
+            3,
+        ),
+    ];
+    cases.extend(others.map(|(lang, src, want)| (lang, src.to_owned(), want)));
+    let cases: Vec<(&str, &str, usize)> = cases
+        .iter()
+        .map(|(lang, src, want)| (*lang, src.as_str(), *want))
+        .collect();
+    assert_metric(Indexed::only_metric, npath, &cases);
+}
+
 /// Asserts each three-way switch, whose second case holds an `if`, scores a cognitive
 /// complexity of 3 and the cyclomatic complexity its case gives.
 #[track_caller]
@@ -1152,7 +1251,7 @@ fn npath_reads_ruby_branches_and_loops() {
 
 // Bash holds a loop's commands in a `do_group` and a `case` arm's in the item itself, so
 // loops and case statements follow the same NPath arithmetic as other grammars. An `if`
-// arm has no node of its own and still adds no path.
+// arm has no node of its own and adds no path unless it holds one of those.
 #[test]
 fn npath_reads_bash_loops_and_cases() {
     let cases = [
@@ -1173,6 +1272,14 @@ fn npath_reads_bash_loops_and_cases() {
             3,
         ),
         ("f() {\n  case $x in\n    a) g ;;\n  esac\n}\n", 1),
+        (
+            "f() {\n  if a; then\n    if b; then\n      for x in c; do g; done\n    fi\n  fi\n}\n",
+            4,
+        ),
+        (
+            "f() {\n  if a; then g\n  elif b; then\n    for x in c; do h; done\n  fi\n}\n",
+            4,
+        ),
     ];
     assert_metric(
         Indexed::only_metric,
@@ -1230,6 +1337,38 @@ fn elixir_parameter_count_reads_one_per_argument() {
             ("def f(%{k: v}, [h | t]), do: {v, h, t}\n", 2),
             ("def f(a, b) when a > b, do: a\n", 2),
             ("def f, do: 1\n", 0),
+        ],
+    );
+}
+
+// Several grammars write no node for an empty `then` arm, so the `else if` comes first; the
+// empty arm is still a path.
+#[test]
+fn npath_counts_an_empty_then_arm_before_an_else_if() {
+    assert_metric(
+        Indexed::only_metric,
+        npath,
+        &[
+            (
+                "swift",
+                "func f(c: Bool, d: Bool) { if c { } else if d { g() } }",
+                3,
+            ),
+            (
+                "lua",
+                "function f(c, d) if c then elseif d then g() end end",
+                3,
+            ),
+            (
+                "julia",
+                "function f(c, d)\n  if c\n  elseif d\n    g()\n  end\nend\n",
+                3,
+            ),
+            (
+                "ruby",
+                "def f(c, d)\n  if c\n  elsif d\n    g\n  end\nend\n",
+                3,
+            ),
         ],
     );
 }

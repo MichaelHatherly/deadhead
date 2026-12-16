@@ -90,17 +90,25 @@
 ; switch as a @switch.
 (if_statement) @conditional
 
+; The statement an `if` arm or a loop runs, a block or a bare statement: `npath` reads it as
+; a path, never as condition.
+[(if_statement body: (_) @branch) (else_clause alternative: (_) @branch)
+ (for_statement body: (_) @branch) (while_statement body: (_) @branch)]
+
 ; A `catch` with a block handles the error there; one with a value or a jump is an
 ; expression choosing a fallback.
 (catch_expression (block)) @catch
 (catch_expression (payload (identifier) @catch_name) (block))
 
-; NPath construct families. An `if` written as an expression is Zig's conditional
-; expression, as `?:` is C's.
+; NPath construct families. An `if` written as an expression with an `else` is Zig's
+; conditional expression, as `?:` is C's. One with no `else`, the grammar's reading of a
+; bare `if` that is an arm or a loop body, is an `if` with a fall-through path.
 [(for_statement) (for_expression) (while_statement) (while_expression)] @loop
 (switch_expression) @switch
 (switch_case) @case
-(if_expression) @ternary
+(if_expression "else") @ternary
+[(if_expression condition: (_) . (_) @branch .)
+ (if_expression condition: (_) . (payload) . (_) @branch .)] @conditional
 
 [(return_expression) (break_expression) (continue_expression)] @terminal
 ; A jump written as a statement sits in an expression statement, the block's child.

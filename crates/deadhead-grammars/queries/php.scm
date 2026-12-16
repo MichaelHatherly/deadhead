@@ -80,7 +80,17 @@
 
 (binary_expression) @binary_expr
 
-[(if_statement) (switch_statement)] @conditional
+; A switch arm holds its statements directly, a block only sometimes, so comparing the
+; block arms alone would call two empty arms among different ones duplicates. `npath`
+; reads the switch as a @switch.
+(if_statement) @conditional
+
+; The statement an `if` arm or a loop runs, a block or a bare statement: `npath` reads it as
+; a path, never as condition.
+[(if_statement body: (_) @branch) (else_if_clause body: (_) @branch)
+ (else_clause body: (_) @branch) (for_statement body: (_) @branch)
+ (foreach_statement body: (_) @branch) (while_statement body: (_) @branch)
+ (do_statement body: (_) @branch)]
 
 ; NPath construct families.
 [(for_statement) (foreach_statement) (while_statement) (do_statement)] @loop

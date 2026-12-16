@@ -41,7 +41,10 @@
 ; A call's target name: the command word.
 (command name: (command_name (word) @callee))
 
-[(if_statement) (case_statement)] @conditional
+; A `case` arm holds its commands directly, a group only sometimes, so comparing the
+; group arms alone would call two empty arms among different ones duplicates. `npath`
+; reads the `case` as a @switch.
+(if_statement) @conditional
 
 ; `:` with no argument runs nothing, Bash's `pass`; one with an argument expands it.
 ((command) @trivial_body
