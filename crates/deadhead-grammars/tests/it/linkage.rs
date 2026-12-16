@@ -790,6 +790,137 @@ fn a_zig_declaration_is_private_unless_pub() {
     );
 }
 
+const ELIXIR_MODULE: &str =
+    "defmodule A.B do\n  def f(x), do: g(x)\n  defp g(x), do: x\n  defmacro m(ast), do: ast\nend\n";
+
+// An Elixir module is named in its source, wherever its file sits, so any file reaches its
+// public functions by that name. A private one, or a bare name, stays out of reach.
+#[test]
+fn an_elixir_file_sees_a_module_by_its_declared_name() {
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/anywhere.ex", ELIXIR_MODULE),
+            (
+                "lib/c.ex",
+                "defmodule C do\n  def run(x), do: A.B.f(x) + A.B.g(x) + f(x)\nend\n",
+            ),
+        ],
+    );
+    assert_sees(&files, 1, &["A.B.f"], &["A.B.g", "f", "B.f"]);
+}
+
+// `alias A.B` binds `B`, `alias A.B, as: Q` binds `Q` alone, and `alias A.{B, E}` binds each
+// of `B` and `E`.
+#[test]
+fn an_elixir_alias_binds_the_module_under_its_last_name_or_its_as() {
+    let other = "defmodule A.E do\n  def h(x), do: x\nend\n";
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/a/b.ex", ELIXIR_MODULE),
+            ("lib/a/e.ex", other),
+            (
+                "lib/c.ex",
+                "defmodule C do\n  alias A.B\n  def run(x), do: B.f(x)\nend\n",
+            ),
+            (
+                "lib/d.ex",
+                "defmodule D do\n  alias A.B, as: Q\n  def run(x), do: Q.f(x)\nend\n",
+            ),
+            (
+                "lib/e.ex",
+                "defmodule G do\n  alias A.{B, E}\n  def run(x), do: B.f(x) + E.h(x)\nend\n",
+            ),
+        ],
+    );
+    assert_sees(&files, 2, &["B.f", "B.m"], &["B.g", "f"]);
+    assert_sees(&files, 3, &["Q.f"], &["B.f", "Q.g"]);
+    assert_sees(&files, 4, &["B.f", "E.h"], &["A.f", "h"]);
+}
+
+// An alias reaches the modules nested under the one it names, `B.Inner.f` after `alias A.B`,
+// and a later alias may start from it, `alias B.Inner`.
+#[test]
+fn an_elixir_alias_reaches_modules_nested_under_it() {
+    let files = digest_in(
+        "elixir",
+        &[
+            (
+                "lib/a/b.ex",
+                "defmodule A.B do\n  def f(x), do: x\n  defmodule Inner do\n    def deep(x), do: x\n  end\nend\n",
+            ),
+            (
+                "lib/c.ex",
+                "defmodule C do\n  alias A.B\n  def run(x), do: B.Inner.deep(x)\nend\n",
+            ),
+            (
+                "lib/d.ex",
+                "defmodule D do\n  alias A.B\n  alias B.Inner\n  def run(x), do: Inner.deep(x)\nend\n",
+            ),
+        ],
+    );
+    assert_sees(&files, 1, &["B.f", "B.Inner.deep"], &["Inner.deep"]);
+    assert_sees(&files, 2, &["Inner.deep", "B.Inner.deep"], &["deep"]);
+}
+
+// `import A.B` brings the module's public functions in under their own names.
+#[test]
+fn an_elixir_import_brings_public_functions_in_bare() {
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/a/b.ex", ELIXIR_MODULE),
+            (
+                "lib/c.ex",
+                "defmodule C do\n  import A.B\n  def run(x), do: f(x)\nend\n",
+            ),
+        ],
+    );
+    assert_sees(&files, 1, &["f", "m"], &["g", "B.f"]);
+}
+
+// A module inside another is named by both, so `C` inside `A` is `A.C`.
+#[test]
+fn an_elixir_nested_module_is_named_by_its_enclosing_modules() {
+    let files = digest_in(
+        "elixir",
+        &[
+            (
+                "lib/a.ex",
+                "defmodule A do\n  defmodule C do\n    def f(x), do: x\n  end\nend\n",
+            ),
+            (
+                "lib/d.ex",
+                "defmodule D do\n  def run(x), do: A.C.f(x) + C.f(x)\nend\n",
+            ),
+        ],
+    );
+    assert_sees(&files, 1, &["A.C.f"], &["C.f"]);
+}
+
+#[test]
+fn an_elixir_defp_is_private_and_a_def_public() {
+    let files = digest_in(
+        "elixir",
+        &[(
+            "a.ex",
+            "defmodule A do\n  def open(x), do: x\n  defp closed(x), do: x\n  defmacro shown(x), do: x\n  defmacrop hidden(x), do: x\n  defguard is_kept(x) when x > 0\n  defguardp is_held(x) when x > 0\nend\n",
+        )],
+    );
+    assert_visibilities(
+        &files,
+        &[
+            (0, "closed", Private),
+            (0, "hidden", Private),
+            (0, "is_held", Private),
+            (0, "is_kept", Public),
+            (0, "open", Public),
+            (0, "shown", Public),
+        ],
+    );
+}
+
 #[test]
 fn external_roots_come_from_the_query_and_the_julia_hook() {
     let files = digest(&[

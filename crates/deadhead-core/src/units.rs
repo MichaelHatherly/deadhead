@@ -48,7 +48,10 @@ impl<'a> FileView<'a> {
     }
 
     /// A function's body: its `@body` child, or the right-hand side of a short form
-    /// `f(x) = expr`. `None` for a bodyless declaration, such as an abstract method.
+    /// `f(x) = expr`. A short form's right-hand side is its last named child, or the `@body`
+    /// ending the function down that child's own last named children, as Elixir's
+    /// `def f(x), do: x` holds its body inside its arguments. `None` for a bodyless
+    /// declaration, such as an abstract method.
     pub fn function_body(&self, node: NodeId) -> Option<NodeId> {
         let body = &self.index[ConceptName::Body];
         if let Some(block) = self.flat.children(node).find(|&c| body.contains(c)) {
@@ -57,7 +60,16 @@ impl<'a> FileView<'a> {
         if !self.index[ConceptName::ShortFunction].contains(node) {
             return None;
         }
-        self.flat.named_children(node).last()
+        let last = self.flat.named_children(node).last()?;
+        let end = self.flat.byte_range(node).end;
+        let mut at = Some(last);
+        while let Some(n) = at.filter(|&n| !self.index.is_function(n)) {
+            if body.contains(n) && self.flat.byte_range(n).end == end {
+                return Some(n);
+            }
+            at = self.flat.named_children(n).last();
+        }
+        Some(last)
     }
 
     /// The `@def_name` held by `node`'s binder, outside its subtree: an anonymous callable

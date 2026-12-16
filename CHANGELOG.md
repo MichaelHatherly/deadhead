@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SwiftPM target's directory under `Sources/` or `Tests/`, and of each module it imports, and
   an extension sees its type's members across files. `unreferenced` reports an unused
   `internal` type or function and an unused `private` or `fileprivate` method.
+- deadhead reads Elixir (`.ex`, `.exs`), with concept, scopes and imports queries, test-file
+  conventions and a module linkage. A file reaches a module's public functions by the name
+  its `defmodule` declares, wherever the module's file sits: in full, `A.B.f()`, under the
+  name an `alias` binds, `B.f()`, or bare through an `import`. Each clause of a function is
+  a unit, and `unreferenced` reports an unused `defp`.
 
 ### Changed
 
@@ -57,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `trivial_wrapper` count goes from 334 to 328 and its `duplicate` count from 114 to 115.
 - A scan publishes its cache while another deadhead process reads the cache index, where
   Windows used to refuse the publish with "Access is denied".
+- `unused_parameter` no longer reports a name two parameters of one callable share, which
+  Elixir's `f(x, x)` reads as an equality match. In C++ a macro written after a parameter's
+  type parses as its name, so Catch2's count goes from 68 to 28 where two parameters carry
+  the same macro.
 
 ## [0.3.0] - 2026-12-14
 

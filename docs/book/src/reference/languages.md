@@ -5,7 +5,7 @@ than the others. [How to add a language](../how-to/languages.md) covers register
 
 ## Languages
 
-deadhead compiles sixteen tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
+deadhead compiles seventeen tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
 file's extension picks its language, case ignored. A file with any other extension is not
 scanned.
 
@@ -15,6 +15,7 @@ scanned.
 | `c` | `.c`, `.h` | yes | yes | splice |
 | `cpp` | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` | yes | yes | splice |
 | `csharp` | `.cs` | yes | yes | namespace |
+| `elixir` | `.ex`, `.exs` | yes | yes | module |
 | `go` | `.go` | yes | yes | directory |
 | `java` | `.java` | yes | yes | package |
 | `javascript` | `.js`, `.mjs`, `.cjs`, `.jsx` | yes | yes | import |
@@ -50,6 +51,7 @@ The linkage model says how one file sees another's names:
 | directory | every file in a directory shares one namespace |
 | package | as import, plus the types of every file in the same directory |
 | namespace | a file sees the types of its own namespace, the namespaces enclosing it and those it imports, wherever their files sit; in Swift, every top-level declaration of its module |
+| module | a file sees a module's public functions by the name its source declares, wherever its file sits: in full, through an alias, or bare through an import |
 
 C and C++ read a splice per translation unit. A file sees every definition in the files it
 includes, transitively, and only the functions not marked `static` from the other files
@@ -127,6 +129,16 @@ or `@Test`, hands its declaration to a framework. A storyboard, an `Info.plist` 
 conformance such as `PreviewProvider` registers a type no source names, so `unreferenced`
 reports it.
 
+An Elixir module is named by its `defmodule`, wherever its file sits, and a module nested
+in another is named by both, `A.C` for `C` inside `A`. Any file reaches a module's public
+functions by its full name, `A.B.f()`. `alias A.B` binds `B`, so the file reaches them as
+`B.f()`, and `alias A.B, as: Q` binds `Q` instead. `alias A.{B, C}` binds each of `B` and
+`C`. An alias reaches the modules nested under the one it names, `B.Inner.f()`, and a later
+alias or import may start from it, `alias B.Inner`. `import A.B` brings them in bare, `f()`,
+and its `only:` and `except:` lists are not read. A function defined by `defp`, `defmacrop` or `defguardp` is private to its module, so
+`unreferenced` reports an unused one. Each clause of a function is a unit, and a call
+reaches every clause of its name.
+
 A JavaScript or TypeScript import of a relative specifier, `./panel`, resolves beside the
 importing file. A bare specifier, `@/components/panel`, resolves through the nearest
 `tsconfig.json` or `jsconfig.json` above the file: its `compilerOptions.paths` patterns
@@ -155,9 +167,9 @@ types. The metrics that read a capture report nothing in a language whose query 
 | Capture | Marks | Languages |
 | --- | --- | --- |
 | `@function` | a callable definition, measured as a unit | all |
-| `@short_function` | a callable whose body is one expression, such as an arrow function | only csharp, javascript, julia, typescript |
+| `@short_function` | a callable whose body is one expression, such as an arrow function | only csharp, elixir, javascript, julia, typescript |
 | `@decision` | a branch point; each adds a path to `cyclomatic` | all |
-| `@continuation` | an `elif`-style link continuing a conditional chain, or an `if` written as another's `else` | all |
+| `@continuation` | an `elif`-style link continuing a conditional chain, or an `if` written as another's `else` | all but elixir |
 | `@arm` | one arm of a multi-way branch | all but julia, lua |
 | `@multiway` | a multi-way branch, which `cognitive_complexity` charges once | all but julia, lua |
 | `@nesting` | a construct that deepens nesting | all |
@@ -173,16 +185,16 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@catch_name` | the variable an exception handler binds the caught exception to | all but bash, c, go, lua, ruby, rust |
 | `@comment` | a comment, where directives and fixture markers are read | all |
 | `@literal_text` | a string's text and escapes, which clone detection reads as part of the one literal | all |
-| `@assignment` | a write to a variable or place, including compound and increment forms; in Julia also a keyword argument or named-tuple field | all |
+| `@assignment` | a write to a variable or place, including compound and increment forms; in Julia also a keyword argument or named-tuple field | all but elixir |
 | `@name` | an identifier | all |
-| `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, a Rust block's label or attribute, or a handler's lone `nil` (Ruby) or `nothing` (Julia) | all but csharp, go, java, javascript, php, swift, typescript |
-| `@return` | a return statement | all but bash |
+| `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, a Rust block's label or attribute, or a handler's lone `nil` (Elixir, Ruby) or `nothing` (Julia) | all but csharp, go, java, javascript, php, swift, typescript |
+| `@return` | a return statement | all but bash, elixir |
 | `@finally` | a `finally` clause | all but bash, c, cpp, go, lua, rust, swift, zig |
 | `@call` | a call | all |
 | `@binary_expr` | a binary expression, whose operands `identical_operands` compares | all |
 | `@conditional` | an `if` or `switch`, for `npath` | all |
 | `@terminal` | a statement that leaves its block: return, break, continue, throw, Bash's `exit`, a call that never returns (Rust's panicking macros, Go's `panic`) | all |
-| `@jump_target` | a label a `goto` or `switch` lands on, or a Swift `#if` directive, which makes the code after it reachable | only c, cpp, csharp, lua, php, swift |
+| `@jump_target` | a label a `goto` or `switch` lands on, a Swift `#if` directive, or an Elixir `else`, `rescue`, `catch` or `after` block, which makes the code after it reachable | only c, cpp, csharp, elixir, lua, php, swift |
 | `@label` | a label's name where a label can also name a loop; its statement is a jump target only when a `@goto` in the same callable names it | only go |
 | `@goto` | the label name a `goto` jumps to | only go |
 | `@conditional_block` | code compiled only under a condition, such as `#if`, which rules read through | only c, cpp, csharp |
@@ -190,7 +202,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@operator` | an operator the grammar writes as a named node | only julia |
 | `@loop` | a loop, for `npath` | all |
 | `@switch` | a switch or match, for `npath` | all but julia, lua |
-| `@ternary` | a conditional expression, for `npath` | all but bash, go, lua, rust |
+| `@ternary` | a conditional expression, for `npath` | all but bash, elixir, go, lua, rust |
 | `@try` | a try statement, for `npath` | all but bash, c, go, lua, ruby, rust, zig |
 | `@case` | a switch case, for `npath` | all but julia, lua |
 | `@def_name` | a callable's own name where the first identifier is not it | all but bash, python, rust |
@@ -201,7 +213,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@outer_name` | a name a statement declares bound outside its function, Python's `global` and `nonlocal`, so an assignment to it rebinds | only python |
 | `@forwards_parameters` | a call passing on every argument of its callable without naming them, Ruby's bare `super`, so every parameter is used | only ruby |
 | `@parameter_name` | a parameter's name in a signature | all but bash |
-| `@broad_catch` | a handler broad enough to swallow interrupts and exits | only cpp, csharp, java, php, python, ruby |
+| `@broad_catch` | a handler broad enough to swallow interrupts and exits | only cpp, csharp, elixir, java, php, python, ruby |
 | `@callee` | a call's target name, which `fan_out` and the vocabulary passes read | all |
 | `@toplevel` | a container whose direct children are top-level code, such as a module body | only julia |
 | `@declaration` | a top-level form that declares and does not execute | only julia |
@@ -262,6 +274,13 @@ Zig resolves a call through the name an `@import` binds, `m.f()`. A call through
 path such as `m.S.init()` resolves nothing across files. A struct's methods are no file symbols, so `unreferenced`
 leaves them alone, as it leaves a Rust `impl`'s.
 
+Elixir resolves a call to a module's public function by the module's full name, an alias or
+an import. A module named through `__MODULE__`, a nested module's short name used from
+another file, and the functions a `use` injects resolve nothing. A qualified call, `B.f()`,
+also reaches a same-named function in its own file, as a Lua `m.f()` does. An `alias` or
+`import` holds for the whole file, so in a file defining several modules, one module's alias
+reaches the others, though Elixir scopes it to its own module.
+
 ## Test files
 
 A test couples to the code it exercises, so the placement rules read a test file as a layer
@@ -280,6 +299,7 @@ following each language's convention:
 | Java | anything under `src/test/` |
 | C# | `*Tests.cs`, `*Test.cs`, anything under `test/` or `tests/` |
 | Swift | `*Tests.swift`, `*Test.swift`, anything under `Tests/` |
+| Elixir | `*_test.exs`, anything under `test/` |
 | Ruby | `*_spec.rb`, `*_test.rb`, anything under `spec/` or `test/` |
 | Julia | anything under `test/` |
 | Lua | `*_spec.lua`, `*_test.lua`, anything under `spec/`, `test/` or `tests/` |
@@ -339,6 +359,20 @@ tests = ["*-spec-support.*", "test-utils/"]
   one with observers, is one unit named by the property. An optional binding naming the
   value it unwraps, `if let x`, `if let x = x` or `guard let x = self.x`, reads on as that
   name, so it declares no local and hides nothing.
+- Elixir writes every construct as a call, so `def`, `if`, `case` and the rest count as
+  syntax, never as calls. A function returns its last expression and has no return
+  statement. A block `if` holds its `else` inside its `do` block, so `duplicate_branches`
+  compares the arms of a keyword `if`, `if(c, do: a, else: b)`, and of a `case`, but never
+  of a block `if`. A function's implicit `rescue`, `catch` or `after` sits inside its `do`
+  block too, so each is a jump target. A `case` or `receive` arm that binds the whole value,
+  `_` or `other`, and a `cond` arm on `true`, match everything and add no path. A pattern
+  binds each name it holds up to four levels deep; a pinned `^x` reads `x`. Matching a
+  name again rebinds it, in a nested block, an arm or a `fn` clause too, so
+  `shadowed_variable` never fires. A module attribute's value reads the names in it, but a
+  typespec such as `@spec` names a function without using it. An atom passed to a call,
+  `plug :name`, reads a function of its name. A function defined inside a `quote` is a
+  template whose `unquote` fills in code deadhead never sees, so `unused_parameter` may
+  report a parameter only that code reads.
 - Rust's idiomatic return is a bare trailing expression with no node, so `@return` tags only
   an explicit `return`.
 - deadhead resolves names lexically, never types or dispatch. A name matching several visible
@@ -351,4 +385,4 @@ tests = ["*-spec-support.*", "test-utils/"]
 | Default arm adds a path | Languages |
 | --- | --- |
 | yes | `bash`, `c`, `cpp`, `java`, `rust` |
-| no | `csharp`, `go`, `javascript`, `php`, `ruby`, `swift`, `typescript` |
+| no | `csharp`, `elixir`, `go`, `javascript`, `php`, `ruby`, `swift`, `typescript` |

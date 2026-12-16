@@ -404,8 +404,9 @@ A catch-all handler, which also catches interrupts and exits. Catch the narrower
 the code expects.
 
 It flags a bare `except:` or `except BaseException`, Java's `catch (Throwable)`, C++'s
-`catch (...)`, C#'s `catch` without a type or `when` filter, Ruby's `rescue Exception` and
-PHP's `catch (Throwable)`. It passes Python's `except Exception`, which lets interrupts
+`catch (...)`, C#'s `catch` without a type or `when` filter, Ruby's `rescue Exception`,
+PHP's `catch (Throwable)` and Elixir's `catch kind, value` whose kind is a variable or
+`:exit`. It passes Python's `except Exception`, which lets interrupts
 through.
 
 | Kind | Band | Default | Gate floor | Config |

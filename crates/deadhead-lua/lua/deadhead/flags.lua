@@ -59,9 +59,24 @@ function M.commented(t, n)
   return false
 end
 
+-- The last named child of node, or nil.
+local function last_named(t, node)
+  local last = nil
+  local c = t:first_child(node)
+  while c ~= nil do
+    if t:named(c) then
+      last = c
+    end
+    c = t:next_sibling(c)
+  end
+  return last
+end
+
 -- A function's body: its `body` child, or the right-hand side of a short form
--- `f(x) = expr`. nil for a bodyless declaration, such as an abstract method, and for a
--- `stub_body` that only spells one.
+-- `f(x) = expr`. A short form's right-hand side is its last named child, or the `body`
+-- ending the function down that child's own last named children, as Elixir's
+-- `def f(x), do: x` holds its body inside its arguments. nil for a bodyless declaration,
+-- such as an abstract method, and for a `stub_body` that only spells one.
 function M.function_body(t, node)
   local block = M.first_child_in(t, node, "body")
   if block ~= nil and t:is(block, "stub_body") then
@@ -70,13 +85,15 @@ function M.function_body(t, node)
   if block ~= nil or not t:is(node, "short_function") then
     return block
   end
-  local last = nil
-  local c = t:first_child(node)
-  while c ~= nil do
-    if t:named(c) then
-      last = c
+  local last = last_named(t, node)
+  local _, finish = t:range(node)
+  local at = last
+  while at ~= nil and not t:is_function(at) do
+    local _, at_end = t:range(at)
+    if t:is(at, "body") and at_end == finish then
+      return at
     end
-    c = t:next_sibling(c)
+    at = last_named(t, at)
   end
   return last
 end

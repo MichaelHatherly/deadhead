@@ -20,7 +20,7 @@ use crate::flat_tree::{FlatTree, NodeId};
 use crate::graph_edges::UnitLookup;
 use crate::namespaces::NamespaceIndex;
 use crate::namespaces::swiftpm_module;
-use crate::resolution::reaches;
+use crate::resolution::{reaches, unbound_references};
 use crate::suppress::line_of;
 use crate::tsconfig::JsAliases;
 use crate::units::FileView;
@@ -784,6 +784,35 @@ fn ruby_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
     current
 }
 
+/// The Elixir calls that define a function, each with whether it defines a private one.
+const ELIXIR_DEFINERS: [(&str, bool); 7] = [
+    ("def", false),
+    ("defp", true),
+    ("defmacro", false),
+    ("defmacrop", true),
+    ("defguard", false),
+    ("defguardp", true),
+    ("defdelegate", false),
+];
+
+/// Elixir: a function defined by `defp`, `defmacrop` or `defguardp` is private to its module,
+/// any other public. The definer is the nearest call around the name whose target names one.
+fn elixir_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
+    let private = flat.ancestors(def).find_map(|call| {
+        let target = flat.first_child(call)?;
+        let text = flat.text(target, source);
+        ELIXIR_DEFINERS
+            .iter()
+            .find(|(name, _)| *name == text)
+            .map(|&(_, private)| private)
+    });
+    match private {
+        Some(true) => Visibility::Private,
+        Some(false) => Visibility::Public,
+        None => Visibility::Unknown,
+    }
+}
+
 /// A language with no wrapping construct or runtime hook that consumes a definition.
 fn no_external_root(_: &FlatTree, _: &str, _: NodeId) -> bool {
     false
@@ -1004,6 +1033,10 @@ pub enum LinkageModel {
     /// A file sees the types of the namespaces it declares, those enclosing them, and those
     /// its imports open, wherever their files sit (C#).
     Namespace,
+    /// A module is named in its source, wherever its file sits, and a file reaches its
+    /// functions by that name, by the name an alias binds, or bare through an import
+    /// (Elixir).
+    Module,
 }
 
 /// A language's linkage. `resolve_target` maps a declared include or import string to the
@@ -1107,8 +1140,8 @@ const fn link(
 
 /// Every language with a linkage, by name. A language missing here sees nothing across
 /// the file boundary.
-pub static LINKAGES: [(&str, Linkage); 15] = {
-    use LinkageModel::{Directory, Import, Namespace, Package, Splice};
+pub static LINKAGES: [(&str, Linkage); 16] = {
+    use LinkageModel::{Directory, Import, Module, Namespace, Package, Splice};
     [
         (
             "julia",
@@ -1306,6 +1339,23 @@ pub static LINKAGES: [(&str, Linkage); 15] = {
                 )
             },
         ),
+        (
+            "elixir",
+            Linkage {
+                access: Some(ModuleAccess {
+                    access: "dot",
+                    separator: ".",
+                    macro_name: None,
+                }),
+                ..link(
+                    Module,
+                    no_resolve,
+                    modifier_public,
+                    modifier_public,
+                    elixir_visibility,
+                )
+            },
+        ),
     ]
 };
 
@@ -1315,6 +1365,11 @@ pub fn linkage(language: &str) -> Option<&'static Linkage> {
         .iter()
         .find(|(name, _)| *name == language)
         .map(|(_, l)| l)
+}
+
+/// Whether `f`'s language links by module name.
+pub(crate) fn links_by_module(f: &FileDigest) -> bool {
+    linkage(f.language()).is_some_and(|l| l.model == LinkageModel::Module)
 }
 
 /// A spliced file's top-level names join the includer's namespace; a name inside a nested
@@ -1782,6 +1837,9 @@ pub(crate) struct VisibilityIndex<'a> {
     pub by_component: HashMap<usize, Vec<usize>>,
     pub by_file: Vec<Vec<usize>>,
     pub by_dir: HashMap<&'a str, Vec<usize>>,
+    /// The definitions of each module a [`LinkageModel::Module`] language declares, by the
+    /// module's name, its module path joined by `.`.
+    pub by_module: BTreeMap<String, Vec<usize>>,
     pub namespaces: &'a NamespaceIndex,
     pub files: &'a [FileDigest],
 }
@@ -1840,6 +1898,7 @@ impl VisibilityIndex<'_> {
                 self.namespaces
                     .visible(self.files, self.defs, &self.by_file[at], at)
             }
+            LinkageModel::Module => self.module_visible(at, link),
         }
     }
 
@@ -1956,6 +2015,77 @@ impl VisibilityIndex<'_> {
         names
     }
 
+    /// The cross-file names a file linking by module sees: the exported definitions of each
+    /// module it aliases, under the name the alias binds, `B.f`, along with the modules nested
+    /// under it, `B.Inner.f`; those of each module it imports, bare; and those of each module a
+    /// reference names in full, `A.B.f`, which needs no statement. An alias or import may start
+    /// from an earlier alias, `alias B.Inner` after `alias A.B`. Only the full names the file
+    /// reads are listed, since every module is in reach of every file.
+    fn module_visible(&self, at: usize, link: &Linkage) -> Visible {
+        let none = BTreeSet::new();
+        let separator = link.access.map_or(".", |a| a.separator);
+        let exported = |module: &str| -> Vec<usize> {
+            self.by_module
+                .get(module)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|&di| {
+                    let d = &self.defs[di];
+                    d.file != at && (link.is_exported)(d, &none)
+                })
+                .collect()
+        };
+        let mut bound_names = Visible::new();
+        let mut aliases: HashMap<String, String> = HashMap::new();
+        for statement in self.files[at].linkage().imports() {
+            for written in module_names(&statement.module_name) {
+                let module = expand_alias(&aliases, &written, separator);
+                let Some(alias) = statement.alias.as_deref() else {
+                    for di in exported(&module) {
+                        see(&mut bound_names, self.defs[di].name.clone(), di);
+                    }
+                    continue;
+                };
+                let bound = alias_name(alias, &module).to_owned();
+                let nested = format!("{module}{separator}");
+                let under = self
+                    .by_module
+                    .range(module.clone()..)
+                    .take_while(|(m, _)| **m == module || m.starts_with(&nested));
+                for (m, _) in under {
+                    let path = &m[module.len()..];
+                    for di in exported(m) {
+                        let name = &self.defs[di].name;
+                        see(
+                            &mut bound_names,
+                            format!("{bound}{path}{separator}{name}"),
+                            di,
+                        );
+                    }
+                }
+                aliases.insert(bound, module);
+            }
+        }
+        let mut full_names = Visible::new();
+        let read: BTreeSet<String> = unbound_references(&self.files[at])
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        for full in read {
+            let Some((module, name)) = full.rsplit_once(separator) else {
+                continue;
+            };
+            for di in exported(module)
+                .into_iter()
+                .filter(|&di| self.defs[di].name == name)
+            {
+                see(&mut full_names, full.clone(), di);
+            }
+        }
+        merge_visible(bound_names, full_names)
+    }
+
     /// The same-package type names a file sees: the top-level types its sibling files
     /// declare, which a package-scoped language resolves without an import. Only types: a
     /// method is reached through a receiver.
@@ -1983,6 +2113,39 @@ fn merge_visible(a: Visible, b: Visible) -> Visible {
         dis.retain(|&di| seen.insert(di));
     }
     out
+}
+
+/// The modules an Elixir `alias` or `import` names, written `A.B`, or `A.{B, C}` for several
+/// under one prefix.
+fn module_names(written: &str) -> Vec<String> {
+    let written: String = written.split_whitespace().collect();
+    match written.split_once(".{") {
+        Some((prefix, rest)) => rest
+            .trim_end_matches('}')
+            .split(',')
+            .filter(|part| !part.is_empty())
+            .map(|part| format!("{prefix}.{part}"))
+            .collect(),
+        None => vec![written],
+    }
+}
+
+/// `written` with its first component replaced by the module an earlier alias bound it to,
+/// as Elixir reads `alias B.Inner` after `alias A.B`.
+fn expand_alias(aliases: &HashMap<String, String>, written: &str, separator: &str) -> String {
+    let (first, rest) = written.split_once(separator).unwrap_or((written, ""));
+    match aliases.get(first) {
+        Some(module) if rest.is_empty() => module.clone(),
+        Some(module) => format!("{module}{separator}{rest}"),
+        None => written.to_owned(),
+    }
+}
+
+/// The name an Elixir `alias` binds `module` to: the `as:` name the statement gives, else
+/// the module's last component, `B` for `A.B`.
+fn alias_name<'a>(alias: &'a str, module: &'a str) -> &'a str {
+    let written = if alias.contains('{') { module } else { alias };
+    written.rsplit('.').next().unwrap_or(written).trim()
 }
 
 #[cfg(test)]

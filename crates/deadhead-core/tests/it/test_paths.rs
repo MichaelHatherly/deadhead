@@ -42,6 +42,10 @@ fn each_language_names_its_own_test_paths() {
     assert!(test("lua", "src/parser_spec.lua"));
     assert!(test("lua", "tests/run.lua"));
     assert!(!test("lua", "src/parser.lua"));
+    assert!(test("elixir", "test/plug/conn_test.exs"));
+    assert!(test("elixir", "test/support/conn_case.ex"));
+    assert!(test("elixir", "apps/web/test/web_test.exs"));
+    assert!(!test("elixir", "lib/plug/conn.ex"));
     assert!(test("zig", "test/behavior/align.zig"));
     assert!(test("zig", "tests/run.zig"));
     assert!(test("zig", "src/parser_test.zig"));

@@ -1426,3 +1426,21 @@ fn a_swift_private_types_extension_may_satisfy_its_conformance() {
         &["unused"],
     );
 }
+
+// A `defp` is private to its module: unused, it is dead, while a `def` is public. Each clause
+// of a function is a definition, and calling the name reaches every clause. A `@spec` names
+// the function without calling it.
+#[test]
+fn unreferenced_reads_an_elixir_defp_as_a_private_definition() {
+    let src = "defmodule A do\n  @spec dead(integer) :: integer\n  defp dead(x), do: x\n\
+               defp used(0), do: 0\n  defp used(n), do: n\n  def run(x), do: used(x)\nend\n";
+    assert_unreferenced("elixir", "lib/a.ex", src, &["dead"]);
+}
+
+// `plug :name` calls the module's own function `name`, so the atom reaches it.
+#[test]
+fn an_elixir_atom_argument_reaches_a_function_of_its_name() {
+    let src = "defmodule A do\n  plug :kept\n  defp kept(conn, _), do: conn\n\
+               defp dead(conn, _), do: conn\nend\n";
+    assert_unreferenced("elixir", "lib/a.ex", src, &["dead"]);
+}
