@@ -1232,3 +1232,17 @@ fn a_csharp_extension_class_is_reached_through_its_methods() {
                static class Plain {\n  public static int Twice(int x) => x * 2;\n}\n";
     assert_unreferenced("csharp", "a.cs", src, &["Plain"]);
 }
+
+// A top-level local function's name falls back to no type elsewhere, so a same-named type
+// in a namespace nobody opens stays dead.
+#[test]
+fn a_csharp_local_function_hides_no_same_named_type() {
+    assert_sites_in(
+        "csharp",
+        &[
+            ("Program.cs", "Helper();\nvoid Helper() {}\n"),
+            ("h.cs", "namespace Far;\nclass Helper { }\n"),
+        ],
+        &[("h.cs", "Helper")],
+    );
+}

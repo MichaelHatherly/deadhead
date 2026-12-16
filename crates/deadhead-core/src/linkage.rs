@@ -1665,7 +1665,7 @@ pub(crate) struct VisibilityIndex<'a> {
     pub by_component: HashMap<usize, Vec<usize>>,
     pub by_file: Vec<Vec<usize>>,
     pub by_dir: HashMap<&'a str, Vec<usize>>,
-    pub namespaces: NamespaceIndex,
+    pub namespaces: &'a NamespaceIndex,
     pub files: &'a [FileDigest],
 }
 

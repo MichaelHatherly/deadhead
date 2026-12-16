@@ -20,8 +20,6 @@ fn visible_names(files: &[FileDigest], at: usize) -> BTreeSet<String> {
     visible[at].keys().cloned().collect()
 }
 
-/// Asserts that `files[at]` sees each of `seen` across the file boundary and none of `unseen`.
-#[track_caller]
 /// The files holding each definition of `name` that file `at` sees.
 fn homes(files: &[FileDigest], at: usize, name: &str) -> Vec<usize> {
     let table = corpus_symbols(files);
@@ -31,6 +29,8 @@ fn homes(files: &[FileDigest], at: usize, name: &str) -> Vec<usize> {
         .collect()
 }
 
+/// Asserts that `files[at]` sees each of `seen` across the file boundary and none of `unseen`.
+#[track_caller]
 fn assert_sees(files: &[FileDigest], at: usize, seen: &[&str], unseen: &[&str]) {
     let names = visible_names(files, at);
     for name in seen {
@@ -1289,4 +1289,33 @@ fn a_csharp_file_sees_only_the_names_it_reads_or_declares() {
         visible_names(&files, 1),
         BTreeSet::from(["B", "P"].map(str::to_owned))
     );
+}
+
+// A C# type's reach counts the units of every file opening its namespace, whether or not
+// the file reads it, so a type read from a few of many files stays a dependency and not a
+// cross-cutting one. A member's reach counts the units of its type's other parts.
+#[test]
+fn a_csharp_definition_reaches_every_file_opening_its_namespace() {
+    let files = digest_in(
+        "csharp",
+        &[
+            (
+                "a.cs",
+                "namespace N;\nclass T {}\npartial class P { void Help() {} }\n",
+            ),
+            (
+                "b.cs",
+                "namespace N;\nclass U { void F() {} void G() {} }\n",
+            ),
+            ("c.cs", "namespace N;\nclass V { void H() { new T(); } }\n"),
+            ("d.cs", "namespace N;\npartial class P { void K() {} }\n"),
+            ("e.cs", "namespace M;\nclass W { void L() {} }\n"),
+        ],
+    );
+    let table = corpus_symbols(&files);
+    let reach = resolve_linkage(&files, &table).reach;
+    let units = |f: usize| files[f].index().units().len();
+    let def = |name: &str| table.defs.iter().position(|d| d.name == name).unwrap();
+    assert_eq!(reach[def("T")], units(1) + units(2) + units(3));
+    assert_eq!(reach[def("Help")], units(3));
 }

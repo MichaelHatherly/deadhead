@@ -95,7 +95,7 @@ pub use corpus::{Corpus, CorpusError, CorpusWalk, LeftOut, left_out, relative_sl
 pub use corpus_cx::{CorpusCache, CorpusCx, CorpusPass};
 pub use corpus_graph::{
     Adjacency, CORPUS_UBIQUITY, CORPUS_UBIQUITY_FLOOR, CorpusGraph, CorpusUnit, build_corpus_graph,
-    build_corpus_graph_within, components, definition_reach, fold_edges,
+    build_corpus_graph_within, components, fold_edges,
 };
 pub use dependency_cycle::{
     CYCLE_LOCATIONS_MAX, DependencyCycle, MIN_CYCLE_COMPONENTS, cluster_dependency_cycles,
