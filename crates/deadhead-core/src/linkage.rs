@@ -870,6 +870,9 @@ pub enum LinkageFlag {
     /// table holding both then means a macro scoped each apart, so a reference to the
     /// variable may name the function.
     OneBindingPerName,
+    /// A module-level declaration's initializer runs only when something uses the
+    /// declaration, so the names it reads are used only through it.
+    DeclarationsRunOnUse,
 }
 
 impl std::fmt::Debug for Linkage {
@@ -1063,6 +1066,7 @@ pub static LINKAGES: [(&str, Linkage); 13] = {
                     separator: ".",
                     macro_name: None,
                 }),
+                flags: &[LinkageFlag::DeclarationsRunOnUse],
                 ..link(
                     Import,
                     zig_resolve,

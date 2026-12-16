@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - deadhead reads Zig (`.zig`), with concept, scopes and imports queries, test-file
   conventions and a linkage. A file reaches another's `pub` declarations through the name
   its `@import` binds, as `m.f()`, and `unreferenced` reports an unused declaration
-  without `pub`. A `test` block is a unit named by its description.
+  without `pub`, along with the names only its initializer reads. A `test` block is a
+  unit named by its quoted description.
 
 ### Changed
 

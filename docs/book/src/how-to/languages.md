@@ -123,20 +123,22 @@ A language with no shipped grammar goes into the repository. The steps below use
    <metric>` comment on its line or the line above, or `deadhead-expect-file: <metric>` for a
    finding about the whole file. Add clean code beside it, which must report nothing. A
    language with an error handler also gets a `swallowed_handler` pattern in
-   `crates/deadhead-grammars/tests/fixtures/patterns/`, which the corpus test loads.
+   `crates/deadhead-grammars/tests/fixtures/patterns/`, which the corpus test loads. Raise
+   the grammar count in `crates/deadhead-lua/tests/it/predicate.rs` to match.
 7. Add `elixir` to `LANGUAGES` in `crates/deadhead-grammars/tests/it/registry.rs`, and update the
    tables in `docs/book/src/reference/languages.md`, the test-file table included.
 
 Then run the suite:
 
 ```text
-cargo nextest run -p deadhead-grammars
+cargo nextest run -p deadhead-grammars -p deadhead-lua
 cargo nextest run -p deadhead docs::
 ```
 
 `corpus_files.rs` scans every fixture corpus and fails on a finding with no marker and a
 marker with no finding. `registry.rs` compiles every query against its grammar. The docs test
-compares the language and capture tables with the registry.
+compares the language and capture tables with the registry. `predicate.rs` checks each
+`swallowed_handler` pattern against a scripted predicate that mirrors it.
 
 ## Choices a query has to make
 

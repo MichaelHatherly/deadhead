@@ -22,8 +22,8 @@ use crate::digest::FileDigest;
 use crate::flat_tree::NodeId;
 use crate::graph_edges::UnitLookup;
 use crate::linkage::{
-    CorpusDef, CorpusPaths, LinkageModel, VisibilityIndex, Visible, file_symbols, is_type_kind,
-    linkage, module_path_of, posix_dirname, reference_name,
+    CorpusDef, CorpusPaths, LinkageFlag, LinkageModel, VisibilityIndex, Visible, file_symbols,
+    is_type_kind, linkage, module_path_of, posix_dirname, reference_name,
 };
 use crate::union_find;
 
@@ -52,16 +52,19 @@ impl SymbolTable {
     /// Per file, the extent of each definition with its index into `defs`: its unit's span,
     /// and for a type or class the declaration its name node sits in, so a field or method
     /// in a class body or a type an interface names is the declaration's. A const's
-    /// initializer runs when its module loads, so only the function it binds is its extent.
-    /// Extents nest where a definition holds another, a method inside its class.
+    /// initializer runs when its module loads, so only the function it binds is its extent,
+    /// unless the language has [`LinkageFlag::DeclarationsRunOnUse`]. Extents nest where a
+    /// definition holds another, a method inside its class.
     pub(crate) fn def_spans(&self, files: &[FileDigest]) -> Vec<Vec<(Range<usize>, usize)>> {
         let mut spans = vec![Vec::new(); files.len()];
         for (i, d) in self.defs.iter().enumerate() {
             let view = files[d.file].view();
             let flat = files[d.file].tree();
             let unit = d.unit.map(|u| view.unit_span(&view.units()[u]));
-            let declaration =
-                is_type_kind(d.kind).then(|| flat.byte_range(flat.parent(d.id).unwrap_or(d.id)));
+            let on_use = linkage(files[d.file].language())
+                .is_some_and(|l| l.has(LinkageFlag::DeclarationsRunOnUse));
+            let declaration = (on_use || is_type_kind(d.kind))
+                .then(|| flat.byte_range(flat.parent(d.id).unwrap_or(d.id)));
             let span = match (declaration, unit) {
                 (Some(a), Some(b)) => a.start.min(b.start)..a.end.max(b.end),
                 (Some(span), None) | (None, Some(span)) => span,

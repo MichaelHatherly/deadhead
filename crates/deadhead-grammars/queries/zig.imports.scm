@@ -25,8 +25,7 @@
   (#eq? @_local @import.name)) @import
 
 ; --- Entry points ---
-; The linker hands an `export` declaration to code outside the program, and the runtime
-; calls the root file's `main`.
+; The linker hands an `export` declaration to code outside the program. The runtime's
+; `main` is `pub`, which the compiler requires, so it is a root already.
 (function_declaration "export" name: (identifier) @external_root)
 (variable_declaration "export" . (identifier) @external_root)
-(source_file (function_declaration name: (identifier) @external_root (#eq? @external_root "main")))

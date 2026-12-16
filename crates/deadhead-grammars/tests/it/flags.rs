@@ -557,6 +557,23 @@ fn unused_parameters_skip_a_zig_receiver() {
                 0,
             ),
             ("fn f(a: i32, b: i32) i32 {\n    return a;\n}\n", 1),
+            // A container names itself: the struct a declaration binds, or a file's `@This()`.
+            (
+                "const S = struct {\n    fn f(s: *const S) i32 {\n        return 1;\n    }\n};\n",
+                0,
+            ),
+            (
+                "const Server = @This();\ncount: u32,\nfn f(server: ?*Server) u32 {\n    return 1;\n}\n",
+                0,
+            ),
+            (
+                "const S = struct {\n    fn f(a: i32, s: S) i32 {\n        return a;\n    }\n};\n",
+                1,
+            ),
+            (
+                "const Other = @This();\nconst S = struct {\n    fn f(o: Other) i32 {\n        return 1;\n    }\n};\n",
+                1,
+            ),
             // A comptime type parameter is used where it types another parameter or a field.
             ("fn f(U: type, u: U) U {\n    return u;\n}\n", 0),
             (
@@ -587,6 +604,11 @@ fn zig_locals_bind_only_after_const_or_var() {
             (
                 "fn f() i32 {\n    const a, const b = pair();\n    return a;\n}\n",
                 1,
+            ),
+            // A field's default value reads the local.
+            (
+                "fn f() type {\n    const n = 4;\n    return struct {\n        size: u8 = n,\n    };\n}\n",
+                0,
             ),
         ],
     );

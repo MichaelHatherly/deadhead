@@ -78,8 +78,9 @@ A Zig file is a struct, and `const m = @import("a/b.zig")` binds it to `m`. The 
 sees the file's `pub` declarations under the alias, `m.f`, never a bare `f`.
 `const f = @import("b.zig").f` brings the one declaration in under its own name. A declaration
 without `pub` is private to its file, so `unreferenced` reports an unused one, unless it is
-an `export` the linker hands out or the root's `main`. The path resolves beside the importing
-file. A package name such as `std`, or a module a build script maps, lies outside the corpus.
+an `export` the linker hands out. Zig evaluates a declaration only when something uses it, so
+the names its initializer reads are used only through it: an unused
+`const Allocator = std.mem.Allocator` is dead. The path resolves beside the importing file. A package name such as `std`, or a module a build script maps, lies outside the corpus.
 
 A JavaScript or TypeScript import of a relative specifier, `./panel`, resolves beside the
 importing file. A bare specifier, `@/components/panel`, resolves through the nearest

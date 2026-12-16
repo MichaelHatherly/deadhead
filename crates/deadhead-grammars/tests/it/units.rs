@@ -162,7 +162,12 @@ fn a_zig_unit_takes_its_name_and_a_test_its_description() {
         (
             "zig",
             "test \"adds two\" {\n    try std.testing.expect(true);\n}\n",
-            "adds two",
+            "\"adds two\"",
+        ),
+        (
+            "zig",
+            "test \"reads \\\"a\\\"\" {\n    try std.testing.expect(true);\n}\n",
+            "\"reads \\\"a\\\"\"",
         ),
         (
             "zig",

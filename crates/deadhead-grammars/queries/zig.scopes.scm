@@ -44,13 +44,15 @@
 
 ; --- References ---
 ; A name after `.` reads the members: a field, a declaration reached through its container,
-; or an enum literal `.a`. A label and the name of a field or a parameter read no
-; variable; the type after it is a use, as a comptime parameter is often a type.
+; or an enum literal `.a`. A label, an error name and the name of a field or a parameter
+; read no variable; the type after it is a use, as a comptime parameter is often a type,
+; and so is a field's default value.
 ((identifier) @reference
   (#not-has-parent? @reference field_expression field_initializer container_field
-    block_label break_label parameter))
+    block_label break_label parameter error_type error_set_declaration))
 (parameter type: (identifier) @reference)
 (container_field type: (identifier) @reference)
+(container_field "=" . (identifier) @reference)
 (field_expression object: (identifier) @reference)
 (field_expression member: (identifier) @reference.member)
 (field_initializer . (identifier) @reference.member)
