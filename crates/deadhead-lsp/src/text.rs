@@ -6,10 +6,11 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use deadhead_core::{Config, Findings, relative_slashed};
+use deadhead_core::{Findings, relative_slashed};
 use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString};
 
 use crate::diagnostics::{FileDiagnostics, Scan, Shown, add_findings, settle};
+use crate::message::Limits;
 
 /// One diagnostic as text: the file it sits on, as the scan read it, its finding's metric,
 /// the line itself, and the `path:line:metric` identifier that names its finding to
@@ -27,11 +28,11 @@ pub struct DiagnosticLine {
 /// and within one severity file by file in the order the server publishes them. The
 /// server's default, [`Shown::default`], is band-fired, unsuppressed findings. Ranges are
 /// read from each file's text on disk, and each band-fired message states the limit
-/// `config` sets.
+/// `limits` sets in its file.
 pub fn diagnostic_lines(
     findings: &Findings,
     root: &Path,
-    config: &Config,
+    limits: Limits<'_>,
     shown: Shown,
 ) -> Vec<DiagnosticLine> {
     let files: BTreeSet<PathBuf> = findings
@@ -47,7 +48,7 @@ pub fn diagnostic_lines(
     let mut out = FileDiagnostics::new();
     let scan = Scan {
         root,
-        config,
+        limits,
         source: &source,
     };
     add_findings(findings, &scan, shown, &mut out);
@@ -91,7 +92,7 @@ fn line(file: &Path, path: &str, d: &Diagnostic) -> DiagnosticLine {
 
 #[cfg(test)]
 mod tests {
-    use deadhead_core::{Band, Finding, FindingKind, Location};
+    use deadhead_core::{Band, Config, Finding, FindingKind, Location};
     use tempfile::TempDir;
 
     use super::*;
@@ -145,13 +146,19 @@ mod tests {
         let file = src.join("c.ts");
         fs::write(&file, "function double(x, label) {\n  return x;\n}\n").unwrap();
         let findings = one_of_each_severity(file.to_str().unwrap());
-        let out = diagnostic_lines(&findings, dir.path(), &Config::default(), Shown::default());
+        let out = diagnostic_lines(
+            &findings,
+            dir.path(),
+            Limits::corpus(&Config::default()),
+            Shown::default(),
+        );
         let mut published = FileDiagnostics::new();
         let text = fs::read_to_string(&file).unwrap();
         let source = |_: &Path| Some(text.as_str());
+        let config = Config::default();
         let scan = Scan {
             root: dir.path(),
-            config: &Config::default(),
+            limits: Limits::corpus(&config),
             source: &source,
         };
         add_findings(&findings, &scan, Shown::default(), &mut published);
@@ -188,7 +195,12 @@ mod tests {
         );
         clone.distance = Some(1);
         let findings = Findings::new(vec![clone], Vec::new());
-        let out = diagnostic_lines(&findings, dir.path(), &Config::default(), Shown::default());
+        let out = diagnostic_lines(
+            &findings,
+            dir.path(),
+            Limits::corpus(&Config::default()),
+            Shown::default(),
+        );
         let ids: Vec<(&Path, &str)> = out
             .iter()
             .map(|l| (l.file.as_path(), l.id.as_str()))
@@ -218,7 +230,12 @@ mod tests {
             ],
             Vec::new(),
         );
-        let out = diagnostic_lines(&findings, dir.path(), &Config::default(), Shown::default());
+        let out = diagnostic_lines(
+            &findings,
+            dir.path(),
+            Limits::corpus(&Config::default()),
+            Shown::default(),
+        );
         let ids: Vec<&str> = out.iter().map(|l| l.id.as_str()).collect();
         assert_eq!(
             ids,

@@ -14,8 +14,9 @@ use crate::scripts::{ScriptSpec, ScriptStage};
 impl Config {
     /// This config as `.deadhead.toml` text that reads back as the same config. Every scalar
     /// rule's band and every per-unit rule's on/off state is written as in effect, defaults
-    /// included, so the output answers what a scan will use; corpus-pass toggles and pattern
-    /// bands appear only where the config sets them. Paths are absolute.
+    /// included, so the output answers what a scan will use; corpus-pass toggles, pattern
+    /// bands and `[bands.<language>]` tables appear only where the config sets them. Paths are
+    /// absolute.
     pub fn to_toml(&self) -> String {
         let mut out = Table::new();
         out.insert("cut".into(), Value::Float(self.cut()));
@@ -97,6 +98,10 @@ impl Config {
             if let Some(band) = self.relational().get(name) {
                 bands.insert(name.to_owned(), band_value(band));
             }
+        }
+        for (language, set) in self.language_bands().tables() {
+            let table = set.iter().map(|(n, &b)| (n.clone(), band_value(b)));
+            bands.insert(language.clone(), Value::Table(table.collect()));
         }
         bands
     }

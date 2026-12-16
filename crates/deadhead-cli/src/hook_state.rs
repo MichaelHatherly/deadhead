@@ -10,8 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use deadhead_core::{Config, Finding, FloorKey, RootedPaths, cache_subdir, fkey};
-use deadhead_lsp::diagnostic_message;
+use deadhead_core::{Finding, FloorKey, RootedPaths, cache_subdir, fkey};
+use deadhead_lsp::{Limits, diagnostic_message};
 use serde::{Deserialize, Serialize};
 
 /// How long a session's state outlives its last report.
@@ -30,24 +30,28 @@ pub struct Reported {
     pub suppressed: bool,
 }
 
-/// Reads findings as [`Reported`] under one project root and the config its scan resolved.
+/// Reads findings as [`Reported`] under one project root and the limits its scan judged by.
 pub struct Reader<'a> {
     root: &'a Path,
-    config: &'a Config,
+    limits: Limits<'a>,
     paths: RootedPaths,
 }
 
 impl<'a> Reader<'a> {
-    pub fn new(root: &'a Path, config: &'a Config) -> Self {
+    pub fn new(root: &'a Path, limits: Limits<'a>) -> Self {
         Self {
             root,
-            config,
+            limits,
             paths: RootedPaths::new(root),
         }
     }
 
     pub fn root(&self) -> &'a Path {
         self.root
+    }
+
+    pub fn limits(&self) -> Limits<'a> {
+        self.limits
     }
 
     /// `f`'s identity across edits: the ratchet's [`fkey`] without its value, so a reading
@@ -91,9 +95,9 @@ impl<'a> Reader<'a> {
                 suppressed: false,
                 ..f.clone()
             };
-            diagnostic_message(&accepted, at, self.root, self.config)
+            diagnostic_message(&accepted, at, self.root, &self.limits)
         } else {
-            diagnostic_message(f, at, self.root, self.config)
+            diagnostic_message(f, at, self.root, &self.limits)
         };
         Reported {
             key,

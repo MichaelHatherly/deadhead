@@ -108,7 +108,9 @@ scale: unused_parameter offset (high)
 
 A finding a band fired states the limit it reached: the band's `high` bound for a `high`
 finding, its `warn` bound for a `warn` one, read from the config the scan resolved, so a
-`.deadhead.toml` override shows. `(warn ≥ 4)` reads as the band the finding is in, which starts
+`.deadhead.toml` override shows. A unit's limit comes from the band its file is judged by,
+the [`[bands.<name>]` table](configuration.md#language-and-dialect-bands) of its dialect or
+language where one sets the metric. `(warn ≥ 4)` reads as the band the finding is in, which starts
 at 4: both bounds are inclusive, so a value of 4 is already `warn`. A metric with no configurable band, such as a flag or
 `duplicate`, states none, nor does a finding reported below the band its value reaches, such
 as a back edge spread over many files. `deadhead check` prints no limit, as Dendro.jl's report

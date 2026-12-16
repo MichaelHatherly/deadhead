@@ -432,6 +432,43 @@ fn config_show_prints_the_resolved_config_as_toml() {
 }
 
 #[test]
+fn config_show_prints_a_dialect_band_table_and_rejects_an_unknown_one() {
+    let cli = Cli::new();
+    let dir = dir_with("f.jl", "f(x) = x\n");
+    let toml = dir.path().join(".deadhead.toml");
+    fs::write(&toml, "[bands.tsx]\nfunction_length = [80, 150]\n").unwrap();
+    let text = cli.stdout(&["config", "show", s(dir.path())]);
+    assert!(
+        text.contains("[bands.tsx]\nfunction_length = [80, 150]\n"),
+        "{text}"
+    );
+
+    fs::write(&toml, "[bands.tsz]\nfunction_length = [80, 150]\n").unwrap();
+    let out = cli.run(&["config", "show", s(dir.path())]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.starts_with("error: "), "{err}");
+    assert!(err.contains("`[bands.tsz]`"), "{err}");
+}
+
+// A registered `javascript` replaces the one whose `jsx` dialect reads `.jsx`, so a scan
+// rejects `[bands.jsx]`, and `config show` must say so too.
+#[test]
+fn config_show_rejects_a_dialect_band_table_a_scan_rejects() {
+    let cli = Cli::new();
+    let dir = dir_with("javascript.scm", "");
+    fs::write(
+        dir.path().join(".deadhead.toml"),
+        "[languages.javascript]\nqueries = \".\"\n[bands.jsx]\nfunction_length = [80, 150]\n",
+    )
+    .unwrap();
+    let out = cli.run(&["config", "show", s(dir.path())]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("`[bands.jsx]`"), "{err}");
+}
+
+#[test]
 fn cli_since_ratchets_the_gate_against_a_base_ref() {
     let cli = Cli::new();
     let (_guard, root, src) = gitrepo();

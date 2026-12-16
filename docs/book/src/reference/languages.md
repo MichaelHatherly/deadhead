@@ -5,8 +5,9 @@ than the others. [How to add a language](../how-to/languages.md) covers register
 
 ## Languages
 
-deadhead compiles seventeen tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
-file's extension picks its language, case ignored. A file with any other extension is not
+deadhead compiles seventeen tree-sitter grammars into the binary, plus TypeScript's TSX dialect.
+JavaScript's JSX dialect reads `.jsx` files with the JavaScript grammar. A file's extension
+picks its language and dialect, case ignored. A file with any other extension is not
 scanned.
 
 | Language | Extensions | Scopes query | Imports query | Linkage |
@@ -18,7 +19,8 @@ scanned.
 | `elixir` | `.ex`, `.exs` | yes | yes | module |
 | `go` | `.go` | yes | yes | directory |
 | `java` | `.java` | yes | yes | package |
-| `javascript` | `.js`, `.mjs`, `.cjs`, `.jsx` | yes | yes | import |
+| `javascript` | `.js`, `.mjs`, `.cjs` | yes | yes | import |
+| `javascript` (`jsx` dialect) | `.jsx` | yes | yes | import |
 | `julia` | `.jl` | yes | yes | splice |
 | `lua` | `.lua` | yes | yes | import |
 | `php` | `.php` | yes | yes | import |
@@ -151,8 +153,10 @@ directories the scanned path spells, so a relative scan stops at its own top. `-
 
 A `.tsx` file reports as `typescript`. It parses with the TSX grammar and reads TypeScript's
 queries with the JSX captures added. Every corpus-wide reading, the baseline and the clone
-pools included, takes `.tsx` and `.ts` files together. A `.jsx` file is JavaScript, whose grammar parses JSX.
-In both, a capitalised element name such as `<Panel />` counts as a call. [Differences from
+pools included, takes `.tsx` and `.ts` files together. A `.jsx` file reports as `javascript` in
+the `jsx` dialect, read with JavaScript's own grammar and queries, since that grammar parses JSX
+in any file. A dialect matters on its own only where a [`[bands.<dialect>]`
+table](configuration.md#language-and-dialect-bands) retunes its units. In both, a capitalised element name such as `<Panel />` counts as a call. [Differences from
 Dendro.jl](divergences.md#the-port-parses-tsx-and-a-rendered-component-is-a-callee) explains
 both choices.
 

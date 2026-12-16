@@ -21,6 +21,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::diagnostics::{FileDiagnostics, Scan, Shown, add_findings, add_warnings, settle};
+use crate::message::Limits;
 use crate::server::{Batch, Options, show};
 use crate::uri::{path_to_uri, uri_to_path};
 
@@ -259,7 +260,10 @@ fn diagnose(spaces: &[Space<'_>], shown: Shown) -> (FileDiagnostics, BTreeSet<St
         let config = space.engine.config().cloned().unwrap_or_default();
         let scan = Scan {
             root: &space.root,
-            config: &config,
+            limits: Limits {
+                config: &config,
+                files: &space.engine,
+            },
             source: &source,
         };
         add_findings(&analysis.findings, &scan, shown, &mut next);

@@ -29,6 +29,8 @@ use crate::units::FileView;
 pub struct DigestKey {
     pub content: blake3::Hash,
     pub language: Cow<'static, str>,
+    /// The dialect of `language` the file parsed as; `queries` covers it.
+    pub dialect: Option<Cow<'static, str>>,
     /// [`CompiledLanguage::queries_hash`]: the config names query files by path, so the
     /// text they held is keyed here.
     pub queries: blake3::Hash,
@@ -50,6 +52,7 @@ pub(crate) fn digest_key(
     DigestKey {
         content,
         language: language.profile().name.clone(),
+        dialect: language.profile().dialect.clone(),
         queries: language.queries_hash,
         config,
         scripts: rules.iter().filter_map(|r| r.script_hash()).collect(),
@@ -226,6 +229,10 @@ impl FileDigest {
 
     pub fn language(&self) -> &str {
         &self.0.key.language
+    }
+
+    pub fn dialect(&self) -> Option<&str> {
+        self.0.key.dialect.as_deref()
     }
 
     pub fn hash(&self) -> blake3::Hash {

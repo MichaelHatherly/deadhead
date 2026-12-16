@@ -13,9 +13,10 @@ use std::path::Path;
 /// a block comment, `/*` and `*/`. Together they say which of a file's opening lines are
 /// comments, where a generated marker is read.
 ///
-/// A `dialect` names a variant grammar of one language, TSX beside TypeScript: its files
-/// report under the language's name, so they share its baseline, clone pools and linkage,
-/// while each dialect compiles its queries against its own grammar. [`Self::id`] is the
+/// A `dialect` names a variant of one language its extensions select, TSX beside TypeScript
+/// or JSX beside JavaScript: its files report under the language's name, so they share its
+/// baseline, clone pools and linkage, while each dialect compiles its queries apart, against
+/// its own grammar where it has one. [`Self::id`] is the
 /// identity a scan compiles once per.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -119,6 +120,8 @@ impl LanguageProfile {
 /// Where a scan finds its languages: by name, or by the file a path names.
 pub trait GrammarSource {
     fn language(&self, name: &str) -> Option<&LanguageProfile>;
+    /// The profile of the dialect named `name`.
+    fn dialect(&self, name: &str) -> Option<&LanguageProfile>;
     fn for_path(&self, path: &Path) -> Option<&LanguageProfile>;
 
     /// Why a file no language claims is skipped with a warning rather than silently, for
@@ -147,6 +150,12 @@ impl<'a, G: GrammarSource + ?Sized> Profiles<'a, G> {
     fn registered(&self, name: &str) -> Option<&LanguageProfile> {
         self.overlay.iter().find(|p| p.name == name)
     }
+
+    fn claiming(&self, ext: &str) -> Option<&LanguageProfile> {
+        self.overlay
+            .iter()
+            .find(|p| p.extensions.iter().any(|e| *e == ext))
+    }
 }
 
 impl<G: GrammarSource + ?Sized> GrammarSource for Profiles<'_, G> {
@@ -154,12 +163,18 @@ impl<G: GrammarSource + ?Sized> GrammarSource for Profiles<'_, G> {
         self.registered(name).or_else(|| self.base.language(name))
     }
 
+    /// A base dialect that still reads a file: one whose language no registered language
+    /// replaces, with an extension no registered language claims.
+    fn dialect(&self, name: &str) -> Option<&LanguageProfile> {
+        self.base.dialect(name).filter(|p| {
+            self.registered(&p.name).is_none()
+                && p.extensions.iter().any(|e| self.claiming(e).is_none())
+        })
+    }
+
     fn for_path(&self, path: &Path) -> Option<&LanguageProfile> {
         if let Some(ext) = path_extension(path)
-            && let Some(p) = self
-                .overlay
-                .iter()
-                .find(|p| p.extensions.iter().any(|e| *e == ext))
+            && let Some(p) = self.claiming(&ext)
         {
             return Some(p);
         }

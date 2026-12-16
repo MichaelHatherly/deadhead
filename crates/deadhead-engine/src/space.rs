@@ -13,9 +13,9 @@ use deadhead_core::{
     Analysis, AnalyzeError, AnalyzeRequest, BandPair, Config, ConfigChoice, ConfigSources,
     CorpusWalk, DEFAULT_CUT, DigestCache, Finding, Findings, Focus, GrammarSource, Granularity,
     GraphKind, IgnoreSet, IgnoredPaths, LeftOut, Location, MIN_PASS_READINGS, MIN_RANK_SAMPLES,
-    Repository, RuleKind, ScriptStage, SkippedFile, SourceLimits, Withheld,
-    cognitive_complexity_lines, deepest_nesting_line, directive_example, left_out, metric_doc,
-    rank_floor, relative_slashed, resolve_profiles,
+    Repository, ScriptStage, SkippedFile, SourceLimits, Withheld, cognitive_complexity_lines,
+    deepest_nesting_line, directive_example, left_out, metric_doc, rank_floor, relative_slashed,
+    resolve_profiles,
 };
 use deadhead_git::GitRepository;
 use deadhead_grammars::Registry;
@@ -373,10 +373,19 @@ impl Space<'_> {
             directive,
             metric: metric.to_owned(),
             description: config.and_then(|c| metric_doc(c, metric)),
-            limits: config.and_then(|c| c.band(metric)),
+            limits: config.and_then(|c| self.limits(c, metric, &target)),
             unranked,
             findings: matched,
         })
+    }
+
+    /// The band `metric` is judged against in the file at `path`, read in its language and
+    /// dialect.
+    fn limits(&self, config: &Config, metric: &str, path: &Path) -> Option<BandPair> {
+        match self.engine.digest(path) {
+            Some(d) => config.band_in(metric, d.language(), d.dialect()),
+            None => config.band(metric),
+        }
     }
 
     /// Why no finding of the last update matches `path:line:metric`: the identifiers found
@@ -510,11 +519,9 @@ impl Space<'_> {
     /// The floor `metric`'s pass ranks at, or [`Unranked::Never`] for a metric with none.
     fn floor(&self, metric: &str) -> Unranked {
         let scripted = self.engine.config().and_then(|c| {
-            c.scripts().iter().find(|s| {
-                s.name == metric
-                    && s.stage == ScriptStage::Corpus
-                    && matches!(s.kind, RuleKind::Scalar { .. })
-            })
+            c.scripts()
+                .iter()
+                .find(|s| s.declares_scalar(metric, ScriptStage::Corpus))
         });
         let floor = match scripted {
             Some(_) => Some((MIN_PASS_READINGS, "readings")),

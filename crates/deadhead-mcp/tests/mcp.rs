@@ -746,6 +746,47 @@ async fn explain_states_the_resolved_limits_and_no_source_tree_path() {
     );
 }
 
+/// `name`, a function of eight lines in a TypeScript file.
+fn eight_lines(name: &str) -> String {
+    format!(
+        "export function {name}(a: number, b: number) {{\n  const c = a + b;\n  const d = c * 2;\n  \
+         const e = d - a;\n  const f = e + b;\n  const g = f * c;\n  return g;\n}}\n"
+    )
+}
+
+// A `.tsx` unit is judged against its `[bands.tsx]` table, so `explain` states that table's
+// limits for it and the corpus-wide ones for a `.ts` unit.
+#[tokio::test(flavor = "multi_thread")]
+async fn explain_states_the_limits_of_the_files_dialect() {
+    let world = World::new(&[
+        (
+            ".deadhead.toml",
+            "[bands]\nfunction_length = [2, 4]\n[bands.tsx]\nfunction_length = [3, 6]\n",
+        ),
+        ("src/logic.ts", &eight_lines("logic")),
+        ("src/panel.tsx", &eight_lines("Panel")),
+    ]);
+    let session = Session::start(&world).await;
+    let panel = session
+        .ok(
+            "explain",
+            json!({ "finding": "src/panel.tsx:1:function_length" }),
+        )
+        .await;
+    assert_eq!(structured(&panel)["limits"], json!([3, 6]));
+    let out = text(&panel);
+    assert!(out.contains("Panel: function_length 8 (high ≥ 6)"), "{out}");
+    let logic = session
+        .ok(
+            "explain",
+            json!({ "finding": "src/logic.ts:1:function_length" }),
+        )
+        .await;
+    assert_eq!(structured(&logic)["limits"], json!([2, 4]));
+    let out = text(&logic);
+    assert!(out.contains("logic: function_length 8 (high ≥ 4)"), "{out}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn explain_states_a_flag_has_no_limits_and_names_its_directive() {
     let world = tight_length_world();

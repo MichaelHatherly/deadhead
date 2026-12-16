@@ -14,13 +14,13 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use deadhead_core::{
-    Analysis, AnalyzeWarning, Config, Finding, Findings, GrammarSource, Profiles, Repository,
-    analyze, directive_example, errors, plural, relative_slashed, resolve_profiles, site_rule_note,
+    Analysis, AnalyzeWarning, Finding, Findings, GrammarSource, Profiles, Repository, analyze,
+    directive_example, errors, plural, relative_slashed, resolve_profiles, site_rule_note,
     unaccepted_note,
 };
 use deadhead_git::GitRepository;
 use deadhead_grammars::Registry;
-use deadhead_lsp::{DiagnosticLine, Shown, diagnostic_lines};
+use deadhead_lsp::{DiagnosticLine, Limits, Shown, diagnostic_lines};
 use serde_json::{Value, json};
 
 use crate::hook_state::{Reader, Reported, Session};
@@ -63,10 +63,8 @@ fn post_tool_use(event: &Value) -> Result<Option<Value>> {
     };
     let scan = project_scan(&root)?;
     let registry = Registry::new();
-    if resolve_profiles(&scan.config, &registry)?
-        .for_path(&file)
-        .is_none()
-    {
+    let profiles = resolve_profiles(&scan.config, &registry)?;
+    if profiles.for_path(&file).is_none() {
         return Ok(None);
     }
     let analysis = analyze(&scan.request(None), &registry)?;
@@ -79,8 +77,12 @@ fn post_tool_use(event: &Value) -> Result<Option<Value>> {
         rel,
         session: &session,
     };
-    let mut reader = Reader::new(&root, &scan.config);
-    let mut text = edit_findings(&analysis, &edit, &mut reader, &scan.config);
+    let limits = Limits {
+        config: &scan.config,
+        files: &profiles,
+    };
+    let mut reader = Reader::new(&root, limits);
+    let mut text = edit_findings(&analysis, &edit, &mut reader);
     changes(&analysis, &edit, reader, &mut text);
     skipped_scripts(&analysis, &mut text);
     Ok(Some(json!({
@@ -102,19 +104,15 @@ struct Edit<'a> {
 
 /// The lines of the findings with a site in the edited file, those new since the last report
 /// leading, then the lines of those findings in other files that share a site with it.
-fn edit_findings(
-    analysis: &Analysis,
-    edit: &Edit<'_>,
-    reader: &mut Reader<'_>,
-    config: &Config,
-) -> String {
+fn edit_findings(analysis: &Analysis, edit: &Edit<'_>, reader: &mut Reader<'_>) -> String {
     let root = reader.root();
+    let limits = reader.limits();
     let (fresh, known) = split_new(analysis, edit.file, edit.before.as_deref(), reader);
     let lines_of = |findings: Vec<Finding>| -> (Vec<DiagnosticLine>, Vec<DiagnosticLine>) {
         diagnostic_lines(
             &Findings::new(findings, Vec::new()),
             root,
-            config,
+            limits,
             Shown::default(),
         )
         .into_iter()
@@ -373,8 +371,12 @@ fn stop(event: &Value) -> Result<Option<Value>> {
     if gated.findings.is_empty() {
         return Ok(None);
     }
-    let diagnostics = diagnostic_lines(&gated.findings, &root, &scan.config, Shown::default());
     let profiles = resolve_profiles(&scan.config, &registry)?;
+    let limits = Limits {
+        config: &scan.config,
+        files: &profiles,
+    };
+    let diagnostics = diagnostic_lines(&gated.findings, &root, limits, Shown::default());
     let example = directive_examples(&commented(&diagnostics, &profiles), &root);
     let lines = texts(diagnostics);
     let added = errors_added(gated.findings.len(), lines.len());

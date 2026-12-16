@@ -22,8 +22,8 @@ use crate::baseline::{Baseline, BaselinePartial, Ranking, WithheldRank};
 use crate::clones::{ExactClones, NearClones, covered_clones};
 use crate::cohesion::LowCohesion;
 use crate::config::{
-    Config, ConfigError, ConfigSources, ConfigWarning, IgnoredConfig, OPT_IN_RELATIONAL, Overrides,
-    discover_config, resolve_profiles, resolve_rules,
+    Config, ConfigError, ConfigSources, ConfigWarning, IgnoredConfig, LanguageBands,
+    OPT_IN_RELATIONAL, Overrides, discover_config, resolve_profiles, resolve_rules,
 };
 use crate::corpus::{Corpus, CorpusError, CorpusWalk};
 use crate::corpus_cx::{CorpusCache, CorpusCx, CorpusPass};
@@ -706,7 +706,8 @@ impl PreparedScan {
         let mut withheld = ranking.withheld();
         drop(baseline_span);
         let scope = Scope::requested(request, files)?;
-        let mut findings = every_file_finding(files, &self.rules, &ranking, scope.as_ref());
+        let bands = self.config.language_bands();
+        let mut findings = every_file_finding(files, &self.rules, bands, &ranking, scope.as_ref());
         let cx = CorpusCx::new(files, &self.config, &self.rules)
             .with_references(&libraries.indices)
             .with_roots(&request.roots)
@@ -756,13 +757,14 @@ impl PreparedScan {
 fn every_file_finding(
     files: &[FileDigest],
     rules: &[Arc<dyn Rule>],
+    bands: &LanguageBands,
     ranking: &Ranking<'_>,
     scope: Option<&Scope>,
 ) -> Vec<Finding> {
     info_span!("file_findings").in_scope(|| {
         files
             .par_iter()
-            .map(|f| file_findings(f, rules, ranking, scope))
+            .map(|f| file_findings(f, rules, bands, ranking, scope))
             .collect::<Vec<_>>()
             .concat()
     })
@@ -969,6 +971,7 @@ pub(crate) fn compile(profile: &LanguageProfile) -> Result<CompiledLanguage, Ana
 fn file_findings(
     f: &FileDigest,
     rules: &[Arc<dyn Rule>],
+    language_bands: &LanguageBands,
     ranking: &Ranking<'_>,
     scope: Option<&Scope>,
 ) -> Vec<Finding> {
@@ -983,6 +986,8 @@ fn file_findings(
     findings_for(&Scan {
         file: &file,
         language: f.language(),
+        dialect: f.dialect(),
+        language_bands,
         view: f.view(),
         rules,
         measures: f.measures(),

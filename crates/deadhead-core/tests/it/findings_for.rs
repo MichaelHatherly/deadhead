@@ -3,8 +3,8 @@ use crate::support;
 use std::sync::Arc;
 
 use deadhead_core::{
-    Band, DEFAULT_CUT, Finding, FindingKind, Findings, RuleSet, Scan, builtin_rules, findings_for,
-    measure_file, suppressions,
+    Band, DEFAULT_CUT, Finding, FindingKind, Findings, LanguageBands, RuleSet, Scan, builtin_rules,
+    findings_for, measure_file, suppressions,
 };
 use deadhead_lua::LuaHost;
 use deadhead_testkit::julia::guards;
@@ -65,6 +65,8 @@ fn without_a_baseline_only_the_band_fires() {
     let findings = findings_for(&Scan {
         file: "g.jl",
         language: i.language,
+        dialect: None,
+        language_bands: &LanguageBands::default(),
         view: i.view(),
         rules: &rules,
         measures: &measures,
@@ -338,6 +340,8 @@ fn a_diff_scope_reports_only_touched_units_and_lines() {
         findings_for(&Scan {
             file: "d.jl",
             language: i.language,
+            dialect: None,
+            language_bands: &LanguageBands::default(),
             view: i.view(),
             rules: &rules,
             measures: &measures,

@@ -57,6 +57,11 @@ pub enum ScriptStage {
 }
 
 impl ScriptSpec {
+    /// Whether this declares the scalar rule `name` at `stage`.
+    pub fn declares_scalar(&self, name: &str, stage: ScriptStage) -> bool {
+        self.name == name && self.stage == stage && matches!(self.kind, RuleKind::Scalar { .. })
+    }
+
     /// The name a pattern query calls a predicate script by.
     pub fn predicate_name(&self) -> String {
         format!("{}?", self.name)

@@ -4,7 +4,8 @@
 #![allow(dead_code, reason = "each test binary uses a different part")]
 
 use deadhead_core::{
-    BaselinePartial, Finding, RuleSet, Scan, findings_for, measure_file, suppressions,
+    BaselinePartial, Finding, LanguageBands, RuleSet, Scan, findings_for, measure_file,
+    suppressions,
 };
 
 use super::indexed::Indexed;
@@ -27,6 +28,8 @@ pub fn analyze(files: &[(&str, &Indexed)], rules: &RuleSet, cut: f64) -> Vec<Fin
         out.extend(findings_for(&Scan {
             file: path,
             language: i.language,
+            dialect: None,
+            language_bands: &LanguageBands::default(),
             view: i.view(),
             rules,
             measures: m,

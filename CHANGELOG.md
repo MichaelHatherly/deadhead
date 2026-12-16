@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A `[bands.<name>]` table retunes per-unit rule bands for one language or dialect, such as
+  `[bands.tsx] function_length = [80, 150]`, so components whose length is mostly markup
+  can take a looser band than the language's logic. A unit reads its dialect's band, then
+  its language's, then the corpus-wide one. Diagnostics and `explain` state the limit of the
+  band a unit's file is judged by. `config show` prints the tables, and a table naming no
+  language or dialect that reads a file, or a corpus metric, is an error.
+- `.jsx` files read as JavaScript's `jsx` dialect, so a `[bands.jsx]` table can name them.
+  They still report as `javascript`.
+
 ### Fixed
 
 - The MCP server's `graph` draws only the files the root's scan reads under a named path, so

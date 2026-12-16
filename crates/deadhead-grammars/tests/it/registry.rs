@@ -23,7 +23,8 @@ const LANGUAGES: [&str; 17] = [
     "zig",
 ];
 
-// TypeScript ships two grammars, its TSX dialect one more profile under the same name.
+// TypeScript ships two grammars, its TSX dialect one more profile under the same name, and
+// JavaScript's JSX dialect is one more for `.jsx`.
 #[test]
 fn registry_ships_the_seventeen_languages() {
     let registry = Registry::new();
@@ -39,7 +40,12 @@ fn registry_ships_the_seventeen_languages() {
         .profiles()
         .filter_map(|p| p.dialect.as_deref())
         .collect();
-    assert_eq!(dialects, ["tsx"]);
+    assert_eq!(dialects, ["jsx", "tsx"]);
+    assert_eq!(
+        registry.dialect("jsx").map(|p| &*p.name),
+        Some("javascript")
+    );
+    assert!(registry.dialect("typescript").is_none());
     assert!(registry.language("cobol").is_none());
 }
 

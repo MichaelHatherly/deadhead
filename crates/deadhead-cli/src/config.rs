@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use deadhead_core::{
     Config, ConfigSources, Library, Overrides, Repository, discover_config, global_config_path,
-    pattern_dirs,
+    pattern_dirs, resolve_profiles,
 };
 use deadhead_git::GitRepository;
+use deadhead_grammars::Registry;
 use deadhead_lua::{Verdict, scan_trust};
 
 use crate::options::{ConfigArgs, ShowArgs};
@@ -23,6 +24,7 @@ pub fn show_config(args: &ShowArgs) -> Result<bool> {
     require_paths(&args.paths)?;
     let repo = GitRepository::discover(&args.paths[0]).ok();
     let config = resolve_config(&args.paths, &args.config, repo.as_ref())?;
+    resolve_profiles(&config, &Registry::new())?;
     let trust = scan_trust(args.trust_repo)?;
     let mut text = config.to_toml();
     for spec in config.scripts() {

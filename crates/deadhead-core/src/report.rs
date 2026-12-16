@@ -11,6 +11,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::baseline::Ranking;
+use crate::config::LanguageBands;
 use crate::diff::{in_ranges, intersects};
 use crate::flat_tree::NodeId;
 use crate::generated::SkippedFile;
@@ -424,14 +425,17 @@ impl TryFrom<FindingsJson> for Findings {
     }
 }
 
-/// The fixed context for scoring one file: its path as reported, its language, its view and
-/// every active rule's reading of it, the corpus ranking (`None` reads the absolute bands
-/// alone), the changed line ranges that restrict findings to a diff (`None` for the whole
-/// file), and the directives parsed from its source.
+/// The fixed context for scoring one file: its path as reported, its language and dialect,
+/// the bands its language's tables set, its view and every active rule's reading of it, the
+/// corpus ranking (`None` reads the absolute bands alone), the changed line ranges that
+/// restrict findings to a diff (`None` for the whole file), and the directives parsed from
+/// its source.
 #[derive(Clone, Copy)]
 pub struct Scan<'a> {
     pub file: &'a str,
     pub language: &'a str,
+    pub dialect: Option<&'a str>,
+    pub language_bands: &'a LanguageBands,
     pub view: FileView<'a>,
     pub rules: &'a [Arc<dyn Rule>],
     pub measures: &'a FileMeasures,
@@ -504,6 +508,10 @@ fn unit_findings(out: &mut Vec<Finding>, scan: &Scan<'_>, i: usize, unit: &Unit)
             continue;
         }
         let value = values[i];
+        let band = scan
+            .language_bands
+            .get(rule.name(), scan.language, scan.dialect)
+            .unwrap_or(band);
         let absolute = severity(value, band);
         let percentile = scan
             .ranking

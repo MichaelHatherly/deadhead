@@ -483,6 +483,104 @@ fn unreferenced_keys() {
     assert!(load_error("[unreferenced]\nroots = \"connect\"\n").contains("array of strings"));
 }
 
+// A `[bands.<name>]` table retunes per-unit rules for the files of one language or dialect:
+// a dialect's band wins over its language's, which wins over the corpus-wide one.
+#[test]
+fn a_language_band_table_overrides_the_corpus_band_for_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let loaded = load(
+        dir.path(),
+        "[bands]\nfunction_length = [50, 100]\n\
+         [bands.typescript]\nfunction_length = [60, 120]\ncyclomatic = [5, 9]\n\
+         [bands.tsx]\nfunction_length = [80, 150]\n",
+    );
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    let config = loaded.config;
+    let tsx = Some("tsx");
+    assert_eq!(
+        config.band_in("function_length", "typescript", tsx),
+        Some((80, 150))
+    );
+    assert_eq!(
+        config.band_in("cyclomatic", "typescript", tsx),
+        Some((5, 9))
+    );
+    assert_eq!(
+        config.band_in("function_length", "typescript", None),
+        Some((60, 120))
+    );
+    assert_eq!(
+        config.band_in("function_length", "python", None),
+        Some((50, 100))
+    );
+    assert_eq!(config.band("function_length"), Some((50, 100)));
+}
+
+#[test]
+fn a_language_band_table_merges_across_the_cascade() {
+    let dir = tempfile::tempdir().unwrap();
+    let global = dir.path().join("global.toml");
+    let repo = dir.path().join("repo.toml");
+    write(&global, "[bands.tsx]\nfunction_length = [80, 150]\n");
+    write(&repo, "[bands.tsx]\ncyclomatic = [20, 40]\n");
+    let config = Config::load(&[global, repo]).unwrap().config;
+    let tsx = Some("tsx");
+    assert_eq!(
+        config.band_in("function_length", "typescript", tsx),
+        Some((80, 150))
+    );
+    assert_eq!(
+        config.band_in("cyclomatic", "typescript", tsx),
+        Some((20, 40))
+    );
+}
+
+#[test]
+fn a_language_band_table_retunes_a_scalar_pattern() {
+    let dir = tempfile::tempdir().unwrap();
+    let loaded = load(
+        dir.path(),
+        "[patterns.magic_number]\nmessage = \"unnamed numeric literal\"\nkind = \"scalar\"\n\
+         band = [3, 6]\n\
+         [bands.tsx]\nmagic_number = [5, 9]\n",
+    );
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    assert_eq!(
+        loaded
+            .config
+            .band_in("magic_number", "typescript", Some("tsx")),
+        Some((5, 9))
+    );
+}
+
+// A corpus-stage script reads every file at once, so one language's band cannot judge it.
+#[test]
+fn a_language_band_table_rejects_a_corpus_script() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("s.lua"), "return { layout = 3 }\n");
+    let f = dir.path().join("c.toml");
+    write(
+        &f,
+        "[scripts.spread]\nscript = \"s.lua\"\nkind = \"scalar\"\nband = [1, 2]\n\
+         stage = \"corpus\"\n\
+         [bands.tsx]\nspread = [3, 4]\n",
+    );
+    let message = Config::load(&[f]).unwrap_err().to_string();
+    assert!(message.contains("`spread`, a corpus metric"), "{message}");
+}
+
+#[test]
+fn an_unknown_metric_in_a_language_band_table_warns() {
+    let dir = tempfile::tempdir().unwrap();
+    let loaded = load(dir.path(), "[bands.tsx]\nbogus = [1, 2]\n");
+    assert_eq!(warned(&loaded), ["bogus"]);
+    let message = loaded.warnings[0].to_string();
+    assert!(
+        message.contains("unknown band `bogus` for `bands.tsx`"),
+        "{message}"
+    );
+}
+
 #[test]
 fn malformed_values_are_config_errors() {
     let cases = [
@@ -510,6 +608,9 @@ fn malformed_values_are_config_errors() {
         // A band whose warn is above its high reads high for values it calls ok.
         ("[bands]\nnesting_depth = [9, 2]\n", "warn at or below high"),
         ("[bands]\nlow_cohesion = [7, 5]\n", "warn at or below high"),
+        ("[bands.tsx]\nfunction_length = [5]\n", "two integers"),
+        // A corpus metric is scored across languages, so one language's band cannot apply.
+        ("[bands.tsx]\nhub = [1, 2]\n", "per-unit"),
     ];
     for (toml, fragment) in cases {
         let message = load_error(toml);
@@ -1440,6 +1541,7 @@ fn a_printed_config_reads_back_as_the_same_config() {
         dir.path(),
         "cut = 0.9\nignore = [\"gen/**\"]\npatterns_dir = \"pats\"\n\
          [bands]\ncyclomatic = [3, 7]\nhub = [2, 9]\nmy_count = [2, 4]\n\
+         [bands.tsx]\nfunction_length = [80, 150]\n\
          [rules]\nnpath = true\nempty_catch = false\nreimplementation = true\n\
          [clones]\nmin_size = 40\nthreshold = 0.8\n\
          [reimplementation]\nthreshold = 0.5\n\
@@ -1460,6 +1562,7 @@ fn a_printed_config_reads_back_as_the_same_config() {
     assert_eq!(back.to_toml(), text);
     assert!((back.cut() - config.cut()).abs() < f64::EPSILON);
     assert_eq!(back.relational(), config.relational());
+    assert_eq!(back.language_bands(), config.language_bands());
     assert_eq!(back.clones(), config.clones());
     assert!((back.reimpl_threshold() - config.reimpl_threshold()).abs() < f64::EPSILON);
     assert_eq!(back.languages(), config.languages());

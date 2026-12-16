@@ -44,6 +44,10 @@ impl GrammarSource for TestGrammars {
         self.0.iter().find(|p| p.name == name)
     }
 
+    fn dialect(&self, name: &str) -> Option<&LanguageProfile> {
+        self.0.iter().find(|p| p.dialect.as_deref() == Some(name))
+    }
+
     fn for_path(&self, path: &Path) -> Option<&LanguageProfile> {
         let ext = path_extension(path)?;
         self.0

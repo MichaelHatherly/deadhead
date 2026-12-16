@@ -422,6 +422,44 @@ fn a_config_edit_reconfigures_the_scan() {
     client.shutdown();
 }
 
+/// `name`, a function of eight lines in a TypeScript file.
+fn eight_lines(name: &str) -> String {
+    format!(
+        "export function {name}(a: number, b: number) {{\n  const c = a + b;\n  const d = c * 2;\n  \
+         const e = d - a;\n  const f = e + b;\n  const g = f * c;\n  return g;\n}}\n"
+    )
+}
+
+// The engine knows the dialect each file parsed as, so a `.tsx` unit's message states the
+// limit its `[bands.tsx]` table sets and a `.ts` unit's the corpus-wide one.
+#[test]
+fn a_message_states_the_limit_of_its_files_dialect() {
+    let world = World::new(&[
+        ("src/logic.ts", &eight_lines("logic")),
+        ("src/panel.tsx", &eight_lines("Panel")),
+        (
+            ".deadhead.toml",
+            "[bands]\nfunction_length = [2, 4]\n[bands.tsx]\nfunction_length = [3, 6]\n",
+        ),
+    ]);
+    let mut client = Client::start(&world, &quick());
+    client.updated();
+    let message = |rel: &str| {
+        let path = world.path(rel);
+        let on = client.on(&path);
+        let d = on.iter().find(|d| d.message.contains("function_length"));
+        d.map(|d| d.message.clone())
+    };
+    assert_eq!(
+        [message("src/logic.ts"), message("src/panel.tsx")],
+        [
+            Some("logic: function_length 8 (high ≥ 4)".to_owned()),
+            Some("Panel: function_length 8 (high ≥ 6)".to_owned()),
+        ]
+    );
+    client.shutdown();
+}
+
 // An untrusted repository script is skipped, and the user is told twice over: a message,
 // once, and a diagnostic on the config line declaring it, each naming the trust command
 // once. Trusting it reloads the policy.
