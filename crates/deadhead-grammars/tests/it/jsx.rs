@@ -12,7 +12,7 @@ use deadhead_core::{
     AnalyzeRequest, Config, ConfigChoice, CorpusCx, FileView, Findings, GrammarSource, Library,
     Overrides, ReferenceCache, Unit, analyze, boolean_complexity, build_corpus_graph,
     cluster_unreferenced, cognitive_complexity, corpus_symbols, cyclomatic, fan_out, nesting_depth,
-    resolve_linkage,
+    resolve_linkage, resolve_profiles,
 };
 use deadhead_grammars::Registry;
 use deadhead_lua::LuaHost;
@@ -328,4 +328,121 @@ fn a_library_parses_its_tsx_files_as_tsx() {
         sites(&found, "library_duplicate"),
         [[("nav.tsx".to_owned(), "Menu".to_owned())]]
     );
+}
+
+/// `name`, a function of eight lines in a JavaScript or TypeScript file.
+fn eight_lines(name: &str) -> String {
+    format!(
+        "export function {name}(a, b) {{\n  const c = a + b;\n  const d = c * 2;\n  \
+         const e = d - a;\n  const f = e + b;\n  const g = f * c;\n  return g;\n}}\n"
+    )
+}
+
+/// The `function_length` sites of a scan of `dir` under `toml`, ranks left out.
+fn long_functions(dir: &Path, toml: &str) -> Vec<Vec<(String, String)>> {
+    let config = Config::from_toml(toml, Path::new("c.toml")).unwrap().config;
+    let req = AnalyzeRequest {
+        config: ConfigChoice::Given(config),
+        scripts: Some(LuaHost::builtin()),
+        ..AnalyzeRequest::new(vec![dir.to_owned()])
+    };
+    let analysis = analyze(&req, &Registry::new()).unwrap();
+    sites(&analysis.findings, "function_length")
+}
+
+// A component's length is mostly markup, so a dialect retunes its band apart from the
+// language's logic: the same function fires in `.ts` and `.js` and passes in `.tsx` and `.jsx`.
+#[test]
+fn a_dialect_band_judges_its_files_and_the_corpus_band_the_rest() {
+    let dir = TempDir::new().unwrap();
+    for (file, name) in [
+        ("a.ts", "logic"),
+        ("b.tsx", "Panel"),
+        ("c.js", "helper"),
+        ("d.jsx", "View"),
+    ] {
+        std::fs::write(dir.path().join(file), eight_lines(name)).unwrap();
+    }
+    let toml = "cut = 1.01\n[bands]\nfunction_length = [5, 50]\n\
+                [bands.tsx]\nfunction_length = [20, 50]\n\
+                [bands.jsx]\nfunction_length = [20, 50]\n";
+    let site = |file: &str, unit: &str| vec![(file.to_owned(), unit.to_owned())];
+    assert_eq!(
+        long_functions(dir.path(), toml),
+        [site("a.ts", "logic"), site("c.js", "helper")]
+    );
+}
+
+// A language's table covers its dialects, so `[bands.typescript]` judges `.tsx` too.
+#[test]
+fn a_language_band_judges_its_dialects() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.ts"), eight_lines("logic")).unwrap();
+    std::fs::write(dir.path().join("b.tsx"), eight_lines("Panel")).unwrap();
+    let toml = "cut = 1.01\n[bands.typescript]\nfunction_length = [5, 50]\n";
+    let site = |file: &str, unit: &str| vec![(file.to_owned(), unit.to_owned())];
+    assert_eq!(
+        long_functions(dir.path(), toml),
+        [site("a.ts", "logic"), site("b.tsx", "Panel")]
+    );
+}
+
+#[test]
+fn a_band_table_naming_no_language_or_dialect_is_a_config_error() {
+    for name in ["typescript", "tsx", "javascript", "jsx", "python"] {
+        let toml = format!("[bands.{name}]\nfunction_length = [80, 150]\n");
+        let config = Config::from_toml(&toml, Path::new("c.toml"))
+            .unwrap()
+            .config;
+        assert!(
+            resolve_profiles(&config, &Registry::new()).is_ok(),
+            "{name}"
+        );
+    }
+    let config = Config::from_toml(
+        "[bands.tsz]\nfunction_length = [80, 150]\n",
+        Path::new("c.toml"),
+    )
+    .unwrap()
+    .config;
+    let err = resolve_profiles(&config, &Registry::new())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("`[bands.tsz]`"), "{err}");
+    assert!(err.contains("no language or dialect"), "{err}");
+}
+
+/// The profiles a scan of `dir` resolves under `toml`, written there, with an empty query
+/// file for each language it registers.
+fn resolve_in(dir: &Path, toml: &str) -> Result<(), String> {
+    for name in ["javascript", "react"] {
+        std::fs::write(dir.join(format!("{name}.scm")), "").unwrap();
+    }
+    let config = Config::from_toml(toml, &dir.join("c.toml")).unwrap().config;
+    resolve_profiles(&config, &Registry::new())
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_band_table_may_name_a_registered_language() {
+    let dir = TempDir::new().unwrap();
+    let toml = "[languages.react]\nextensions = [\"jsx\"]\ngrammar = \"javascript\"\n\
+                queries = \".\"\n[bands.react]\nfunction_length = [80, 150]\n";
+    assert_eq!(resolve_in(dir.path(), toml), Ok(()));
+}
+
+// Once a registered language claims `.jsx`, or replaces JavaScript, the `jsx` dialect reads
+// no file, so a `[bands.jsx]` table would judge none.
+#[test]
+fn a_band_table_naming_a_dialect_that_reads_no_file_is_a_config_error() {
+    let dir = TempDir::new().unwrap();
+    let claimed = "[languages.react]\nextensions = [\"jsx\"]\ngrammar = \"javascript\"\n\
+                   queries = \".\"\n[bands.jsx]\nfunction_length = [80, 150]\n";
+    let err = resolve_in(dir.path(), claimed).unwrap_err();
+    assert!(err.contains("`[bands.jsx]`"), "{err}");
+    let replaced = "[languages.javascript]\nqueries = \".\"\n\
+                    [bands.jsx]\nfunction_length = [80, 150]\n";
+    let err = resolve_in(dir.path(), replaced).unwrap_err();
+    assert!(err.contains("`[bands.jsx]`"), "{err}");
 }

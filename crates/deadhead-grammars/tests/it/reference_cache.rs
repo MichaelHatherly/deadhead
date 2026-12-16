@@ -282,6 +282,10 @@ impl GrammarSource for RetunedTsx {
         self.registry.language(name)
     }
 
+    fn dialect(&self, name: &str) -> Option<&LanguageProfile> {
+        self.registry.dialect(name)
+    }
+
     fn for_path(&self, path: &Path) -> Option<&LanguageProfile> {
         let base = self.registry.for_path(path)?;
         Some(if base.id() == self.tsx.id() {

@@ -164,6 +164,36 @@ rules](metrics.md) lists each one with its default band.
 
 A project can also set the band of a scalar rule it declares in `[patterns]` or `[scripts]`.
 
+### Language and dialect bands
+
+A `[bands.<name>]` table retunes per-unit rules for the files of one language or dialect.
+`<name>` is a language from [Languages and limitations](languages.md#languages), such as
+`typescript`, or a dialect, `tsx` or `jsx`. A UI component's length is mostly markup, so a
+project can loosen `function_length` for components and keep the corpus band for logic:
+
+```toml
+[bands]
+function_length = [50, 100]
+
+[bands.tsx]
+function_length = [80, 150]
+```
+
+A unit reads its dialect's band first, then its language's, then the corpus-wide one. A
+`.tsx` file reports as `typescript`, so `[bands.typescript]` covers `.ts` and `.tsx` files,
+and `[bands.tsx]` covers `.tsx` alone.
+
+The table sets only the band. The percentile still ranks a unit against every unit of its
+language, dialects included, so a component past the cut still reports on its rank alone,
+at `ok`. The gate and the error floor read the band, which the table moves.
+
+A table may name only per-unit scalar rules. A corpus metric such as `low_cohesion` or `hub`
+reads every language at once, so naming one is an error. It is also an error for `<name>` to
+match no language or dialect deadhead reads, as in `[bands.tsz]`, since the table would judge
+no file. A dialect stops reading files once a language registered in `[languages]` replaces
+its language or claims every one of its extensions. `<name>` may also be a registered
+language.
+
 ## `[rules]`
 
 Each key names a rule and takes `true` to run it or `false` to stop it.

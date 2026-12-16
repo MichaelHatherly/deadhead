@@ -240,6 +240,26 @@ fn the_ratchet_scores_both_sides_under_one_config() {
     assert!(gate(&src, Some("HEAD")).unwrap().is_empty());
 }
 
+// A `[bands.tsx]` table judges a `.tsx` unit at the base as in the working tree, so a table
+// added alone never reads as a regression.
+#[test]
+fn the_ratchet_scores_both_sides_under_the_working_trees_dialect_tables() {
+    let (_dir, root, src) = gitrepo();
+    let panel = "export function Panel(a: number, b: number) {\n  const c = a + b;\n  \
+                 const d = c * 2;\n  const e = d - a;\n  const f = e + b;\n  \
+                 const g = f * c;\n  return g;\n}\n";
+    fs::write(src.join("panel.tsx"), panel).unwrap();
+    commit_all(&root, "base");
+    fs::write(
+        root.join(".deadhead.toml"),
+        "[bands.tsx]\nfunction_length = [2, 4]\n",
+    )
+    .unwrap();
+
+    assert_eq!(gated_count(&src, None, "function_length"), 1);
+    assert_eq!(gated_count(&src, Some("HEAD"), "function_length"), 0);
+}
+
 // `:low_cohesion` is about the file, and its locations are one representative per
 // component. Base: four components, `f1` representing the one it shares with `g1`.
 #[test]

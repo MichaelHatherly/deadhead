@@ -7,11 +7,12 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use deadhead_core::{
-    Analysis, AnalyzeWarning, Band, BandPair, Config, Finding, FindingKind, Findings,
-    GrammarSource, closing_notes, plural, severity, site_rule_note, unaccepted_note, value_meaning,
+    Analysis, AnalyzeWarning, Band, BandPair, Finding, FindingKind, Findings, GrammarSource,
+    closing_notes, plural, severity, site_rule_note, unaccepted_note, value_meaning,
 };
-use deadhead_engine::{Evidence, Explained, GraphArgs, Space, Unranked};
-use deadhead_lsp::{Shown, diagnostic_lines, flag_subject};
+use deadhead_engine::{Engine, Evidence, Explained, GraphArgs, Space, Unranked};
+use deadhead_grammars::Registry;
+use deadhead_lsp::{Limits, Shown, diagnostic_lines, flag_subject};
 use rmcp::model::{CallToolResult, ContentBlock};
 
 /// The most bytes of finding lines a `check` summary carries. The JSON block holds every
@@ -66,7 +67,7 @@ pub fn check(
     .most_severe_first();
     let reading = Reading {
         root: &space.root,
-        config: space.engine.config().cloned().unwrap_or_default(),
+        engine: &space.engine,
         shown: Shown {
             percentile_only: all,
             suppressed: all,
@@ -109,10 +110,11 @@ fn named_paths(paths: &[String]) -> String {
 }
 
 /// How a result renders findings as the hooks and the language server do: paths under
-/// `root`, limits from `config`, and the findings `shown` admits.
+/// `root`, limits from the config `engine` scanned under in each file's language and
+/// dialect, and the findings `shown` admits.
 struct Reading<'a> {
     root: &'a Path,
-    config: Config,
+    engine: &'a Engine<'a, Registry>,
     shown: Shown,
 }
 
@@ -132,7 +134,12 @@ impl Reading<'_> {
             })
             .collect();
         let rooted = Findings::new(rooted, Vec::new());
-        diagnostic_lines(&rooted, self.root, &self.config, self.shown)
+        let config = self.engine.config().cloned().unwrap_or_default();
+        let limits = Limits {
+            config: &config,
+            files: self.engine,
+        };
+        diagnostic_lines(&rooted, self.root, limits, self.shown)
             .into_iter()
             .map(|l| format!("{}  explain: {}\n", l.text, l.id))
             .collect()
@@ -272,7 +279,7 @@ pub fn explain(space: &mut Space<'_>, id: &str) -> CallToolResult {
     };
     let reading = Reading {
         root: &space.root,
-        config: space.engine.config().cloned().unwrap_or_default(),
+        engine: &space.engine,
         shown: Shown {
             percentile_only: true,
             suppressed: true,

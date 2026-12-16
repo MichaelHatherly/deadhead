@@ -45,6 +45,12 @@ impl GrammarSource for Registry {
         self.profiles.iter().find(|p| p.name == name)
     }
 
+    fn dialect(&self, name: &str) -> Option<&LanguageProfile> {
+        self.profiles
+            .iter()
+            .find(|p| p.dialect.as_deref() == Some(name))
+    }
+
     fn for_path(&self, path: &Path) -> Option<&LanguageProfile> {
         let ext = path_extension(path)?;
         self.by_extension
@@ -80,9 +86,19 @@ macro_rules! bundled {
 // TypeScript ships both of its grammars: `.ts` parses with the JSX-free one, where `<T>x` is
 // a type assertion, and `.tsx` with the TSX dialect, which reads the same text as markup.
 // The TSX dialect appends the JSX captures to the TypeScript query and shares the scopes and
-// imports queries unchanged.
+// imports queries unchanged. JavaScript's one grammar parses JSX everywhere, and its JSX
+// dialect reads `.jsx` with the same queries, so a band table can name component files.
 fn builtin_profiles() -> Vec<LanguageProfile> {
     let cpp_extensions = ["cpp", "cc", "cxx", "hpp", "hh", "hxx"];
+    let javascript = bundled!(
+        "javascript",
+        &["js", "mjs", "cjs"],
+        tree_sitter_javascript::LANGUAGE,
+        concat!(query!("javascript"), query!("jsx"))
+    )
+    .with_c_comments();
+    let mut jsx = javascript.clone().with_dialect("jsx");
+    jsx.extensions = vec!["jsx".into()];
     vec![
         LanguageProfile::new(
             "bash",
@@ -98,13 +114,8 @@ fn builtin_profiles() -> Vec<LanguageProfile> {
         bundled!("elixir", &["ex", "exs"], tree_sitter_elixir::LANGUAGE).with_line_comment("#"),
         bundled!("go", &["go"], tree_sitter_go::LANGUAGE).with_c_comments(),
         bundled!("java", &["java"], tree_sitter_java::LANGUAGE).with_c_comments(),
-        bundled!(
-            "javascript",
-            &["js", "mjs", "cjs", "jsx"],
-            tree_sitter_javascript::LANGUAGE,
-            concat!(query!("javascript"), query!("jsx"))
-        )
-        .with_c_comments(),
+        javascript,
+        jsx,
         bundled!("julia", &["jl"], tree_sitter_julia::LANGUAGE)
             .with_line_comment("#")
             .with_block_comment("#=", "=#"),

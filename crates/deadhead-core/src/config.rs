@@ -200,6 +200,27 @@ impl RelationalBands {
     }
 }
 
+/// The per-unit rule bands `[bands.<name>]` tables set, by language or dialect name, then
+/// metric. A unit reads its dialect's band, else its language's, else the corpus-wide one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct LanguageBands(BTreeMap<String, BTreeMap<String, BandPair>>);
+
+impl LanguageBands {
+    /// The band a unit of `language` in `dialect` reads `metric` against, where a table sets
+    /// one.
+    pub fn get(&self, metric: &str, language: &str, dialect: Option<&str>) -> Option<BandPair> {
+        dialect
+            .into_iter()
+            .chain([language])
+            .find_map(|name| self.0.get(name)?.get(metric).copied())
+    }
+
+    /// Each table, by the language or dialect it names.
+    pub fn tables(&self) -> &BTreeMap<String, BTreeMap<String, BandPair>> {
+        &self.0
+    }
+}
+
 /// The clone-detection thresholds. `min_size` is the named-node floor a clone must reach,
 /// `threshold` the near-miss similarity cutoff and `radius_factor` the candidate filter's
 /// radius; the `library_` ones are the cross-corpus cutoff, the coverage percent a match
@@ -259,6 +280,7 @@ pub struct LanguageSpec {
 pub struct Config {
     cut: f64,
     bands: BTreeMap<String, BandPair>,
+    language_bands: LanguageBands,
     relational: RelationalBands,
     rules: BTreeMap<String, bool>,
     clones: CloneThresholds,
@@ -280,6 +302,7 @@ impl Default for Config {
         Self {
             cut: DEFAULT_CUT,
             bands: BTreeMap::new(),
+            language_bands: LanguageBands::default(),
             relational: RelationalBands::default(),
             rules: BTreeMap::new(),
             clones: CloneThresholds::default(),
@@ -435,6 +458,18 @@ impl Config {
             .iter()
             .find(|s| s.name == metric)
             .and_then(|s| scalar(s.kind))
+    }
+
+    /// The band a unit of `language` in `dialect` is judged against for `metric`: its
+    /// `[bands.<dialect>]` or `[bands.<language>]` table's, else [`Self::band`].
+    pub fn band_in(&self, metric: &str, language: &str, dialect: Option<&str>) -> Option<BandPair> {
+        self.language_bands
+            .get(metric, language, dialect)
+            .or_else(|| self.band(metric))
+    }
+
+    pub fn language_bands(&self) -> &LanguageBands {
+        &self.language_bands
     }
 
     pub fn relational(&self) -> &RelationalBands {
@@ -655,7 +690,8 @@ pub fn resolve_rules(config: &Config, host: Option<&dyn ScriptHost>) -> Result<R
 }
 
 /// The languages `config` selects: `base` with each registered language laid over it,
-/// reading the queries it names. A registered language's grammar must be one `base` ships.
+/// reading the queries it names. A registered language's grammar must be one `base` ships,
+/// and each `[bands.<name>]` table must name a language or dialect the result reads.
 pub fn resolve_profiles<'a, G: GrammarSource + ?Sized>(
     config: &Config,
     base: &'a G,
@@ -665,7 +701,25 @@ pub fn resolve_profiles<'a, G: GrammarSource + ?Sized>(
         .values()
         .map(|spec| registered_profile(spec, base))
         .collect::<Result<_, _>>()?;
-    Ok(Profiles::new(base, overlay))
+    let profiles = Profiles::new(base, overlay);
+    check_language_bands(config, &profiles)?;
+    Ok(profiles)
+}
+
+/// Whether every `[bands.<name>]` table in `config` names a language or dialect `profiles`
+/// reads. A table naming neither would judge no file, so it is an error.
+fn check_language_bands<G: GrammarSource + ?Sized>(
+    config: &Config,
+    profiles: &Profiles<'_, G>,
+) -> Result<(), ConfigError> {
+    let known = |name: &str| profiles.language(name).is_some() || profiles.dialect(name).is_some();
+    match config.language_bands.0.keys().find(|name| !known(name)) {
+        Some(name) => Err(ConfigError::new(format!(
+            "`[bands.{name}]` names no language or dialect deadhead reads, such as \
+             `typescript` or `tsx`"
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn registered_profile<G: GrammarSource + ?Sized>(
@@ -794,11 +848,13 @@ impl Loader {
         Ok(())
     }
 
-    /// A relational name lands in its own band, a scalar rule's in the overrides, anything
-    /// else warns and is dropped.
+    /// A relational name lands in its own band, a scalar rule's in the overrides, a table in
+    /// the language bands, anything else warns and is dropped.
     fn apply_bands(&mut self, table: &Table, source: &Path) -> Result<(), ConfigError> {
         for (name, value) in table {
-            if let Some(slot) = self.config.relational.slot(name) {
+            if let Value::Table(bands) = value {
+                self.apply_language_bands(name, bands, source)?;
+            } else if let Some(slot) = self.config.relational.slot(name) {
                 *slot = band(value, name, source)?;
             // deadhead-ignore: duplicate -- parallel readers of the [bands] and [rules] tables
             } else if is_scalar_rule(name, &self.config) {
@@ -806,6 +862,38 @@ impl Loader {
                 self.config.bands.insert(name.clone(), band);
             } else {
                 self.warn(source, "band", name, None);
+            }
+        }
+        Ok(())
+    }
+
+    /// A `[bands.<language>]` table. Only a per-unit rule is judged in one file's language;
+    /// a corpus metric reads every language at once, so naming one is an error.
+    fn apply_language_bands(
+        &mut self,
+        language: &str,
+        table: &Table,
+        source: &Path,
+    ) -> Result<(), ConfigError> {
+        let entry = format!("bands.{language}");
+        for (name, value) in table {
+            if is_unit_scalar_rule(name, &self.config) {
+                let band = band(value, name, source)?;
+                let bands = &mut self.config.language_bands.0;
+                bands
+                    .entry(language.to_owned())
+                    .or_default()
+                    .insert(name.clone(), band);
+            } else if is_scalar_rule(name, &self.config)
+                || RELATIONAL_BANDS.contains(&name.as_str())
+            {
+                return Err(ConfigError::new(format!(
+                    "`[{entry}]` in {} sets `{name}`, a corpus metric; a language's bands set \
+                     only per-unit rules",
+                    source.display()
+                )));
+            } else {
+                self.warn(source, "band", name, Some(&entry));
             }
         }
         Ok(())
@@ -1284,11 +1372,15 @@ fn upsert<T>(items: &mut Vec<T>, item: T, name: impl Fn(&T) -> String) {
 }
 
 impl Config {
-    /// Whether a pattern or script declared so far reports `name` as a scalar.
-    fn is_scalar_declared(&self, name: &str) -> bool {
+    /// Whether a pattern or script declared so far reports `name` as a scalar, counting
+    /// only scripts of `stage` when given.
+    fn is_scalar_declared(&self, name: &str, stage: Option<ScriptStage>) -> bool {
         let pattern =
             |p: &PatternSpec| p.name == name && matches!(p.kind, PatternKind::Scalar { .. });
-        let script = |s: &ScriptSpec| s.name == name && matches!(s.kind, RuleKind::Scalar { .. });
+        let script = |s: &ScriptSpec| match stage {
+            Some(stage) => s.declares_scalar(name, stage),
+            None => s.name == name && matches!(s.kind, RuleKind::Scalar { .. }),
+        };
         self.patterns.iter().any(pattern) || self.scripts.iter().any(script)
     }
 
@@ -1302,11 +1394,20 @@ impl Config {
 /// Every scalar rule, built-in or optional, plus the scalar patterns and scripts declared
 /// so far.
 fn is_scalar_rule(name: &str, config: &Config) -> bool {
-    let rule = BUILTIN_RULES
+    is_builtin_scalar(name) || config.is_scalar_declared(name, None)
+}
+
+fn is_builtin_scalar(name: &str) -> bool {
+    BUILTIN_RULES
         .iter()
         .chain(&OPTIONAL_RULES)
-        .any(|r| r.name() == name && matches!(r.kind(), RuleKind::Scalar { .. }));
-    rule || config.is_scalar_declared(name)
+        .any(|r| r.name() == name && matches!(r.kind(), RuleKind::Scalar { .. }))
+}
+
+/// Every scalar rule a scan judges unit by unit: built-in or optional, plus the scalar
+/// patterns and file-stage scripts declared so far.
+fn is_unit_scalar_rule(name: &str, config: &Config) -> bool {
+    is_builtin_scalar(name) || config.is_scalar_declared(name, Some(ScriptStage::File))
 }
 
 /// Every rule a `[rules]` key may toggle: built-in or optional, the toggleable corpus

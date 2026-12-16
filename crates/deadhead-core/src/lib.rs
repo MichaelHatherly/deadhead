@@ -87,9 +87,9 @@ pub use cohesion::{
 pub use community::communities;
 pub use config::{
     BandPair, CloneThresholds, Config, ConfigError, ConfigSources, ConfigWarning, DEFAULT_CUT,
-    DEFAULT_REIMPL_THRESHOLD, IgnoredConfig, LanguageSpec, Loaded, Overrides, RELATIONAL_BANDS,
-    RelationalBands, TOGGLEABLE_RELATIONAL, discover_config, global_config_path, resolve_profiles,
-    resolve_rules, xdg_config_path,
+    DEFAULT_REIMPL_THRESHOLD, IgnoredConfig, LanguageBands, LanguageSpec, Loaded, Overrides,
+    RELATIONAL_BANDS, RelationalBands, TOGGLEABLE_RELATIONAL, discover_config, global_config_path,
+    resolve_profiles, resolve_rules, xdg_config_path,
 };
 pub use corpus::{Corpus, CorpusError, CorpusWalk, LeftOut, left_out, relative_slashed};
 pub use corpus_cx::{CorpusCache, CorpusCx, CorpusPass};

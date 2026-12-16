@@ -10,13 +10,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use deadhead_core::{AnalyzeWarning, Band, Config, Finding, Findings, Location};
+use deadhead_core::{AnalyzeWarning, Band, Finding, Findings, Location};
 use lsp_types::{
     Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, NumberOrString, Position, Range,
 };
 use serde_json::json;
 
-use crate::message::diagnostic_message;
+use crate::message::{Limits, diagnostic_message};
 use crate::uri::path_to_uri;
 
 /// Diagnostics by the file they sit on.
@@ -40,11 +40,11 @@ impl Shown {
     }
 }
 
-/// The scan findings came from: the root it names other sites' paths under, the config
-/// whose limits a message states, and `source`, each file's text as the scan read it.
+/// The scan findings came from: the root it names other sites' paths under, the limits a
+/// message states, and `source`, each file's text as the scan read it.
 pub struct Scan<'a, F> {
     pub root: &'a Path,
-    pub config: &'a Config,
+    pub limits: Limits<'a>,
     pub source: &'a F,
 }
 
@@ -97,7 +97,7 @@ fn finding_diagnostic<'s, F: Fn(&Path) -> Option<&'s str>>(
         severity: Some(severity(f)),
         code: Some(NumberOrString::String(f.metric.clone())),
         source: Some(SOURCE.to_owned()),
-        message: diagnostic_message(f, at, scan.root, scan.config),
+        message: diagnostic_message(f, at, scan.root, &scan.limits),
         related_information: (!related.is_empty()).then_some(related),
         data: f.suppressed.then(|| json!({ "suppressed": true })),
         ..Diagnostic::default()
@@ -292,8 +292,10 @@ pub fn line_range(text: Option<&str>, line: usize) -> Range {
 #[cfg(test)]
 mod tests {
     use deadhead_core::{
-        EmptyLibrary, FindingKind, IgnoredConfig, ScriptNote, ScriptNoteKind, UnknownMetric,
+        Config, EmptyLibrary, FindingKind, IgnoredConfig, ScriptNote, ScriptNoteKind,
+        UnknownMetric, resolve_profiles,
     };
+    use deadhead_grammars::Registry;
 
     use super::*;
 
@@ -335,9 +337,10 @@ mod tests {
     fn diagnostics(findings: Vec<Finding>, shown: Shown) -> FileDiagnostics {
         let mut out = FileDiagnostics::new();
         let findings = Findings::new(findings, Vec::new());
+        let config = Config::default();
         let scan = Scan {
             root: Path::new(ROOT),
-            config: &Config::default(),
+            limits: Limits::corpus(&config),
             source: &source,
         };
         add_findings(&findings, &scan, shown, &mut out);
@@ -582,7 +585,7 @@ mod tests {
         let mut out = FileDiagnostics::new();
         let scan = Scan {
             root: Path::new(ROOT),
-            config: &config,
+            limits: Limits::corpus(&config),
             source: &source,
         };
         add_findings(&findings, &scan, shown, &mut out);
@@ -596,6 +599,52 @@ mod tests {
                 "classify: function_length 40 (ok, p97)",
                 "classify: nesting_depth 5 (warn ≥ 4)",
                 "f: empty_catch (high)",
+            ]
+        );
+    }
+
+    // A `[bands.tsx]` table judges `.tsx` units alone, so only their messages state its limit.
+    #[test]
+    fn a_finding_states_the_limit_of_its_files_language_and_dialect() {
+        let config = Config::from_toml(
+            "[bands]\ncognitive_complexity = [10, 30]\n[bands.tsx]\ncognitive_complexity = [20, 40]\n",
+            Path::new("/w/.deadhead.toml"),
+        )
+        .unwrap()
+        .config;
+        let registry = Registry::new();
+        let profiles = resolve_profiles(&config, &registry).unwrap();
+        let at = |file: &str| Finding {
+            value: Some(42),
+            ..finding(
+                "cognitive_complexity",
+                Band::High,
+                vec![Location::new(file, 1, "classify")],
+            )
+        };
+        let files = ["/w/panel.tsx", "/w/logic.ts", "/w/logic.py"];
+        let mut out = FileDiagnostics::new();
+        let scan = Scan {
+            root: Path::new(ROOT),
+            limits: Limits {
+                config: &config,
+                files: &profiles,
+            },
+            source: &|_: &Path| None,
+        };
+        add_findings(
+            &Findings::new(files.map(at).to_vec(), Vec::new()),
+            &scan,
+            Shown::default(),
+            &mut out,
+        );
+        let message = |file: &str| out[Path::new(file)][0].message.clone();
+        assert_eq!(
+            files.map(message),
+            [
+                "classify: cognitive_complexity 42 (high ≥ 40)",
+                "classify: cognitive_complexity 42 (high ≥ 30)",
+                "classify: cognitive_complexity 42 (high ≥ 30)",
             ]
         );
     }

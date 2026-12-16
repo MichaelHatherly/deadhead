@@ -315,6 +315,7 @@ fn digest_key(seed: u8) -> DigestKey {
     DigestKey {
         content: blake3::hash(&[seed]),
         language: "julia".into(),
+        dialect: None,
         queries: blake3::hash(b"queries"),
         config: 7,
         scripts: vec![blake3::hash(b"script")],

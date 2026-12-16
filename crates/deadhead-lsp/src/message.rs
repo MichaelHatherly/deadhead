@@ -11,17 +11,74 @@ use std::fmt::Write;
 use std::path::Path;
 
 use deadhead_core::{
-    Band, Config, Finding, FloorHome, Location, floor_home, relational, relative_slashed, severity,
+    Band, BandPair, Config, Finding, FloorHome, GrammarSource, Location, Profiles, floor_home,
+    relational, relative_slashed, severity,
 };
+use deadhead_engine::Engine;
 
 /// How many of a finding's other sites its message names before counting the rest.
 const NAMED_SITES: usize = 5;
 
+/// The language and dialect a scan read each file in.
+pub trait ReadAs {
+    fn read_as(&self, file: &Path) -> Option<(&str, Option<&str>)>;
+}
+
+impl<G: GrammarSource + Send + Sync> ReadAs for Engine<'_, G> {
+    fn read_as(&self, file: &Path) -> Option<(&str, Option<&str>)> {
+        self.digest(file).map(|d| (d.language(), d.dialect()))
+    }
+}
+
+impl<G: GrammarSource + ?Sized> ReadAs for Profiles<'_, G> {
+    fn read_as(&self, file: &Path) -> Option<(&str, Option<&str>)> {
+        self.for_path(file)
+            .map(|p| (&*p.name, p.dialect.as_deref()))
+    }
+}
+
+/// The bands a message states a limit from: `config`, the config the scan resolved, read
+/// for each file in the language and dialect `files` says the scan read it in.
+#[derive(Clone, Copy)]
+pub struct Limits<'a> {
+    pub config: &'a Config,
+    pub files: &'a dyn ReadAs,
+}
+
+#[cfg(test)]
+impl<'a> Limits<'a> {
+    /// `config`'s corpus-wide bands, for findings in files no scan read.
+    pub(crate) fn corpus(config: &'a Config) -> Self {
+        struct Unread;
+        impl ReadAs for Unread {
+            fn read_as(&self, _: &Path) -> Option<(&str, Option<&str>)> {
+                None
+            }
+        }
+        Self {
+            config,
+            files: &Unread,
+        }
+    }
+}
+
+impl Limits<'_> {
+    /// The band `metric` is judged against in `file`. A file the scan read in no language
+    /// holds no unit, so only the corpus-wide band can judge it.
+    pub fn band(&self, metric: &str, file: &Path) -> Option<BandPair> {
+        match self.files.read_as(file) {
+            Some((language, dialect)) => self.config.band_in(metric, language, dialect),
+            None => self.config.band(metric),
+        }
+    }
+}
+
 /// The message of `f` read at its `at`th site, with paths relative to `root` and the limit
-/// a band-fired finding crossed read from `config`, the config the scan resolved.
-pub fn diagnostic_message(f: &Finding, at: usize, root: &Path, config: &Config) -> String {
+/// a band-fired finding crossed read from `limits` in that site's file.
+pub fn diagnostic_message(f: &Finding, at: usize, root: &Path, limits: &Limits<'_>) -> String {
     let read = stable_reading(f);
-    let scores = scores(&read, config);
+    let band = limits.band(&f.metric, Path::new(&f.locations[at].file));
+    let scores = scores(&read, band);
     let mut message = match floor_home(&f.metric) {
         FloorHome::File => whole_message(&read, &scores, "file", root),
         FloorHome::Directory => whole_message(&read, &scores, "directory", root),
@@ -35,12 +92,12 @@ pub fn diagnostic_message(f: &Finding, at: usize, root: &Path, config: &Config) 
 
 /// The scores in parentheses: the band, then for a finding its band fired the limit it
 /// reached, `(high ≥ 25)`, the band starting at that value, and for one fired by its corpus
-/// rank alone that rank, `(ok, p97)`. The limit is left out where the band config holds none for the metric, or
-/// where it does not account for the band, as for a back edge reported below its band.
-fn scores(f: &Finding, config: &Config) -> String {
+/// rank alone that rank, `(ok, p97)`. The limit is left out where no band judges the metric,
+/// or where `band` does not account for the finding's, as for a back edge reported below it.
+fn scores(f: &Finding, band: Option<BandPair>) -> String {
     let mut out = f.absolute.name().to_owned();
     let value = f.value.and_then(|v| usize::try_from(v).ok());
-    if let (Some(v), Some(band)) = (value, config.band(&f.metric))
+    if let (Some(v), Some(band)) = (value, band)
         && f.absolute != Band::Ok
         && severity(v, band) == f.absolute
     {
