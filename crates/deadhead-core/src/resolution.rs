@@ -24,7 +24,7 @@ use crate::flat_tree::NodeId;
 use crate::graph_edges::UnitLookup;
 use crate::linkage::{
     CorpusDef, CorpusPaths, LinkageFlag, LinkageModel, VisibilityIndex, Visible, file_symbols,
-    is_type_kind, linkage, module_path_of, posix_dirname, reference_name,
+    is_type_kind, linkage, links_by_module, module_path_of, posix_dirname, reference_name,
 };
 use crate::namespaces::NamespaceIndex;
 use crate::union_find;
@@ -287,6 +287,7 @@ fn visible_through(
     let mut by_component: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut by_file = vec![Vec::new(); files.len()];
     let mut by_dir: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut by_module: HashMap<String, Vec<usize>> = HashMap::new();
     for (di, d) in table.defs.iter().enumerate() {
         by_component.entry(components[d.file]).or_default().push(di);
         by_file[d.file].push(di);
@@ -294,6 +295,12 @@ fn visible_through(
             .entry(posix_dirname(corpus.path(d.file)))
             .or_default()
             .push(di);
+        if links_by_module(&files[d.file]) && !d.module_path.is_empty() {
+            by_module
+                .entry(d.module_path.join("."))
+                .or_default()
+                .push(di);
+        }
     }
     let index = VisibilityIndex {
         defs: &table.defs,
@@ -305,6 +312,7 @@ fn visible_through(
         by_component,
         by_file,
         by_dir,
+        by_module,
         namespaces,
         files,
     };

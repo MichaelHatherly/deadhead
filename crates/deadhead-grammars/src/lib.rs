@@ -95,6 +95,7 @@ fn builtin_profiles() -> Vec<LanguageProfile> {
         bundled!("c", &["c", "h"], tree_sitter_c::LANGUAGE).with_c_comments(),
         bundled!("cpp", &cpp_extensions, tree_sitter_cpp::LANGUAGE).with_c_comments(),
         bundled!("csharp", &["cs"], tree_sitter_c_sharp::LANGUAGE).with_c_comments(),
+        bundled!("elixir", &["ex", "exs"], tree_sitter_elixir::LANGUAGE).with_line_comment("#"),
         bundled!("go", &["go"], tree_sitter_go::LANGUAGE).with_c_comments(),
         bundled!("java", &["java"], tree_sitter_java::LANGUAGE).with_c_comments(),
         bundled!(

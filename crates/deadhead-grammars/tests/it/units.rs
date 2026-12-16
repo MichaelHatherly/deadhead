@@ -359,3 +359,26 @@ fn a_swift_local_function_is_a_unit_of_its_own() {
     let src = "struct K { func f() { func local(_ w: Int) -> Int { w * 2 } } }\n";
     assert_eq!(names(&registry, "swift", src), ["f", "local"]);
 }
+
+// Elixir writes a definition as a call to `def`, so the first identifier is `def` itself:
+// the unit is named by the head the call defines, with or without a guard or parentheses.
+#[test]
+fn an_elixir_unit_takes_its_head_name() {
+    assert_names(&[
+        ("elixir", "def f(x) do\n  x\nend\n", "f"),
+        ("elixir", "defp f(x), do: x\n", "f"),
+        ("elixir", "def f(x) when x > 0, do: x\n", "f"),
+        ("elixir", "def f do\n  1\nend\n", "f"),
+        ("elixir", "defmacro m(ast), do: ast\n", "m"),
+        ("elixir", "def valid?(x), do: x\n", "valid?"),
+    ]);
+}
+
+// Each clause of a function is a unit of its own. A module and an anonymous function are
+// none: a `fn` is part of the function holding it.
+#[test]
+fn each_elixir_function_clause_is_a_unit_and_a_module_none() {
+    let registry = Registry::new();
+    let src = "defmodule A.B do\n  def f(0), do: 1\n  def f(n) do\n    Enum.map([n], fn x -> x end)\n  end\nend\n";
+    assert_eq!(names(&registry, "elixir", src), ["f", "f"]);
+}
