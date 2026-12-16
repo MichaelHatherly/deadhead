@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its `@import` binds, as `m.f()`, and `unreferenced` reports an unused declaration
   without `pub`, along with the names only its initializer reads. A `test` block is a
   unit named by its quoted description.
+- deadhead reads C# (`.cs`), with concept, scopes and imports queries, test-file
+  conventions and a namespace linkage. A file sees the types of its own and enclosing
+  namespaces and those its `using` directives open, wherever their files sit, and the parts
+  of a partial class see one another's members. `unreferenced` reports an unused `internal`
+  type and an unused private method.
 
 ### Changed
 

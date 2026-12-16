@@ -1186,3 +1186,49 @@ fn unreferenced_never_binds_a_bare_rust_name_to_a_field() {
                pub fn run(m: M) -> u8 { trigrams(m.trigrams) }\n";
     assert_unreferenced("rust", "m.rs", src, &[]);
 }
+
+// A C# method is private when marked so or left unmarked, and a type when `internal` or
+// unmarked. The runtime calls `Main`, and an attribute hands its method to a framework;
+// `[My]` names the class `MyAttribute`, which no reference spells.
+#[test]
+fn unreferenced_reads_a_private_csharp_declaration_as_a_definition() {
+    let src = "public class Open {\n  void Dead() {}\n  void Used() {}\n  public void Run() { Used(); }\n\
+               static void Main() {}\n  [Fact] void Registered() {}\n}\nclass Closed {}\n\
+               internal class Kept {}\npublic class User { Kept k; }\nclass MyAttribute : Attribute {}\n";
+    assert_unreferenced("csharp", "a.cs", src, &["Closed", "Dead"]);
+}
+
+// A type is used from any file of a namespace that sees it, and a partial class's private
+// method from its other parts.
+#[test]
+fn a_csharp_type_is_used_across_its_namespace_and_a_partial_class_across_its_parts() {
+    assert_sites_in(
+        "csharp",
+        &[
+            ("Lib/Helper.cs", "namespace N;\nclass Helper {}\n"),
+            (
+                "App/User.cs",
+                "namespace N;\npublic class User { Helper h; }\n",
+            ),
+            ("Other/Lonely.cs", "namespace M;\nclass Lonely {}\n"),
+            (
+                "a.cs",
+                "namespace N;\npublic partial class P { private void Helper2() {} }\n",
+            ),
+            (
+                "b.cs",
+                "namespace N;\npublic partial class P { public void Run() { Helper2(); } }\n",
+            ),
+        ],
+        &[("Other/Lonely.cs", "Lonely")],
+    );
+}
+
+// A call reaches an extension method through a value, `x.Twice()`, never naming its class,
+// so a class declaring one is a root.
+#[test]
+fn a_csharp_extension_class_is_reached_through_its_methods() {
+    let src = "static class Ext {\n  public static int Twice(this int x) => x * 2;\n}\n\
+               static class Plain {\n  public static int Twice(int x) => x * 2;\n}\n";
+    assert_unreferenced("csharp", "a.cs", src, &["Plain"]);
+}

@@ -47,6 +47,11 @@ fn each_language_names_its_own_test_paths() {
     assert!(test("zig", "src/parser_test.zig"));
     assert!(test("zig", "src/tests.zig"));
     assert!(!test("zig", "src/parser.zig"));
+    assert!(test("csharp", "tests/Acme.Tests/ParserTests.cs"));
+    assert!(test("csharp", "test/Acme.Tests/Fixtures/Sample.cs"));
+    assert!(test("csharp", "src/Acme.Tests/ParserTest.cs"));
+    assert!(!test("csharp", "src/Acme/Parser.cs"));
+    assert!(!test("csharp", "src/Acme/Contest.cs"));
     assert!(test("php", "tests/Monolog/LoggerTest.php"));
     assert!(test("c", "test/test-fs.c"));
     assert!(test("cpp", "tests/SelfTest/a.cpp"));

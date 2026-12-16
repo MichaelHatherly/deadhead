@@ -1112,3 +1112,148 @@ fn a_bare_typescript_specifier_without_a_config_names_a_package() {
         "lib/a"
     ));
 }
+
+// A C# file sees the types of the namespace it declares, of the namespaces enclosing it, of
+// the global namespace, and of each namespace a `using` opens, its own or a `global using`
+// in any file. A namespace names no directory, so a type is found wherever its file sits.
+// A type's members and the types nested in it are reached through it, never by bare name.
+#[test]
+fn a_csharp_file_sees_the_types_of_its_namespaces_and_its_usings() {
+    let files = digest_in(
+        "csharp",
+        &[
+            (
+                "Lib/Shapes/Circle.cs",
+                "namespace Acme.Shapes;\npublic class Circle { public void Draw() {} class Inner {} }\ninternal struct Hidden {}\n",
+            ),
+            ("Lib/Root.cs", "namespace Acme { interface IRoot {} }\n"),
+            ("Lib/Global.cs", "enum Everywhere { A }\n"),
+            (
+                "Lib/Util/Tool.cs",
+                "namespace Acme.Util { record Tool(int X); }\n",
+            ),
+            (
+                "Lib/Other/Thing.cs",
+                "namespace Acme.Other { class Thing {} }\n",
+            ),
+            ("Lib/Far.cs", "namespace Acme.Elsewhere { class Far {} }\n"),
+            ("App/Globals.cs", "global using Acme.Other;\n"),
+            (
+                "App/Painter.cs",
+                "using Acme.Util;\nnamespace Acme.Shapes.Draw;\nclass Painter {}\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        visible_names(&files, 7),
+        BTreeSet::from(
+            ["Circle", "Everywhere", "Hidden", "IRoot", "Thing", "Tool"].map(str::to_owned)
+        )
+    );
+}
+
+// A namespace block nested in another adds its name to the enclosing one's.
+#[test]
+fn a_csharp_nested_namespace_block_joins_its_names() {
+    let files = digest_in(
+        "csharp",
+        &[
+            (
+                "a.cs",
+                "namespace A { namespace B.C { class Deep {} } class Shallow {} }\n",
+            ),
+            ("b.cs", "namespace A.B.C;\nclass User {}\n"),
+            ("c.cs", "namespace B.C;\nclass Stranger {}\n"),
+        ],
+    );
+    assert_sees(&files, 1, &["Deep", "Shallow"], &[]);
+    assert_sees(&files, 2, &[], &["Deep", "Shallow"]);
+}
+
+// The parts of a partial class share their members, private ones included, across files of
+// one namespace.
+#[test]
+fn a_csharp_partial_class_sees_its_other_parts_members() {
+    let files = digest_in(
+        "csharp",
+        &[
+            (
+                "a.cs",
+                "namespace N;\npartial class P { private void Helper() {} }\n",
+            ),
+            (
+                "b.cs",
+                "namespace N;\npartial class P { void Run() { Helper(); } }\n",
+            ),
+            ("c.cs", "namespace M;\npartial class P {}\n"),
+        ],
+    );
+    assert_sees(&files, 1, &["Helper"], &[]);
+    assert_sees(&files, 2, &[], &["Helper"]);
+}
+
+// A type or member without an access modifier takes its default: `internal` for a type in
+// a namespace, `private` for a class or struct member and a nested type. An interface
+// member, an explicit interface implementation and an `internal` or `protected` member are
+// reached from outside the file, through a receiver deadhead does not type.
+#[test]
+fn a_csharp_declaration_is_private_unless_reached_from_outside() {
+    let files = digest_in(
+        "csharp",
+        &[(
+            "a.cs",
+            "public class Open {\n  void closed() {}\n  private void hidden() {}\n  internal void shared() {}\n  protected void inherited() {}\n  public void open() {}\n  void IDisposable.Dispose() {}\n  class Nested {}\n}\nclass Closed {}\ninterface IShape { double Area(); }\n",
+        )],
+    );
+    assert_visibilities(
+        &files,
+        &[
+            (0, "Area", Public),
+            (0, "Closed", Private),
+            (0, "Dispose", Public),
+            (0, "IShape", Private),
+            (0, "Nested", Private),
+            (0, "Open", Public),
+            (0, "closed", Private),
+            (0, "hidden", Private),
+            (0, "inherited", Public),
+            (0, "open", Public),
+            (0, "shared", Public),
+        ],
+    );
+}
+
+// A project file can open a namespace in every file, `<Using Include="A.B" />`, which
+// deadhead never reads. A type name no namespace rule reaches resolves to the same-named
+// types anywhere in the corpus, and only for a name the file reads. A name a namespace rule
+// reaches keeps to the types it reaches.
+#[test]
+fn a_csharp_type_name_no_namespace_reaches_resolves_across_the_corpus() {
+    let files = digest_in(
+        "csharp",
+        &[
+            (
+                "Lib/Helper.cs",
+                "namespace Lib.Utils;\nstatic class Helper {}\n",
+            ),
+            ("X/Dup.cs", "namespace X;\nclass Dup {}\n"),
+            ("Y/Dup.cs", "namespace Y;\nclass Dup {}\n"),
+            (
+                "App/User.cs",
+                "namespace Y;\nclass User { Dup d; void F() { Helper.Run(); } }\n",
+            ),
+            ("App/Other.cs", "namespace App;\nclass Other {}\n"),
+        ],
+    );
+    assert_sees(&files, 4, &[], &["Helper"]);
+    let visible = corpus_visibility(&files, &corpus_symbols(&files));
+    let table = corpus_symbols(&files);
+    let homes = |name: &str| -> Vec<usize> {
+        visible[3][name]
+            .iter()
+            .map(|&di| table.defs[di].file)
+            .collect()
+    };
+    assert_eq!(homes("Helper"), [0]);
+    assert_eq!(homes("Dup"), [2]);
+}

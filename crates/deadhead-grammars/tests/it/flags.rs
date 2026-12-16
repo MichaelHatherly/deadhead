@@ -1970,3 +1970,128 @@ fn ruby_duplicate_branches_read_then_and_else_arms() {
         ],
     );
 }
+
+// A `using` local is disposed as its scope ends, so it is used without being read. `out var`
+// and a pattern's variable bind in the scope around their expression.
+#[test]
+fn csharp_unused_locals() {
+    check_in(
+        unused_locals,
+        "csharp",
+        &[
+            ("class K { void F() { var x = 1; } }\n", 1),
+            ("class K { void F() { using var r = Open(); } }\n", 0),
+            ("class K { int F() { int a = 1, b = 2; return a; } }\n", 1),
+            (
+                "class K { int F(string s) { if (int.TryParse(s, out var n)) return n; return 0; } }\n",
+                0,
+            ),
+            (
+                "class K { int F(object o) { return o is string t ? t.Length : 0; } }\n",
+                0,
+            ),
+            (
+                "class K { void F(int[] xs) { foreach (var x in xs) { } } }\n",
+                1,
+            ),
+            (
+                "class K { int F() { var (a, b) = (1, 2); return a; } }\n",
+                1,
+            ),
+        ],
+    );
+}
+
+// An extension method's `this` parameter is its receiver, bound by a call through a value.
+// A `params` array is a parameter like any other.
+#[test]
+fn unused_parameters_skip_a_csharp_extension_receiver() {
+    check_in(
+        unused_parameters,
+        "csharp",
+        &[
+            ("static class E { static int F(this string s) => 1; }\n", 0),
+            ("class K { int F(int a, int b) { return a; } }\n", 1),
+            ("class K { int F(params int[] rest) { return 0; } }\n", 1),
+            ("class K { int F(int a) => a; }\n", 0),
+        ],
+    );
+}
+
+#[test]
+fn a_csharp_catch_without_code_is_empty() {
+    check_in(
+        empty_catches,
+        "csharp",
+        &[
+            ("class K { void F() { try { G(); } catch { } } }\n", 1),
+            (
+                "class K { void F() { try { G(); } catch (IOException e) { Log(e); } } }\n",
+                0,
+            ),
+            (
+                "class K { void F() { try { G(); } catch {\n // Best effort.\n } } }\n",
+                0,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_csharp_jump_statement_ends_its_block() {
+    check_in(
+        unreachable_statements,
+        "csharp",
+        &[
+            ("class K { void F() { return; G(); } }\n", 1),
+            ("class K { void F() { throw new E(); G(); } }\n", 1),
+            (
+                "class K { IEnumerable<int> F() { yield break; G(); } }\n",
+                1,
+            ),
+            (
+                "class K { IEnumerable<int> F() { yield return 1; G(); } }\n",
+                0,
+            ),
+        ],
+    );
+}
+
+// A switch section holds statements, not a body, so two empty blocks among different
+// sections are no duplicate branches.
+#[test]
+fn csharp_duplicate_branches() {
+    check_in(
+        duplicate_branches,
+        "csharp",
+        &[
+            (
+                "class K { int F(bool c) { if (c) { return 1; } else { return 1; } } }\n",
+                1,
+            ),
+            (
+                "class K { int F(bool c) { if (c) { return 1; } else { return 2; } } }\n",
+                0,
+            ),
+            (
+                "class K { void F(int e) { switch (e) { case 1: { } break; case 2: { } break; default: G(); break; } } }\n",
+                0,
+            ),
+        ],
+    );
+}
+
+// An empty constructor taking no parameters sets who may construct the type, `private` to
+// forbid it, so it does its work in its signature. One taking parameters drops them.
+#[test]
+fn a_csharp_empty_parameterless_constructor_is_no_empty_body() {
+    check_in(
+        empty_bodies,
+        "csharp",
+        &[
+            ("class K { private K() { } }\n", 0),
+            ("class K { public K(int n) { } }\n", 1),
+            ("class K { public void F() { } }\n", 1),
+        ],
+    );
+}
