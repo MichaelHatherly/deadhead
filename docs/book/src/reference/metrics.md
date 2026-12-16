@@ -172,6 +172,8 @@ cyclomatic complexity adds.
 
 NPath after Nejmeh's measure as PMD computes it: a sequence multiplies, a branch adds, and
 each short-circuit operator (`&&`, `||`, `??`) in a condition adds a path. The count saturates where it would overflow.
+An `if` arm or loop body written as a bare statement, with no braces, is a path like a block,
+and so is an empty `then` arm ahead of an `else if`.
 Off by default: the band wants tuning per project. Bash reads a loop's `do ... done` as its body
 and each `case` arm as a case, but an `if` adds no path, since its arms are not block nodes. Ruby reads `then`, `else` and `do` as bodies; its
 modifier forms (`g if a`) and a `begin`'s protected statements add no path.
@@ -253,7 +255,8 @@ A conditional whose branches are all identical, so the condition decides nothing
 
 Arms are compared from their first statement, so a keyword a grammar keeps inside the arm,
 Ruby's `else`, does not tell two arms apart. A Ruby `case` is compared like an `if`, its
-`when` arms and `else` alike.
+`when` arms and `else` alike, and so is an Elixir `case`. Any other `switch` or `match` is
+never compared: its arms hold statements or an expression, a block only sometimes.
 
 deadhead runs this rule from Lua it bundles: [`crates/deadhead-lua/lua/flags/duplicate_branches.lua`](https://github.com/MichaelHatherly/deadhead/blob/main/crates/deadhead-lua/lua/flags/duplicate_branches.lua).
 

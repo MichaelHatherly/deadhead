@@ -24,6 +24,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a file the root's `ignore` patterns or `.gitattributes` leave out of `check` is no longer
   drawn. The `change` graph reads the base revision the same way, so such a file is not drawn
   as deleted.
+- `duplicate_branches` no longer compares the arms of a Rust `match` or of a Bash, Go,
+  Java, JavaScript, PHP or TypeScript `switch`. Their arms hold an expression or
+  statements, a block only sometimes, so two empty block arms beside a different arm
+  were reported as duplicates. A Lua rule calling `t:tagged("conditional")` no longer sees
+  these nodes, nor a C or C++ `switch`, and sees a Zig `if` expression with no `else`.
+- `npath` counts an `if` arm or loop body written as a bare statement, with no braces, as a
+  path in C, C++, C#, Java, JavaScript, PHP, TypeScript and Zig, as it counts a block. It
+  read such an arm as part of the condition, so `if (c) a();` was 1 and is 2, and
+  `if (c) switch (x) { ... }` with two cases was 1, or 2 in C and C++, and is 3. A query
+  marks such a statement with the `@branch` capture. A Zig `if` with no `else` as an arm or
+  loop body, `while (c) if (d) a();`, adds its fall-through path too: it was 2 and is 3.
+- `npath` reads an `if` or `case` written as an `if`'s first arm as its consequence, never
+  as an `else if` that closes the chain. Bash's
+  `if a; then if b; then for x in c; do g; done; fi; fi` was 3 and is 4.
+- `npath` counts an empty `then` arm ahead of an `else if` as a path in Bash, Julia, Lua,
+  Ruby and Swift, so Lua's `if c then elseif d then g() end` was 2 and is 3. Bash counts
+  its `then` arm, which has no node of its own, when an `elif` arm holds a loop. A Java
+  `if` arm written as the empty statement `;` is a path too, so `if (c);` was 1 and is 2.
 
 ## [0.4.0] - 2026-12-16
 

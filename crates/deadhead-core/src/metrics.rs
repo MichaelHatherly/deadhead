@@ -444,8 +444,9 @@ struct PathTables<'v, 'a> {
     cases: Vec<usize>,
     /// Short-circuit operators in the node's subtree, a condition's `B`.
     short_circuits: Vec<usize>,
-    /// Whether the subtree holds a `@body`, the mark of a branch rather than a condition.
-    holds_body: Vec<bool>,
+    /// Whether the subtree holds a `@body` or `@branch`, the mark of a branch rather than a
+    /// condition.
+    holds_branch: Vec<bool>,
 }
 
 impl<'v, 'a> PathTables<'v, 'a> {
@@ -458,7 +459,7 @@ impl<'v, 'a> PathTables<'v, 'a> {
             np: vec![1; len],
             cases: vec![0; len],
             short_circuits: vec![0; len],
-            holds_body: vec![false; len],
+            holds_branch: vec![false; len],
         };
         let own: Vec<NodeId> = view.own_nodes(root).collect();
         for &n in own.iter().rev() {
@@ -487,12 +488,13 @@ impl<'v, 'a> PathTables<'v, 'a> {
         let ix = self.view.index;
         let (switch, case) = (&ix[ConceptName::Switch], &ix[ConceptName::Case]);
         let mut short_circuits = usize::from(ix[ConceptName::ShortCircuit].contains(n));
-        let mut holds_body = ix[ConceptName::Body].contains(n);
+        let mut holds_branch =
+            ix[ConceptName::Body].contains(n) || ix[ConceptName::Branch].contains(n);
         let mut cases = 0;
         for c in self.kids(n) {
             let s = self.slot(c);
             short_circuits += self.short_circuits[s];
-            holds_body |= self.holds_body[s];
+            holds_branch |= self.holds_branch[s];
             if !switch.contains(c) {
                 cases = sat_add(
                     cases,
@@ -506,7 +508,7 @@ impl<'v, 'a> PathTables<'v, 'a> {
         }
         let s = self.slot(n);
         self.short_circuits[s] = short_circuits;
-        self.holds_body[s] = holds_body;
+        self.holds_branch[s] = holds_branch;
         self.cases[s] = cases;
         self.np[s] = self.dispatch(n);
     }
@@ -533,7 +535,8 @@ impl<'v, 'a> PathTables<'v, 'a> {
     }
 
     /// A control node's children as (branch paths, condition `B`): a child holding a
-    /// `@body` is a branch folded with `combine` from `init`, any other is condition.
+    /// `@body` or `@branch` is a branch folded with `combine` from `init`, any other is
+    /// condition.
     fn fold_branches(
         &self,
         n: NodeId,
@@ -542,7 +545,7 @@ impl<'v, 'a> PathTables<'v, 'a> {
     ) -> (usize, usize) {
         self.kids(n).fold((init, 0), |(branch, b), c| {
             let s = self.slot(c);
-            if self.holds_body[s] {
+            if self.holds_branch[s] {
                 (combine(branch, self.np[s]), b)
             } else {
                 (branch, sat_add(b, self.short_circuits[s]))
@@ -584,10 +587,18 @@ impl<'v, 'a> PathTables<'v, 'a> {
         let (mut seen_then, mut closed) = (false, false);
         for c in self.kids(n) {
             let s = self.slot(c);
-            if !self.holds_body[s] {
+            if !self.holds_branch[s] {
                 b = sat_add(b, self.short_circuits[s]);
-            } else if conditional.contains(c) {
+                continue;
+            }
+            if !seen_then && continuation.contains(c) {
+                // A grammar writes no node for an empty `then` arm, yet it is a path.
+                np = sat_add(np, 1);
+                seen_then = true;
+            }
+            if seen_then && conditional.contains(c) {
                 // Before the continuation test: an `else if` written as a nested `if` is both.
+                // An `if` as the first arm is a bare consequence, never an `else if`.
                 np = sat_add(np, self.np[s]);
                 closed = true;
             } else if continuation.contains(c) {

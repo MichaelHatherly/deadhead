@@ -103,6 +103,12 @@
 ; a @switch.
 (if_statement) @conditional
 
+; The statement an `if` arm or a loop runs, a block or a bare statement: `npath` reads it as
+; a path, never as condition.
+[(if_statement consequence: (_) @branch) (if_statement alternative: (_) @branch)
+ (for_statement body: (_) @branch) (foreach_statement body: (_) @branch)
+ (while_statement body: (_) @branch) (do_statement body: (_) @branch)]
+
 ; NPath construct families.
 [(for_statement) (foreach_statement) (while_statement) (do_statement)] @loop
 [(switch_statement) (switch_expression)] @switch

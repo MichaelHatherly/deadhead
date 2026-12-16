@@ -68,7 +68,16 @@
 
 (binary_expression) @binary_expr
 
-[(if_statement) (switch_expression)] @conditional
+; A switch arm holds statements, an expression or a block, so comparing the block arms
+; alone would call two empty arms among different ones duplicates. `npath` reads the
+; switch as a @switch.
+(if_statement) @conditional
+
+; The statement an `if` arm or a loop runs, a block or a bare statement: `npath` reads it as
+; a path, never as condition. The bare `_` matches the empty statement `;`, an anonymous node.
+[(if_statement consequence: _ @branch) (if_statement alternative: _ @branch)
+ (for_statement body: _ @branch) (enhanced_for_statement body: _ @branch)
+ (while_statement body: _ @branch) (do_statement body: _ @branch)]
 
 ; NPath construct families. A switch case body is a statement group (colon form) or a
 ; rule (arrow form).

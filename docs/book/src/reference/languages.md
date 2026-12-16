@@ -184,6 +184,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@parameter_marker` | a parameter-list child that names no parameter, Python's `/` or C's `(void)` | only c, cpp, python |
 | `@receiver` | a method's receiver written in its parameter list, Python's `self`, Rust's `&self`, Zig's `self` or a C# extension method's `this` parameter | only csharp, java, python, rust, typescript, zig |
 | `@body` | a callable's body block | all |
+| `@branch` | the statement an `if` arm or a loop runs where the grammar allows a bare statement as well as a block, which `npath` reads as a path | only c, cpp, csharp, java, javascript, php, typescript, zig |
 | `@statements` | a node that runs its children in order and is no body, a `switch` arm | all but bash, julia, lua, python, ruby, rust, zig |
 | `@catch` | an exception handler | all but bash, c, go, lua, rust |
 | `@catch_name` | the variable an exception handler binds the caught exception to | all but bash, c, go, lua, ruby, rust |
@@ -196,7 +197,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@finally` | a `finally` clause | all but bash, c, cpp, go, lua, rust, swift, zig |
 | `@call` | a call | all |
 | `@binary_expr` | a binary expression, whose operands `identical_operands` compares | all |
-| `@conditional` | an `if` or `switch`, for `npath` | all |
+| `@conditional` | an `if`, for `npath` and `duplicate_branches`; also an Elixir `unless`, `case`, `cond` or `receive`, Python `match`, Ruby `unless`, `elsif` or `case`, or Swift `guard` | all |
 | `@terminal` | a statement that leaves its block: return, break, continue, throw, Bash's `exit`, a call that never returns (Rust's panicking macros, Go's `panic`) | all |
 | `@jump_target` | a label a `goto` or `switch` lands on, a Swift `#if` directive, or an Elixir `else`, `rescue`, `catch` or `after` block, which makes the code after it reachable | only c, cpp, csharp, elixir, lua, php, swift |
 | `@label` | a label's name where a label can also name a loop; its statement is a jump target only when a `@goto` in the same callable names it | only go |

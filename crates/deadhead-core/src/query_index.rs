@@ -90,6 +90,9 @@ concept_names! {
     // bound by the call, so neither counted nor reported unused.
     Receiver => "receiver",
     Body => "body",
+    // The statement an `if` arm or a loop runs where the grammar allows a bare statement
+    // as well as a block: `npath` reads it as a path, never as condition.
+    Branch => "branch",
     // A node whose children run in sequence and that is no `@body`: a switch arm holding its
     // statements directly. Rules reading a statement run read it; rules comparing bodies do
     // not.

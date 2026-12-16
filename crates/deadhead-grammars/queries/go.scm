@@ -76,7 +76,10 @@
 
 (binary_expression) @binary_expr
 
-[(if_statement) (expression_switch_statement) (type_switch_statement)] @conditional
+; A switch arm holds its statements directly, a block only sometimes, so comparing the
+; block arms alone would call two empty arms among different ones duplicates. `npath`
+; reads the switch as a @switch.
+(if_statement) @conditional
 
 ; NPath construct families. Go has no ternary or try construct. The default case has
 ; its own node type, so it joins @case explicitly.
