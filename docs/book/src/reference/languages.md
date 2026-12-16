@@ -133,7 +133,8 @@ An Elixir module is named by its `defmodule`, wherever its file sits, and a modu
 in another is named by both, `A.C` for `C` inside `A`. Any file reaches a module's public
 functions by its full name, `A.B.f()`. `alias A.B` binds `B`, so the file reaches them as
 `B.f()`, and `alias A.B, as: Q` binds `Q` instead. `alias A.{B, C}` binds each of `B` and
-`C`. `import A.B` brings them in bare, `f()`, and its `only:` and `except:` lists are not
+`C`. An alias reaches the modules nested under the one it names, `B.Inner.f()`, and a later
+alias or import may start from it, `alias B.Inner`. `import A.B` brings them in bare, `f()`, and its `only:` and `except:` lists are not
 read. A function defined by `defp`, `defmacrop` or `defguardp` is private to its module, so
 `unreferenced` reports an unused one. Each clause of a function is a unit, and a call
 reaches every clause of its name.

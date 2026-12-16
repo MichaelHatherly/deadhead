@@ -1182,7 +1182,7 @@ fn npath_reads_bash_loops_and_cases() {
 }
 
 // A `case` arm that binds the whole value, `_` or `other`, and a `cond` arm on `true` match
-// every value, so neither is a decision.
+// every value, so neither is a decision. A `case` arm on `true`, `false` or `nil` is one.
 #[test]
 fn an_elixir_catch_all_arm_is_no_decision() {
     assert_metric_in(
@@ -1204,6 +1204,14 @@ fn an_elixir_catch_all_arm_is_no_decision() {
             ),
             (
                 "def f(x) do\n  cond do\n    x > 1 -> :a\n    true -> :b\n  end\nend\n",
+                2,
+            ),
+            (
+                "def f(x) do\n  case x do\n    true -> 1\n    false -> 2\n  end\nend\n",
+                3,
+            ),
+            (
+                "def f(x) do\n  case x do\n    nil -> 1\n    _ -> 2\n  end\nend\n",
                 2,
             ),
         ],

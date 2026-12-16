@@ -115,11 +115,11 @@ A language with no shipped grammar goes into the repository. The steps below use
    the walk reads past as it does a `#!` line.
 
 4. Add a linkage to `LINKAGES` in `crates/deadhead-core/src/linkage.rs`. Pick the model that
-   matches how an Kotlin file sees another's names, and write its resolver, its export and
+   matches how a Kotlin file sees another's names, and write its resolver, its export and
    visibility rules as functions beside the others. The imports query tags what they read,
    with the captures the other `*.imports.scm` files use.
 5. Add Kotlin's test-path conventions to `TEST_PATHS` in `crates/deadhead-core/src/test_paths.rs`,
-   so placement never proposes moving an Kotlin test into the code it exercises.
+   so placement never proposes moving a Kotlin test into the code it exercises.
 6. Add a fixture corpus in `crates/deadhead-grammars/tests/fixtures/corpus/kotlin/`. Plant one
    instance of each smell the language can have, and mark it with a `deadhead-expect:
    <metric>` comment on its line or the line above, or `deadhead-expect-file: <metric>` for a

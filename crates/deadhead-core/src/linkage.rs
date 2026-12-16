@@ -1839,7 +1839,7 @@ pub(crate) struct VisibilityIndex<'a> {
     pub by_dir: HashMap<&'a str, Vec<usize>>,
     /// The definitions of each module a [`LinkageModel::Module`] language declares, by the
     /// module's name, its module path joined by `.`.
-    pub by_module: HashMap<String, Vec<usize>>,
+    pub by_module: BTreeMap<String, Vec<usize>>,
     pub namespaces: &'a NamespaceIndex,
     pub files: &'a [FileDigest],
 }
@@ -2016,10 +2016,11 @@ impl VisibilityIndex<'_> {
     }
 
     /// The cross-file names a file linking by module sees: the exported definitions of each
-    /// module it aliases, under the name the alias binds, `B.f`, and of each it imports,
-    /// bare; and those of each module a reference names in full, `A.B.f`, which needs no
-    /// statement. Only the full names the file reads are listed, since every module is in
-    /// reach of every file.
+    /// module it aliases, under the name the alias binds, `B.f`, along with the modules nested
+    /// under it, `B.Inner.f`; those of each module it imports, bare; and those of each module a
+    /// reference names in full, `A.B.f`, which needs no statement. An alias or import may start
+    /// from an earlier alias, `alias B.Inner` after `alias A.B`. Only the full names the file
+    /// reads are listed, since every module is in reach of every file.
     fn module_visible(&self, at: usize, link: &Linkage) -> Visible {
         let none = BTreeSet::new();
         let separator = link.access.map_or(".", |a| a.separator);
@@ -2036,15 +2037,34 @@ impl VisibilityIndex<'_> {
                 .collect()
         };
         let mut bound_names = Visible::new();
+        let mut aliases: HashMap<String, String> = HashMap::new();
         for statement in self.files[at].linkage().imports() {
-            for module in module_names(&statement.module_name) {
-                let bound = statement.alias.as_deref().map(|a| alias_name(a, &module));
-                for di in exported(&module) {
-                    let name = &self.defs[di].name;
-                    let key =
-                        bound.map_or_else(|| name.clone(), |b| format!("{b}{separator}{name}"));
-                    see(&mut bound_names, key, di);
+            for written in module_names(&statement.module_name) {
+                let module = expand_alias(&aliases, &written, separator);
+                let Some(alias) = statement.alias.as_deref() else {
+                    for di in exported(&module) {
+                        see(&mut bound_names, self.defs[di].name.clone(), di);
+                    }
+                    continue;
+                };
+                let bound = alias_name(alias, &module).to_owned();
+                let nested = format!("{module}{separator}");
+                let under = self
+                    .by_module
+                    .range(module.clone()..)
+                    .take_while(|(m, _)| **m == module || m.starts_with(&nested));
+                for (m, _) in under {
+                    let path = &m[module.len()..];
+                    for di in exported(m) {
+                        let name = &self.defs[di].name;
+                        see(
+                            &mut bound_names,
+                            format!("{bound}{path}{separator}{name}"),
+                            di,
+                        );
+                    }
                 }
+                aliases.insert(bound, module);
             }
         }
         let mut full_names = Visible::new();
@@ -2107,6 +2127,17 @@ fn module_names(written: &str) -> Vec<String> {
             .map(|part| format!("{prefix}.{part}"))
             .collect(),
         None => vec![written],
+    }
+}
+
+/// `written` with its first component replaced by the module an earlier alias bound it to,
+/// as Elixir reads `alias B.Inner` after `alias A.B`.
+fn expand_alias(aliases: &HashMap<String, String>, written: &str, separator: &str) -> String {
+    let (first, rest) = written.split_once(separator).unwrap_or((written, ""));
+    match aliases.get(first) {
+        Some(module) if rest.is_empty() => module.clone(),
+        Some(module) => format!("{module}{separator}{rest}"),
+        None => written.to_owned(),
     }
 }
 

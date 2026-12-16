@@ -840,6 +840,31 @@ fn an_elixir_alias_binds_the_module_under_its_last_name_or_its_as() {
 }
 
 // `import A.B` brings the module's public functions in under their own names.
+// An alias reaches the modules nested under the one it names, `B.Inner.f` after `alias A.B`,
+// and a later alias may start from it, `alias B.Inner`.
+#[test]
+fn an_elixir_alias_reaches_modules_nested_under_it() {
+    let files = digest_in(
+        "elixir",
+        &[
+            (
+                "lib/a/b.ex",
+                "defmodule A.B do\n  def f(x), do: x\n  defmodule Inner do\n    def deep(x), do: x\n  end\nend\n",
+            ),
+            (
+                "lib/c.ex",
+                "defmodule C do\n  alias A.B\n  def run(x), do: B.Inner.deep(x)\nend\n",
+            ),
+            (
+                "lib/d.ex",
+                "defmodule D do\n  alias A.B\n  alias B.Inner\n  def run(x), do: Inner.deep(x)\nend\n",
+            ),
+        ],
+    );
+    assert_sees(&files, 1, &["B.f", "B.Inner.deep"], &["Inner.deep"]);
+    assert_sees(&files, 2, &["Inner.deep", "B.Inner.deep"], &["deep"]);
+}
+
 #[test]
 fn an_elixir_import_brings_public_functions_in_bare() {
     let files = digest_in(

@@ -287,7 +287,7 @@ fn visible_through(
     let mut by_component: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut by_file = vec![Vec::new(); files.len()];
     let mut by_dir: HashMap<&str, Vec<usize>> = HashMap::new();
-    let mut by_module: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut by_module: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (di, d) in table.defs.iter().enumerate() {
         by_component.entry(components[d.file]).or_default().push(di);
         by_file[d.file].push(di);

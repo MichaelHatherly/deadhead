@@ -95,7 +95,8 @@
 
 ; `case`, `cond` and `receive` choose among arms. Every arm is a path; an arm matching
 ; anything, `_ ->` or a bare variable in a `case`, or `true ->` in a `cond`, is the default
-; and no decision, as a `switch`'s `default` is none.
+; and no decision, as a `switch`'s `default` is none. A `case` arm on the literal `true`,
+; `false` or `nil` reads like a variable but matches one value.
 ; A pattern step holds at most three captures, so a `case` takes its fourth from a second.
 ((call target: (identifier) @_k) @multiway @switch @nesting
  (#any-of? @_k "case" "cond" "receive"))
@@ -106,6 +107,9 @@
 ((call target: (identifier) @_k (do_block (stab_clause) @decision))
  (#any-of? @_k "case" "receive")
  (#not-match? @decision "^[_a-z][A-Za-z0-9_]*\\s*->"))
+((call target: (identifier) @_k (do_block (stab_clause) @decision))
+ (#any-of? @_k "case" "receive")
+ (#match? @decision "^(true|false|nil)\\s*->"))
 ((call target: (identifier) @_k (do_block (stab_clause) @decision))
  (#eq? @_k "cond")
  (#not-match? @decision "^true\\s*->"))
