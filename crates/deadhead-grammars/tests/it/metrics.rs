@@ -1086,6 +1086,12 @@ fn function_length_starts_at_the_signature() {
         ("cpp", "template <class T>\nT f(T x) {\n  return x;\n}\n", 3),
         ("rust", "#[inline]\nfn f() -> i32 {\n  0\n}\n", 3),
         ("ruby", "def f\n  1\nend\n", 3),
+        // Swift holds no parameter list, so its name's line opens the signature.
+        (
+            "swift",
+            "@discardableResult\n@MainActor\npublic func f() -> Int {\n  1\n}\n",
+            3,
+        ),
         // A list inside the body belongs to a nested callable, not the signature.
         ("ruby", "def f\n  x = 1\n  def g(a)\n    a\n  end\nend\n", 6),
     ] {

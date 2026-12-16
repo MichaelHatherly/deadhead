@@ -101,19 +101,28 @@ without spelling its name, and so is a class declaring an extension method, whic
 reaches through a value, `x.F()`.
 
 A Swift module is a namespace no source declares. A SwiftPM target's module is its directory
-under `Sources/` or `Tests/`, so `Sources/App/Views/V.swift` belongs to `App`. A file outside
-that layout, as in an Xcode project, belongs to one module with every other such file. A file
-sees every top-level declaration of its module, a function or a constant as well as a type,
-and `import Lib` adds the module `Lib`. An extension declares no type, so it and the type's
-other parts in its module see one another's members. A type, function or constant without a
-modifier is `internal`, private to its module, so `unreferenced` reports an unused one unless
-it is `public` or `open`. A member is reached through a receiver, so only `private` and
-`fileprivate` make it private. Code anywhere in its file may still reach one, so a name no
-scope in the file binds reaches each definition of that name there. `@main` hands a type
-to the runtime, and `let package = Package(...)` hands a manifest to SwiftPM. An attribute
-other than one that only annotates, such as `@objc` or `@Test`, hands its declaration to a
-framework. A storyboard, an `Info.plist` or a conformance such as
-`PreviewProvider` registers a type no source names, so `unreferenced` reports it.
+under the last `Sources/` or `Tests/` in the file's absolute path, so
+`Sources/App/Views/V.swift` belongs to `App`. A file outside that layout, as in an Xcode
+project, belongs to one module with every other such file. A file sees every top-level
+declaration of its module, a function or a constant as well as a type. `import Lib` adds
+the `public` declarations of the module `Lib`, and `@testable import Lib` its internal ones
+too. An extension declares no type, so it and the type's other parts in its module see one
+another's members.
+
+A Swift type, function or constant without a modifier is `internal`, private to its module,
+so `unreferenced` reports an unused one unless it is `public` or `open`. A member is reached
+through a receiver or satisfies a protocol, so only `private` and `fileprivate` make it
+private. Those keep a declaration in its file. A `private` or `fileprivate` extension
+declares no conformance, so it keeps its members in its file too. Code anywhere in that
+file may still reach one, so a name no scope in the file binds reaches each definition of
+that name there.
+
+`@main` hands a Swift type to the runtime, and `let package = Package(...)` hands a manifest
+to SwiftPM. XCTest finds a class whose base name ends in `TestCase`, and Codable synthesis
+reads a `CodingKeys` type. An attribute other than one that only annotates, such as `@objc`
+or `@Test`, hands its declaration to a framework. A storyboard, an `Info.plist` or a
+conformance such as `PreviewProvider` registers a type no source names, so `unreferenced`
+reports it.
 
 A JavaScript or TypeScript import of a relative specifier, `./panel`, resolves beside the
 importing file. A bare specifier, `@/components/panel`, resolves through the nearest

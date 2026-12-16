@@ -7,7 +7,7 @@ use crate::support::digests;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use Visibility::{Private, Public, Unknown};
+use Visibility::{File, Private, Public, Unknown};
 use deadhead_core::{
     CorpusPaths, DefKind, FileDigest, Namespace, Visibility, corpus_symbols, corpus_visibility,
     resolve_linkage, unbound_references,
@@ -1322,8 +1322,8 @@ fn a_csharp_definition_reaches_every_file_opening_its_namespace() {
 
 // A Swift file sees every top-level declaration of its module, a function or a constant as
 // well as a type, without an import. A SwiftPM target's module is its directory under
-// `Sources` or `Tests`; `import` opens another. A name no module it opens declares stays
-// unresolved, with no corpus-wide fallback.
+// `Sources` or `Tests`; `import` opens another's public declarations. A name no module it
+// opens declares stays unresolved, with no corpus-wide fallback.
 #[test]
 fn a_swift_file_sees_its_modules_top_level_declarations() {
     let files = digest_in(
@@ -1336,12 +1336,12 @@ fn a_swift_file_sees_its_modules_top_level_declarations() {
             ("Sources/Core/Pi.swift", "let pi = 3.14\n"),
             (
                 "Sources/Util/Tool.swift",
-                "struct Tool {}\nstruct Hidden {}\n",
+                "public struct Tool {}\nstruct Hidden {}\n",
             ),
             ("Sources/Far/Far.swift", "struct Far {}\n"),
             (
                 "Sources/Core/User.swift",
-                "import Util\nstruct User { let all: [Any] = [Circle(), area(), unit, pi, Tool(), Far()] }\n",
+                "import Util\nstruct User { let all: [Any] = [Circle(), area(), unit, pi, Tool(), Hidden(), Far()] }\n",
             ),
         ],
     );
@@ -1378,7 +1378,9 @@ fn a_swift_extension_sees_its_types_members_across_files() {
 
 // A type, function or constant without a modifier is `internal`, private to its module; a
 // member is reached through a receiver deadhead does not type, so only `private` and
-// `fileprivate` keep it in its file. A protocol requirement is reached through the protocol.
+// `fileprivate` keep it in its file, as does a `private` extension around it. A member of a
+// `private` type may satisfy the type's conformances, so it stays public. A protocol
+// requirement is reached through the protocol.
 #[test]
 fn a_swift_declaration_is_private_unless_reached_from_outside() {
     let table = corpus_symbols(&digest_in(
@@ -1387,7 +1389,8 @@ fn a_swift_declaration_is_private_unless_reached_from_outside() {
             "Sources/App/a.swift",
             "public struct Open {\n  func member() {}\n  private func hidden() {}\n  fileprivate func near() {}\n}\n\
              struct Closed {}\nfunc helper() {}\npublic func api() {}\nopen class Base {}\n\
-             protocol Shape { func area() -> Double }\n",
+             protocol Shape { func area() -> Double }\nprivate func local() {}\n\
+             private extension Open {\n  func inner() {}\n}\nfileprivate struct Near {\n  func deep() {}\n}\n",
         )],
     ));
     let visibility = |name: &str| {
@@ -1400,11 +1403,15 @@ fn a_swift_declaration_is_private_unless_reached_from_outside() {
     };
     assert_eq!(visibility("Open"), Public);
     assert_eq!(visibility("member"), Public);
-    assert_eq!(visibility("hidden"), Private);
-    assert_eq!(visibility("near"), Private);
+    assert_eq!(visibility("hidden"), File);
+    assert_eq!(visibility("near"), File);
     assert_eq!(visibility("Closed"), Private);
     assert_eq!(visibility("helper"), Private);
     assert_eq!(visibility("api"), Public);
     assert_eq!(visibility("Base"), Public);
     assert_eq!(visibility("area"), Public);
+    assert_eq!(visibility("local"), File);
+    assert_eq!(visibility("inner"), File);
+    assert_eq!(visibility("Near"), File);
+    assert_eq!(visibility("deep"), Public);
 }

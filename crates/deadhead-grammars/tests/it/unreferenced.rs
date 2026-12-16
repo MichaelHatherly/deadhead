@@ -1332,3 +1332,81 @@ fn a_swift_member_is_reached_through_a_value_in_its_file() {
                private func snake(_ k: String) -> String { k }\n}\n";
     assert_unreferenced("swift", "Sources/A/a.swift", src, &["gone"]);
 }
+
+// A `private` or `fileprivate` declaration, or a member of a `private` extension, never
+// leaves its file, so another file's use of its name does not reach it. A member of a `private`
+// type may satisfy one of its conformances, which no name shows.
+#[test]
+fn a_swift_file_private_declaration_is_used_only_in_its_file() {
+    assert_sites_in(
+        "swift",
+        &[
+            (
+                "Sources/App/A.swift",
+                "private func helper() {}\nprivate enum Keys {}\n\
+                 extension String {\n  fileprivate func trimmed() -> String { self }\n}\n\
+                 public func run() { helper(); _ = Keys.self; _ = \"\".trimmed() }\n",
+            ),
+            (
+                "Sources/App/B.swift",
+                "private func helper() {}\nprivate enum Keys {}\n\
+                 extension String {\n  fileprivate func trimmed() -> String { self }\n}\n\
+                 public struct P {}\nprivate extension P {\n  func unused() {}\n}\n\
+                 public func show() { print(Shown()) }\n\
+                 private struct Shown: CustomStringConvertible {\n  var description: String { \"\" }\n}\n",
+            ),
+        ],
+        &[
+            ("Sources/App/B.swift", "helper"),
+            ("Sources/App/B.swift", "Keys"),
+            ("Sources/App/B.swift", "trimmed"),
+            ("Sources/App/B.swift", "unused"),
+        ],
+    );
+}
+
+// A plain `import` reaches another module's `public` declarations; `@testable` its internal
+// ones too. A package target sees no file outside the package layout.
+#[test]
+fn a_swift_import_reaches_internal_declarations_only_when_testable() {
+    assert_sites_in(
+        "swift",
+        &[
+            (
+                "Sources/Lib/L.swift",
+                "func helper() {}\nfunc tested() {}\n",
+            ),
+            (
+                "Sources/App/A.swift",
+                "import Lib\npublic func run() { helper() }\n",
+            ),
+            ("Sources/App/H.swift", "func helper() {}\n"),
+            (
+                "Tests/LibTests/T.swift",
+                "@testable import Lib\npublic func check() { tested() }\n",
+            ),
+            ("Example/E.swift", "func shared() {}\n"),
+            ("Sources/App/S.swift", "public func go() { shared() }\n"),
+        ],
+        &[
+            ("Sources/Lib/L.swift", "helper"),
+            ("Example/E.swift", "shared"),
+        ],
+    );
+}
+
+// XCTest finds a test case class at run time, and Codable synthesis reads a type's
+// `CodingKeys` by name, so neither needs a reference.
+#[test]
+fn a_swift_test_case_and_coding_keys_are_roots() {
+    assert_unreferenced(
+        "swift",
+        "Tests/AppTests/FooTests.swift",
+        "import XCTest\nfinal class FooTests: XCTestCase {\n  func testA() {}\n}\n\
+         class SlowTests: BaseTestCase {}\n\
+         public struct User: Codable {\n  public let fullName: String\n  \
+         private enum CodingKeys: String, CodingKey { case fullName = \"full_name\" }\n}\n\
+         struct Unused {}\n",
+        &["Unused"],
+    );
+}

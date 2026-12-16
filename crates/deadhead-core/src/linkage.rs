@@ -47,8 +47,8 @@ impl ModuleRegion {
 
 /// One import statement: the module string its `@import.from` names, the names it brings
 /// into scope (empty for a whole-module import), the local its `@import.alias` binds the
-/// module to, whether `@import.global` opens it in every file of the corpus, and the 1-based
-/// line it sits on. A module bound to an alias is reached through it, its names qualified by
+/// module to, whether `@import.global` opens it in every file of the corpus, whether
+/// `@import.testable` opens its internal declarations too, and the 1-based line it sits on. A module bound to an alias is reached through it, its names qualified by
 /// it as Lua's `m.f`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportStatement {
@@ -56,6 +56,7 @@ pub struct ImportStatement {
     pub names: BTreeSet<String>,
     pub alias: Option<String>,
     pub global: bool,
+    pub testable: bool,
     pub line: usize,
 }
 
@@ -90,6 +91,7 @@ pub(crate) enum Role {
     ImportName,
     ImportAlias,
     ImportGlobal,
+    ImportTestable,
     IncludePath,
     NamespaceRegion,
     NamespaceName,
@@ -98,7 +100,7 @@ pub(crate) enum Role {
 }
 
 /// Each imports query capture name a role reads, by name.
-const ROLE_NAMES: [(&str, Role); 14] = [
+const ROLE_NAMES: [(&str, Role); 15] = [
     ("module", Role::Module),
     ("module.name", Role::ModuleName),
     ("module.base", Role::ModuleBase),
@@ -110,6 +112,7 @@ const ROLE_NAMES: [(&str, Role); 14] = [
     ("import.name", Role::ImportName),
     ("import.alias", Role::ImportAlias),
     ("import.global", Role::ImportGlobal),
+    ("import.testable", Role::ImportTestable),
     ("include.path", Role::IncludePath),
     ("namespace", Role::NamespaceRegion),
     ("namespace.name", Role::NamespaceName),
@@ -151,6 +154,7 @@ struct RawCaptures {
     names: Vec<NodeId>,
     aliases: Vec<NodeId>,
     globals: Vec<NodeId>,
+    testables: Vec<NodeId>,
     namespaces: Vec<NodeId>,
     namespace_names: Vec<NodeId>,
 }
@@ -169,6 +173,7 @@ impl RawCaptures {
             Role::ImportName => &mut self.names,
             Role::ImportAlias => &mut self.aliases,
             Role::ImportGlobal => &mut self.globals,
+            Role::ImportTestable => &mut self.testables,
             Role::NamespaceRegion => &mut self.namespaces,
             Role::NamespaceName => &mut self.namespace_names,
             Role::Export | Role::ExternalRoot | Role::IncludePath | Role::Ignored => return None,
@@ -380,6 +385,7 @@ fn import_statements(raw: &RawCaptures, flat: &FlatTree, source: &str) -> Vec<Im
             names,
             alias,
             global: raw.globals.iter().any(inside),
+            testable: raw.testables.iter().any(inside),
             line: line_of(flat, statement),
         });
     }
@@ -410,13 +416,15 @@ pub fn module_path_of(regions: &[ModuleRegion], range: &Range<usize>) -> Vec<Str
     containing.into_iter().map(|r| r.name.clone()).collect()
 }
 
-/// A definition's declared visibility: public, private, or unknown where the language
-/// marks nothing per definition. Unknown reads as public, the safe direction.
+/// A definition's declared visibility: public, private, private to its own file, or
+/// unknown where the language marks nothing per definition. Unknown reads as public, the
+/// safe direction. A file-private definition is private, and no other file reaches it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Visibility {
     Public,
     Private,
     Unknown,
+    File,
 }
 
 /// A top-level definition somewhere in the corpus: the index of the file it lives in, its
@@ -628,8 +636,10 @@ fn csharp_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
 
 /// Swift: a type or top-level declaration is `internal` unless marked, private to its
 /// module, so it is reached from outside only when `public` or `open`. A member is reached
-/// through a receiver the resolver does not follow, so only `private` and `fileprivate` keep
-/// it private. A protocol requirement is reached through the protocol.
+/// through a receiver the resolver does not follow, or satisfies a protocol, so it is public
+/// unless `private` or `fileprivate`. Those keep a declaration in its file, and so does a
+/// `private` or `fileprivate` extension around it, which can declare no conformance. A
+/// protocol requirement is reached through the protocol.
 fn swift_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
     let Some(mut decl) = flat.parent(def) else {
         return Visibility::Unknown;
@@ -640,18 +650,34 @@ fn swift_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
         };
         decl = property;
     }
-    let access: Vec<&str> = flat
-        .children(decl)
-        .filter(|&c| flat.kind_name(c) == "modifiers")
-        .flat_map(|m| flat.children(m))
-        .filter(|&c| flat.kind_name(c) == "visibility_modifier")
-        .map(|c| flat.text(c, source))
-        .collect();
-    let has = |m: &str| access.contains(&m);
+    let access = |n: NodeId| -> Vec<&str> {
+        flat.children(n)
+            .filter(|&c| flat.kind_name(c) == "modifiers")
+            .flat_map(|m| flat.children(m))
+            .filter(|&c| flat.kind_name(c) == "visibility_modifier")
+            .map(|c| flat.text(c, source))
+            .collect()
+    };
+    let file_private = |n: NodeId| {
+        access(n)
+            .iter()
+            .any(|&m| m == "private" || m == "fileprivate")
+    };
+    let is_extension = |n: NodeId| flat.children(n).any(|c| flat.kind_name(c) == "extension");
+    let mut around = flat.parent(decl);
+    while let Some(n) = around {
+        if is_extension(n) && file_private(n) {
+            return Visibility::File;
+        }
+        around = flat.parent(n);
+    }
+    if file_private(decl) {
+        return Visibility::File;
+    }
+    let own = access(decl);
     let public = match flat.parent(decl).map(|p| flat.kind_name(p)) {
-        Some("protocol_body") => true,
-        Some("class_body" | "enum_class_body") => !has("private") && !has("fileprivate"),
-        _ => has("public") || has("open"),
+        Some("protocol_body" | "class_body" | "enum_class_body") => true,
+        _ => own.iter().any(|&m| m == "public" || m == "open"),
     };
     if public {
         Visibility::Public
@@ -1281,7 +1307,8 @@ fn splice_exported(def: &CorpusDef, _: &BTreeSet<String>) -> bool {
 /// Every other definition, a type or a `static` function, reaches only the files including
 /// its own.
 fn links_function(def: &CorpusDef) -> bool {
-    def.kind == DefKind::Function && def.visibility != Visibility::Private
+    def.kind == DefKind::Function
+        && !matches!(def.visibility, Visibility::Private | Visibility::File)
 }
 
 /// No export marker: an imported top-level name is visible, the import list gates it.
@@ -1316,7 +1343,7 @@ fn capitalized_public(def: &CorpusDef, _: &BTreeSet<String>) -> bool {
 /// Public unless the declared visibility marks it private; unknown reads as public, so
 /// `:unreferenced` never fires on a guess.
 fn modifier_public(def: &CorpusDef, _: &BTreeSet<String>) -> bool {
-    def.visibility != Visibility::Private
+    !matches!(def.visibility, Visibility::Private | Visibility::File)
 }
 
 /// The corpus file paths, `/`-separated, with a basename index. The splice and

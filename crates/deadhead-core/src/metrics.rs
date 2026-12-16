@@ -34,10 +34,17 @@ pub fn severity(value: usize, (warn, high): (usize, usize)) -> Band {
 /// Lines in a definition, from the line its parameter list opens on to its last line, so
 /// decoration before the signature (an annotation, attribute or return type on a line of
 /// its own) never counts, whether the grammar puts it inside the definition or outside. A
-/// definition with no parameter list counts from its first line.
+/// definition with no parameter list counts from the line its `@def_name` sits on, else
+/// from its first line.
 pub fn function_length(view: &FileView<'_>, unit: &Unit) -> usize {
-    let first = signature_list(view, unit)
-        .map_or(unit.firstline(), |list| view.flat.start_point(list).row + 1);
+    let line = |n: NodeId| view.flat.start_point(n).row + 1;
+    let first = match signature_list(view, unit) {
+        Some(list) => line(list),
+        None => view
+            .index
+            .def_name_held_by(unit.node())
+            .map_or(unit.firstline(), line),
+    };
     unit.lastline() - first.max(unit.firstline()) + 1
 }
 

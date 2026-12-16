@@ -7,7 +7,8 @@ use std::path::{Component, Path};
 
 use crate::digest::FileDigest;
 use crate::linkage::{
-    CorpusDef, LinkageFlag, LinkageModel, Visible, is_type_kind, linkage, module_path_of, see,
+    CorpusDef, LinkageFlag, LinkageModel, Visibility, Visible, is_type_kind, linkage,
+    module_path_of, see,
 };
 use crate::resolution::unbound_references;
 
@@ -59,7 +60,7 @@ impl NamespaceIndex {
         let mut index = Self::default();
         for (di, d) in defs.iter().enumerate() {
             let file = &files[d.file];
-            if !links_by_namespace(file) {
+            if !links_by_namespace(file) || d.visibility == Visibility::File {
                 continue;
             }
             let namespace = namespace_at(file, &file.tree().byte_range(d.id));
@@ -98,9 +99,9 @@ impl NamespaceIndex {
     }
 
     /// The cross-file names a file sees by namespace: the top-level declarations of each
-    /// namespace it opens. A file declaring a type sees the members of the same type in the
-    /// same namespace elsewhere, the other parts of a partial class or a Swift extension's
-    /// type.
+    /// namespace it opens, only the public ones of a module it imports sealed. A file
+    /// declaring a type sees the members of the same type in the same namespace elsewhere,
+    /// the other parts of a partial class or a Swift extension's type.
     ///
     /// Under [`LinkageFlag::ProjectOpensNamespaces`] a name the file reads that none of
     /// those reach takes the same-named types anywhere.
@@ -116,9 +117,13 @@ impl NamespaceIndex {
         at: usize,
     ) -> Visible {
         let open = self.opened(&files[at]);
-        let top_level: Vec<&ByName> = open
+        let sealed = sealed(&files[at]);
+        let top_level: Vec<(&ByName, bool)> = open
             .iter()
-            .filter_map(|namespace| self.top_level.get(namespace))
+            .filter_map(|namespace| {
+                let by = self.top_level.get(namespace)?;
+                Some((by, sealed.contains(namespace)))
+            })
             .collect();
         let parts: Vec<&ByName> = parts_of(&files[at])
             .iter()
@@ -135,8 +140,12 @@ impl NamespaceIndex {
         for name in wanted {
             let mut homes: Vec<usize> = top_level
                 .iter()
-                .chain(&parts)
-                .flat_map(|by| by.get(&name))
+                .flat_map(|&(by, sealed)| {
+                    by.get(&name)
+                        .iter()
+                        .filter(move |&&di| !sealed || defs[di].visibility == Visibility::Public)
+                })
+                .chain(parts.iter().flat_map(|by| by.get(&name)))
                 .copied()
                 .filter(|&di| defs[di].file != at)
                 .collect();
@@ -152,9 +161,10 @@ impl NamespaceIndex {
     }
 
     /// Adds to `reach`, per definition, the units of the files of this model that could
-    /// reference it across the file boundary: every file opening its namespace, every
-    /// other part of a member's type, and every file the corpus-wide fallback led to it,
-    /// as `visible` records. Counting by namespace keeps the cost linear in the corpus.
+    /// reference it across the file boundary: every file opening its namespace, sealed
+    /// only where the definition is public, every other part of a member's type, and every
+    /// file the corpus-wide fallback led to it, as `visible` records. Counting by namespace
+    /// keeps the cost linear in the corpus.
     pub(crate) fn add_reach(
         &self,
         files: &[FileDigest],
@@ -163,6 +173,7 @@ impl NamespaceIndex {
         reach: &mut [usize],
     ) {
         let mut by_namespace: HashMap<String, usize> = HashMap::new();
+        let mut by_sealed_namespace: HashMap<String, usize> = HashMap::new();
         let mut by_part: HashMap<Part, usize> = HashMap::new();
         for (f, seen) in files.iter().zip(visible) {
             let units = f.index().units().len();
@@ -170,6 +181,7 @@ impl NamespaceIndex {
                 continue;
             }
             let open = self.opened(f);
+            let sealed = sealed(f);
             let parts = parts_of(f);
             let distinct: BTreeSet<usize> = seen.values().flatten().copied().collect();
             for di in distinct {
@@ -182,7 +194,12 @@ impl NamespaceIndex {
                 }
             }
             for namespace in open {
-                *by_namespace.entry(namespace).or_default() += units;
+                let counts = if sealed.contains(&namespace) {
+                    &mut by_sealed_namespace
+                } else {
+                    &mut by_namespace
+                };
+                *counts.entry(namespace).or_default() += units;
             }
             for part in parts {
                 *by_part.entry(part).or_default() += units;
@@ -190,21 +207,30 @@ impl NamespaceIndex {
         }
         for (&di, home) in &self.homes {
             let reaching = match home {
-                Home::TopLevel(namespace) => by_namespace.get(namespace),
-                Home::Member(part) => by_part.get(part),
+                Home::TopLevel(namespace) => {
+                    let public = defs[di].visibility == Visibility::Public;
+                    let sealed = by_sealed_namespace.get(namespace).filter(|_| public);
+                    by_namespace.get(namespace).copied().unwrap_or(0) + sealed.copied().unwrap_or(0)
+                }
+                Home::Member(part) => by_part.get(part).copied().unwrap_or(0),
             };
             // The definition's own file opens its namespace and holds its part.
             let own = files[defs[di].file].index().units().len();
-            reach[di] += reaching.copied().unwrap_or(0) - own;
+            reach[di] += reaching - own;
         }
     }
 
-    /// The namespaces `f` opens: the global namespace, the module its path names, each it
-    /// declares and those enclosing it, each a `using` or `import` names, and each a
-    /// `global using` anywhere names.
+    /// The namespaces `f` opens: the global namespace where its language declares
+    /// namespaces in source, else the module its path names, each it declares and those
+    /// enclosing it, each a `using` or `import` names, and each a `global using` anywhere
+    /// names.
     fn opened(&self, f: &FileDigest) -> BTreeSet<String> {
         let captures = f.linkage();
-        let mut open = BTreeSet::from([namespace_at(f, &(0..0)), String::new()]);
+        let home = match linkage(f.language()).and_then(|l| l.module_of_path) {
+            Some(module) => module(f.path()),
+            None => String::new(),
+        };
+        let mut open = BTreeSet::from([home]);
         for namespace in captures.declared_namespaces() {
             let mut prefix = String::new();
             for part in namespace.split('.') {
@@ -224,6 +250,27 @@ impl NamespaceIndex {
         open.extend(self.global_usings.iter().cloned());
         open
     }
+}
+
+/// The modules `f` imports sealed, reaching only their public declarations: where its
+/// language reads a module from the path, each it imports without `@testable`, its own
+/// aside.
+fn sealed(f: &FileDigest) -> BTreeSet<String> {
+    let Some(module) = linkage(f.language()).and_then(|l| l.module_of_path) else {
+        return BTreeSet::new();
+    };
+    let imports = f.linkage().imports();
+    let testable: BTreeSet<String> = imports
+        .iter()
+        .filter(|s| s.testable)
+        .map(|s| namespace_name(&s.module_name))
+        .collect();
+    let own = module(f.path());
+    imports
+        .iter()
+        .map(|s| namespace_name(&s.module_name))
+        .filter(|m| *m != own && !testable.contains(m))
+        .collect()
 }
 
 /// The type parts `f` declares, each once.
@@ -250,10 +297,12 @@ impl ByName {
     }
 }
 
-/// A Swift package target's module: the directory under `Sources` or `Tests` holding the file,
-/// `Sources/App/Views/V.swift` in `App`. Empty for a file outside that layout, as an Xcode
-/// project's are, so its files share one module.
+/// A Swift package target's module: the directory under the last `Sources` or `Tests` in the
+/// file's absolute path, so `Sources/App/Views/V.swift` is in `App` however the scan spells
+/// it. Empty for a file outside that layout, as an Xcode project's are, so its files share
+/// one module.
 pub(crate) fn swiftpm_module(path: &Path) -> String {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     let parts: Vec<&str> = path
         .components()
         .filter_map(|c| match c {
@@ -263,11 +312,24 @@ pub(crate) fn swiftpm_module(path: &Path) -> String {
         .collect();
     parts
         .windows(3)
-        .find(|w| w[0] == "Sources" || w[0] == "Tests")
+        .rfind(|w| w[0] == "Sources" || w[0] == "Tests")
         .map_or_else(String::new, |w| w[1].to_owned())
 }
 
 /// A namespace name as written, `A . B`, without the whitespace: `A.B`.
 fn namespace_name(written: &str) -> String {
     written.split_whitespace().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_swift_package_module_is_read_below_the_last_sources_directory() {
+        let module = |p: &str| swiftpm_module(Path::new(p));
+        assert_eq!(module("/home/Sources/proj/Sources/App/A.swift"), "App");
+        assert_eq!(module("/proj/Tests/AppTests/Fixtures/F.swift"), "AppTests");
+        assert_eq!(module("/proj/Example/E.swift"), "");
+    }
 }

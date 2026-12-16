@@ -1,10 +1,14 @@
 ; Swift linkage. Every file of a module sees the others' top-level declarations without an
 ; import; the linkage reads a SwiftPM target's module from its path. @import marks an
-; `import` and @import.from the module it opens. @module marks a type body or extension a
+; `import` and @import.from the module it opens, @import.testable a `@testable` one that
+; opens the module's internal declarations too. @module marks a type body or extension a
 ; namespace so its members are top-level symbols, the granularity a private method's
 ; dead-code check needs, and an extension of a type shares its members' namespace.
 
 (import_declaration (identifier) @import.from) @import
+(import_declaration
+  (modifiers (attribute (user_type (type_identifier) @import.testable)))
+  (#eq? @import.testable "testable"))
 
 [(class_declaration name: (_) @module.name)
  (protocol_declaration name: (_) @module.name)] @module
@@ -33,3 +37,12 @@
     value: (call_expression . (simple_identifier) @_type))
   (#eq? @external_root "package")
   (#eq? @_type "Package"))
+
+; XCTest finds each test case class at run time, a subclass of `XCTestCase` or of a base
+; named for it, and Codable synthesis reads a type's `CodingKeys` by name.
+((class_declaration
+   name: (type_identifier) @external_root
+   (inheritance_specifier inherits_from: (user_type (type_identifier) @_base)))
+  (#match? @_base "TestCase$"))
+((class_declaration name: (type_identifier) @external_root)
+  (#eq? @external_root "CodingKeys"))

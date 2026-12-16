@@ -11,7 +11,7 @@ Alamofire	duplicate	239
 Alamofire	empty_body	57
 Alamofire	empty_catch	12
 Alamofire	fan_out	261
-Alamofire	function_length	237
+Alamofire	function_length	242
 Alamofire	hub	3
 Alamofire	identical_operands	2
 Alamofire	local_count	271

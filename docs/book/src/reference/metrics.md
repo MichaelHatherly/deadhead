@@ -79,8 +79,8 @@ Lines in a definition, from its signature to its last line. Top-level code is no
 
 The signature starts on the line the parameter list opens on, so an annotation, attribute,
 decorator, template header or return type on a line of its own does not count, in any
-language. A definition with no parameter list, such as Ruby's `def f`, counts from its first
-line.
+language. A definition with no parameter list, such as Ruby's `def f` or any Swift
+function, counts from the line its name sits on.
 
 | Kind | Band | Default | Gate floor | Config |
 | --- | --- | --- | --- | --- |
