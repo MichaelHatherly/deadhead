@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   conventions and a linkage. A file reaches a module's members through the local its
   `require` binds, as `m.f()`, so the cross-file rules apply to Lua. A function bound by
   `local f = function` or `M.f = function` is named `f`.
+- deadhead reads Zig (`.zig`), with concept, scopes and imports queries, test-file
+  conventions and a linkage. A file reaches another's `pub` declarations through the name
+  its `@import` binds, as `m.f()`, and `unreferenced` reports an unused declaration
+  without `pub`. A `test` block is a unit named by its description.
 
 ### Changed
 

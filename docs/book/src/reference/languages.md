@@ -5,7 +5,7 @@ than the others. [How to add a language](../how-to/languages.md) covers register
 
 ## Languages
 
-deadhead compiles thirteen tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
+deadhead compiles fourteen tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
 file's extension picks its language, case ignored. A file with any other extension is not
 scanned.
 
@@ -25,6 +25,7 @@ scanned.
 | `rust` | `.rs` | yes | yes | import |
 | `typescript` | `.ts` | yes | yes | import |
 | `typescript` (`tsx` dialect) | `.tsx` | yes | yes | import |
+| `zig` | `.zig` | yes | yes | import |
 
 Each language has three queries under `crates/deadhead-grammars/queries`:
 
@@ -73,6 +74,13 @@ resolves to the corpus file whose path ends in `a/b.lua`, else `a/b/init.lua`, s
 search path is set at run time. A `require` whose result is not bound to a local brings no
 name in.
 
+A Zig file is a struct, and `const m = @import("a/b.zig")` binds it to `m`. The importing file
+sees the file's `pub` declarations under the alias, `m.f`, never a bare `f`.
+`const f = @import("b.zig").f` brings the one declaration in under its own name. A declaration
+without `pub` is private to its file, so `unreferenced` reports an unused one, unless it is
+an `export` the linker hands out or the root's `main`. The path resolves beside the importing
+file. A package name such as `std`, or a module a build script maps, lies outside the corpus.
+
 A JavaScript or TypeScript import of a relative specifier, `./panel`, resolves beside the
 importing file. A bare specifier, `@/components/panel`, resolves through the nearest
 `tsconfig.json` or `jsconfig.json` above the file: its `compilerOptions.paths` patterns
@@ -111,9 +119,9 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@parameter` | a parameter list | all but bash |
 | `@keyword_boundary` | the parameter-list child after which parameters are named at the call | only julia, python, ruby |
 | `@parameter_marker` | a parameter-list child that names no parameter, Python's `/` or C's `(void)` | only c, cpp, python |
-| `@receiver` | a method's receiver written in its parameter list, Python's `self` or Rust's `&self` | only java, python, rust, typescript |
+| `@receiver` | a method's receiver written in its parameter list, Python's `self`, Rust's `&self` or Zig's `self` | only java, python, rust, typescript, zig |
 | `@body` | a callable's body block | all |
-| `@statements` | a node that runs its children in order and is no body, a `switch` arm | all but bash, julia, lua, python, ruby, rust |
+| `@statements` | a node that runs its children in order and is no body, a `switch` arm | all but bash, julia, lua, python, ruby, rust, zig |
 | `@catch` | an exception handler | all but bash, c, go, lua, rust |
 | `@catch_name` | the variable an exception handler binds the caught exception to | all but bash, c, go, lua, ruby, rust |
 | `@comment` | a comment, where directives and fixture markers are read | all |
@@ -122,7 +130,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@name` | an identifier | all |
 | `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, a Rust block's label or attribute, or a handler's lone `nil` (Ruby) or `nothing` (Julia) | all but go, java, javascript, php, typescript |
 | `@return` | a return statement | all but bash |
-| `@finally` | a `finally` clause | all but bash, c, cpp, go, lua, rust |
+| `@finally` | a `finally` clause | all but bash, c, cpp, go, lua, rust, zig |
 | `@call` | a call | all |
 | `@binary_expr` | a binary expression, whose operands `identical_operands` compares | all |
 | `@conditional` | an `if` or `switch`, for `npath` | all |
@@ -136,7 +144,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@loop` | a loop, for `npath` | all |
 | `@switch` | a switch or match, for `npath` | all but julia, lua |
 | `@ternary` | a conditional expression, for `npath` | all but bash, go, lua, rust |
-| `@try` | a try statement, for `npath` | all but bash, c, go, lua, ruby, rust |
+| `@try` | a try statement, for `npath` | all but bash, c, go, lua, ruby, rust, zig |
 | `@case` | a switch case, for `npath` | all but julia, lua |
 | `@def_name` | a callable's own name where the first identifier is not it | all but bash, python, rust |
 | `@name_attribute` | an attribute after a `@def_name` that leaves the name ending its declaration, Lua's `<const>` | only lua |
@@ -201,6 +209,11 @@ module kept in a global or a table field, and a module that returns something ot
 own table resolve nothing. A global function is reachable at run time from any file that
 runs after its own, which a name never shows, so it stays in its file.
 
+Zig resolves a call through the name an `@import` binds, `m.f()`. A call through a value,
+`s.get()`, reaches a method only from code inside the method's own container, and a nested
+path such as `m.S.init()` resolves nothing across files. A struct's methods are no file symbols, so `unreferenced`
+leaves them alone, as it leaves a Rust `impl`'s.
+
 ## Test files
 
 A test couples to the code it exercises, so the placement rules read a test file as a layer
@@ -221,6 +234,7 @@ following each language's convention:
 | Julia | anything under `test/` |
 | Lua | `*_spec.lua`, `*_test.lua`, anything under `spec/`, `test/` or `tests/` |
 | PHP | anything under `tests/` |
+| Zig | `*_test.zig`, `tests.zig`, anything under `test/` or `tests/` |
 | C, C++, Bash | anything under `test/` or `tests/` |
 
 A Storybook story exercises the component beside it as a test does, so a `*.stories.*` file
@@ -248,6 +262,14 @@ tests = ["*-spec-support.*", "test-utils/"]
 - Lua raises with the function `error` and catches with `pcall`, so it has no handler or
   `finally` syntax and the rules reading them never fire. A statement calling `error` ends
   its block, read as a `throw`; a call inside an expression, `x or error(m)`, does not.
+- Zig returns errors as values. A `catch` with a block is a handler, which `empty_catch`
+  reads. The rule skips `catch 0` and `catch |e| return e`, which pick a fallback in an
+  expression. `try` only forwards an error, so `cyclomatic` leaves it uncounted. Zig has
+  no `finally`.
+- The Zig grammar parses an assignment statement, `x = 1;`, as a declaration with no
+  `const` or `var`, so the scopes query declares only a name after the keyword. It leaves a
+  capture, `|x|`, undeclared, since its scope ends with the body after it and no node spans
+  that. The compiler already rejects an unused capture and a shadowing one.
 - A C or C++ parameter declared unused through a project macro, `int b UNUSED` with `UNUSED`
   defined as `__attribute__((unused))`, is still judged by `unused_parameter`. The macro's
   expansion lives in another file, often behind a preprocessor condition, and the grammar

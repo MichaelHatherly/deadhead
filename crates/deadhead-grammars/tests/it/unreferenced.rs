@@ -615,6 +615,19 @@ fn unreferenced_reads_a_module_level_lua_local_as_a_definition() {
     );
 }
 
+// A Zig declaration without `pub` is private to its file, so an unused one is dead, a
+// function or a value. An `export` declaration is handed to the linker and `main` to the
+// runtime, and a struct's methods are reached through values deadhead does not type.
+#[test]
+fn unreferenced_reads_a_private_zig_declaration_as_a_definition() {
+    let src = "const std = @import(\"std\");\nconst dead_value = 1;\nconst used = 2;\n\
+               fn dead_fn() void {}\nfn helper() i32 { return used; }\n\
+               pub fn open() i32 { return helper(); }\nexport fn c_entry() void {}\n\
+               fn main() void {}\nconst S = struct {\n    fn get(self: S) void { _ = self; }\n};\n\
+               pub const T = S;\n";
+    assert_unreferenced("zig", "a.zig", src, &["dead_fn", "dead_value", "std"]);
+}
+
 // A `repeat` body's locals reach its `until` condition, so the condition reads the body's
 // `count` and leaves the module-level one unused.
 #[test]

@@ -498,6 +498,122 @@ fn lua_operators_where_equal_operands_are_ordinary() {
     );
 }
 
+// A Zig `catch` with a block is a handler; one with a value or a jump handles the error
+// in that expression, which is no empty handler.
+#[test]
+fn a_zig_catch_block_is_a_handler() {
+    check_in(
+        empty_catches,
+        "zig",
+        &[
+            ("fn f() void {\n    g() catch {};\n}\n", 1),
+            (
+                "fn f() void {\n    g() catch |e| {\n        log(e);\n    };\n}\n",
+                0,
+            ),
+            (
+                "fn f() void {\n    g() catch {\n        // Best effort.\n    };\n}\n",
+                0,
+            ),
+            ("fn f() i32 {\n    return g() catch 0;\n}\n", 0),
+            ("fn f() !void {\n    g() catch |e| return e;\n}\n", 0),
+        ],
+    );
+}
+
+// `unreachable` and `@panic` never return, as `return` and a labelled `break` leave.
+#[test]
+fn a_zig_jump_statement_ends_its_block() {
+    check_in(
+        unreachable_statements,
+        "zig",
+        &[
+            ("fn f() void {\n    return;\n    g();\n}\n", 1),
+            ("fn f() void {\n    unreachable;\n    g();\n}\n", 1),
+            ("fn f() void {\n    @panic(\"no\");\n    g();\n}\n", 1),
+            ("fn f() void {\n    @setCold(true);\n    g();\n}\n", 0),
+            (
+                "fn f() i32 {\n    return blk: {\n        break :blk 1;\n        g();\n    };\n}\n",
+                1,
+            ),
+        ],
+    );
+}
+
+// Zig writes a method's receiver first, by the name `self` or as the container's own type;
+// a call through a value binds it.
+#[test]
+fn unused_parameters_skip_a_zig_receiver() {
+    check_in(
+        unused_parameters,
+        "zig",
+        &[
+            (
+                "const S = struct {\n    fn f(self: S, a: i32) i32 {\n        return a;\n    }\n};\n",
+                0,
+            ),
+            (
+                "const S = struct {\n    fn f(s: *const Self) i32 {\n        return 1;\n    }\n};\n",
+                0,
+            ),
+            ("fn f(a: i32, b: i32) i32 {\n    return a;\n}\n", 1),
+            // A comptime type parameter is used where it types another parameter or a field.
+            ("fn f(U: type, u: U) U {\n    return u;\n}\n", 0),
+            (
+                "fn List(comptime T: type) type {\n    return struct {\n        items: T,\n    };\n}\n",
+                0,
+            ),
+        ],
+    );
+}
+
+// The grammar parses an assignment statement as a declaration without `const` or `var`,
+// so only a name after the keyword is declared, and the assignment reads the local.
+#[test]
+fn zig_locals_bind_only_after_const_or_var() {
+    check_in(
+        unused_locals,
+        "zig",
+        &[
+            ("fn f() i32 {\n    const x = 1;\n    return 2;\n}\n", 1),
+            (
+                "fn f() i32 {\n    var x: i32 = 1;\n    x = 2;\n    return x;\n}\n",
+                0,
+            ),
+            (
+                "fn f(o: ?i32) i32 {\n    if (o) |v| return v;\n    return 0;\n}\n",
+                0,
+            ),
+            (
+                "fn f() i32 {\n    const a, const b = pair();\n    return a;\n}\n",
+                1,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn zig_duplicate_branches() {
+    check_in(
+        duplicate_branches,
+        "zig",
+        &[
+            (
+                "fn f(c: bool) i32 {\n    if (c) {\n        return 1;\n    } else {\n        return 1;\n    }\n}\n",
+                1,
+            ),
+            (
+                "fn f(c: bool) i32 {\n    if (c) {\n        return 1;\n    } else {\n        return 2;\n    }\n}\n",
+                0,
+            ), // Only two arms are blocks; the others differ.
+            (
+                "fn f(e: E) void {\n    switch (e) {\n        .a => {},\n        .b => {},\n        .c => log(e),\n    }\n}\n",
+                0,
+            ),
+        ],
+    );
+}
+
 // Bash writes a comparison as a binary expression in a test command.
 #[test]
 fn bash_compares_in_a_test_command() {
@@ -1234,6 +1350,25 @@ fn broad_catches_across_languages() {
             (
                 "javascript",
                 "function f() { try { g(); } catch (e) { } }",
+                0,
+            ),
+        ],
+    );
+}
+
+// A capture's name is out of scope in its `else`, which may declare the name afresh.
+#[test]
+fn a_zig_capture_reaches_no_else() {
+    check_in(
+        shadowed_variables,
+        "zig",
+        &[
+            (
+                "fn f(o: ?u8) u8 {\n    if (o) |v| {\n        return v;\n    } else {\n        const v = 1;\n        return v;\n    }\n}\n",
+                0,
+            ),
+            (
+                "fn f(s: []const u8) []const u8 {\n    if (cut(s, \"a\")) |rest| {\n        return rest;\n    } else if (cut(s, \"b\")) |rest| {\n        return rest;\n    }\n    return s;\n}\n",
                 0,
             ),
         ],

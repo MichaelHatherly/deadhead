@@ -91,26 +91,19 @@ explains why it cannot load one from disk.
 
 ## Add a language to deadhead
 
-A language with no shipped grammar goes into the repository. The steps below use Zig.
+A language with no shipped grammar goes into the repository. The steps below use Elixir.
 
 1. Add the grammar crate. Name it under `[workspace.dependencies]` in the root `Cargo.toml`,
-   and add `tree-sitter-zig.workspace = true` to `crates/deadhead-grammars/Cargo.toml`.
-2. Write the queries in `crates/deadhead-grammars/queries/`: `zig.scm` for the concepts,
-   `zig.scopes.scm` for bindings, and `zig.imports.scm` for linkage.
+   and add `tree-sitter-elixir.workspace = true` to `crates/deadhead-grammars/Cargo.toml`.
+2. Write the queries in `crates/deadhead-grammars/queries/`: `elixir.scm` for the concepts,
+   `elixir.scopes.scm` for bindings, and `elixir.imports.scm` for linkage.
 3. Add a profile to `builtin_profiles` in `crates/deadhead-grammars/src/lib.rs`:
 
    ```rust
-   LanguageProfile::new(
-       "zig",
-       &["zig"],
-       tree_sitter_zig::LANGUAGE.into(),
-       include_str!("../queries/zig.scm"),
-   )
-   .with_line_comment("//")
-   .with_block_comment("/*", "*/")
-   .with_scopes(include_str!("../queries/zig.scopes.scm"))
-   .with_imports(include_str!("../queries/zig.imports.scm")),
+   bundled!("elixir", &["ex", "exs"], tree_sitter_elixir::LANGUAGE).with_line_comment("#"),
    ```
+
+   `bundled!` reads the three queries named after the language.
 
    `with_line_comment` names a token that opens a line comment. Call it once per token, as
    PHP does for `//` and `#`; a suggested `deadhead-ignore` directive is written in the first. `with_block_comment` names the pair around a block
@@ -120,16 +113,18 @@ A language with no shipped grammar goes into the repository. The steps below use
    the walk reads past as it does a `#!` line.
 
 4. Add a linkage to `LINKAGES` in `crates/deadhead-core/src/linkage.rs`. Pick the model that
-   matches how a Zig file sees another's names, and write its resolver, its export and
+   matches how an Elixir file sees another's names, and write its resolver, its export and
    visibility rules as functions beside the others. The imports query tags what they read,
    with the captures the other `*.imports.scm` files use.
-5. Add Zig's test-path conventions to `TEST_PATHS` in `crates/deadhead-core/src/test_paths.rs`,
-   so placement never proposes moving a Zig test into the code it exercises.
-6. Add a fixture corpus in `crates/deadhead-grammars/tests/fixtures/corpus/zig/`. Plant one
+5. Add Elixir's test-path conventions to `TEST_PATHS` in `crates/deadhead-core/src/test_paths.rs`,
+   so placement never proposes moving an Elixir test into the code it exercises.
+6. Add a fixture corpus in `crates/deadhead-grammars/tests/fixtures/corpus/elixir/`. Plant one
    instance of each smell the language can have, and mark it with a `deadhead-expect:
    <metric>` comment on its line or the line above, or `deadhead-expect-file: <metric>` for a
-   finding about the whole file. Add clean code beside it, which must report nothing.
-7. Add `zig` to `LANGUAGES` in `crates/deadhead-grammars/tests/it/registry.rs`, and update the
+   finding about the whole file. Add clean code beside it, which must report nothing. A
+   language with an error handler also gets a `swallowed_handler` pattern in
+   `crates/deadhead-grammars/tests/fixtures/patterns/`, which the corpus test loads.
+7. Add `elixir` to `LANGUAGES` in `crates/deadhead-grammars/tests/it/registry.rs`, and update the
    tables in `docs/book/src/reference/languages.md`, the test-file table included.
 
 Then run the suite:

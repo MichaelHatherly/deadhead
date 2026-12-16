@@ -54,6 +54,7 @@ tree-sitter-python = "0.25.0"
 tree-sitter-ruby = "0.23.1"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
+tree-sitter-zig = "1.1.2"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

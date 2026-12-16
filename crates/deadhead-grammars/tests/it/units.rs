@@ -148,6 +148,30 @@ fn a_lua_unit_takes_its_last_name_component_or_its_binder() {
     ]);
 }
 
+// A Zig test is a unit, named by its string or by the declaration it names.
+#[test]
+fn a_zig_unit_takes_its_name_and_a_test_its_description() {
+    assert_names(&[
+        ("zig", "fn f(x: i32) void { _ = x; }\n", "f"),
+        ("zig", "pub fn f(x: i32) void { _ = x; }\n", "f"),
+        (
+            "zig",
+            "const S = struct {\n    fn f(self: S) void { _ = self; }\n};\n",
+            "f",
+        ),
+        (
+            "zig",
+            "test \"adds two\" {\n    try std.testing.expect(true);\n}\n",
+            "adds two",
+        ),
+        (
+            "zig",
+            "test add {\n    try std.testing.expect(true);\n}\n",
+            "add",
+        ),
+    ]);
+}
+
 #[test]
 fn an_anonymous_callback_takes_no_name_from_its_body() {
     assert_names(&[
