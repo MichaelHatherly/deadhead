@@ -159,32 +159,31 @@ impl<'a, G: GrammarSource + Send + Sync> Engine<'a, G> {
     /// One of the scan's graphs over the files as they stand, overlays included, as
     /// [`deadhead_core::mermaid`] draws it over `roots`, or over the request's roots when
     /// `None`. A root names a directory or file under the request's roots, spelled as the
-    /// scan collects paths. Files whose bytes and key are unchanged since the last update
-    /// are not read again; nothing drawn is kept.
+    /// scan collects paths. The files drawn are those the request's scan reads under `roots`,
+    /// so the request's ignore patterns and `.gitattributes` apply as they do to an update.
+    /// Files whose bytes and key are unchanged since the last update are not read again;
+    /// nothing drawn is kept.
     pub fn mermaid(
         &self,
         diagram: &Diagram,
         roots: Option<&[PathBuf]>,
     ) -> Result<String, AnalyzeError> {
-        let request = match roots {
-            Some(roots) => AnalyzeRequest {
-                roots: roots.to_vec(),
-                ..self.request.clone()
-            },
-            None => self.request.clone(),
-        };
+        let scopes = roots.unwrap_or(&self.request.roots);
         let draw = || {
-            let scan = prepare_scan(&request, &self.grammars, &mut self.queries.clone())?;
+            let mut scan = prepare_scan(&self.request, &self.grammars, &mut self.queries.clone())?;
+            if let Some(roots) = roots {
+                scan.retain_under(roots);
+            }
             let files = self.refreshed(&scan, &self.reusable(&scan), &[])?;
             let request = GraphRequest {
-                scan: request.clone(),
+                scan: self.request.clone(),
                 kind: diagram.kind.clone(),
                 granularity: diagram.granularity,
                 focus: diagram.focus,
                 context: diagram.context,
             };
             let files = files.into_iter().map(|(f, _)| f).collect();
-            mermaid_digests(&request, &self.grammars, scan, files)
+            mermaid_digests(&request, &self.grammars, scan, files, scopes)
         };
         match &self.pool {
             Some(pool) => pool.install(draw),

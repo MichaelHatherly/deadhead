@@ -19,7 +19,7 @@ use crate::analyze::{
 use crate::clones::{cluster_duplicates, cluster_near_duplicates, unit_digest};
 use crate::config::Overrides;
 use crate::corpus_cx::{CorpusCx, CorpusPass};
-use crate::diff::BaseCorpus;
+use crate::diff::{BaseCorpus, RepositoryError};
 use crate::digest::FileDigest;
 use crate::file_graph::{FileEdge, build_file_graph};
 use crate::graph_edges::binding_reference_edges;
@@ -159,40 +159,45 @@ fn render(
         base: None,
         ..request.scan.clone()
     };
-    draw(request, &scan, &digest_corpus(&scan, grammars)?, grammars)
+    let head = digest_corpus(&scan, grammars)?;
+    draw(request, &scan, &scan.roots, &head, grammars)
 }
 
 /// [`mermaid`] over `files`, one digest per file of `scan` in its order, as a warm caller
-/// holds them, rather than digesting the corpus afresh. Runs on the current rayon pool.
+/// holds them, rather than digesting the corpus afresh. `scopes` are the paths drawn, each at
+/// or under one of the request's roots, and `scan` holds only the files under them. Runs on
+/// the current rayon pool.
 pub fn mermaid_digests(
     request: &GraphRequest<'_>,
     grammars: &impl GrammarSource,
     scan: PreparedScan,
     files: Vec<FileDigest>,
+    scopes: &[PathBuf],
 ) -> Result<String, AnalyzeError> {
     assert_eq!(files.len(), scan.len(), "one digest per file of the scan");
     let request_scan = AnalyzeRequest {
         base: None,
         ..request.scan.clone()
     };
-    draw(request, &request_scan, &Digested { scan, files }, grammars)
+    let head = Digested { scan, files };
+    draw(request, &request_scan, scopes, &head, grammars)
 }
 
 fn draw(
     request: &GraphRequest<'_>,
     scan: &AnalyzeRequest<'_>,
+    scopes: &[PathBuf],
     head: &Digested,
     grammars: &impl GrammarSource,
 ) -> Result<String, AnalyzeError> {
-    let cx =
-        CorpusCx::new(&head.files, &head.scan.config, &head.scan.rules).with_roots(&scan.roots);
+    let cx = CorpusCx::new(&head.files, &head.scan.config, &head.scan.rules).with_roots(scopes);
     let (granularity, focus, context) = (request.granularity, request.focus, request.context);
     Ok(match &request.kind {
         GraphKind::Coupling => mermaid_coupling(&cx, granularity, focus, context),
         GraphKind::Reachability => mermaid_reachability(&cx, granularity, focus, context),
         GraphKind::Clones => mermaid_clones(&cx, granularity),
         GraphKind::Change { base } => {
-            change_base(scan, head, base, grammars)?.draw(granularity, &head.files)
+            change_base(scan, scopes, head, base, grammars)?.draw(granularity, &head.files)
         }
     })
 }
@@ -1062,22 +1067,23 @@ impl ChangeBase<'_> {
     }
 }
 
-/// The change view's base side over the scan's roots at `base`. The base revision is read
-/// with the head's resolved config and pattern directories, so the two sides differ only
-/// in their source.
+/// The change view's base side over `scopes` at `base`. The base revision is read with the
+/// head's resolved config and pattern directories, and walked from the scan's roots, so the
+/// two sides differ only in their source.
 fn change_base<'r>(
     scan: &AnalyzeRequest<'r>,
+    scopes: &[PathBuf],
     head: &Digested,
     base: &str,
     grammars: &impl GrammarSource,
 ) -> Result<ChangeBase<'r>, AnalyzeError> {
     let repo = scan.repository.ok_or(AnalyzeError::NoRepository("base"))?;
-    let checkout = repo.base_corpus(base, &scan.roots, "base")?;
+    let checkout = repo.base_corpus(base, scopes, "base")?;
     let prior = if checkout.paths().is_empty() {
         None
     } else {
         let at_base = AnalyzeRequest {
-            roots: checkout.paths().to_vec(),
+            roots: base_roots(&checkout, &scan.roots, repo.toplevel())?,
             config: ConfigChoice::Given(head.scan.config.clone()),
             overrides: Overrides::default(),
             pattern_dirs: Some(resolve_pattern_dirs(scan, &head.scan.config)),
@@ -1092,6 +1098,37 @@ fn change_base<'r>(
         checkout,
         prior,
     })
+}
+
+/// The roots to walk `checkout` from: each of `walked`, the roots the head's scan walked, at
+/// its place in the checkout when it holds one of the checkout's paths, and each checkout
+/// path none holds. The checkout holds only the scoped paths, so a walk from the scan roots
+/// reads them under the ignore patterns and `.gitattributes` the head's walk read.
+fn base_roots(
+    checkout: &BaseCorpus,
+    walked: &[PathBuf],
+    toplevel: &Path,
+) -> Result<Vec<PathBuf>, AnalyzeError> {
+    let mut placed = Vec::new();
+    for root in walked {
+        let real = dunce::canonicalize(root).map_err(RepositoryError::from)?;
+        placed.extend(checkout.place(&real, toplevel));
+    }
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for path in checkout.paths() {
+        let holding: Vec<&PathBuf> = placed.iter().filter(|r| path.starts_with(r)).collect();
+        let holding = if holding.is_empty() {
+            vec![path]
+        } else {
+            holding
+        };
+        for root in holding {
+            if !roots.contains(root) {
+                roots.push(root.clone());
+            }
+        }
+    }
+    Ok(roots)
 }
 
 /// The file-level change view of `head` against `prior`, the base corpus's files, each

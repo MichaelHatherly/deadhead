@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The MCP server's `graph` draws only the files the root's scan reads under a named path, so
+  a file the root's `ignore` patterns or `.gitattributes` leave out of `check` is no longer
+  drawn. The `change` graph reads the base revision the same way, so such a file is not drawn
+  as deleted.
+
 ## [0.4.0] - 2026-12-16
 
 ### Added

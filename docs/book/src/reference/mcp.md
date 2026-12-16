@@ -206,8 +206,11 @@ graph`](cli.md#deadhead-graph)'s defaults.
 
 A path the root's scan reads no file under is not drawn, so `graph` and `check` agree on
 what the scan covers: a second text block holds the same note `check` gives for it. When no
-named path was read, that note is the whole answer and nothing is drawn. `deadhead graph`
-on the command line reads a path it is given whatever the walk from the root would do.
+named path was read, that note is the whole answer and nothing is drawn. Under a path it
+reads, `graph` draws the files `check` reads there: the root's `ignore` patterns and
+`.gitattributes` apply, and the `change` graph reads the base revision the same way.
+`deadhead graph` on the command line reads a path it is given whatever the walk from the root
+would do.
 
 ## Why no structured content
 

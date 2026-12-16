@@ -1682,9 +1682,11 @@ holds. A directory the walk enters but whose every source file an `ignore` file 
 names the patterns, not the languages, since a language does claim those files. `check` adds the note to its answer, and `graph` leaves the path out of the diagram
 and gives the same note in a second text block, or as its whole answer when it read none of
 the paths. The command line is unchanged: `deadhead check` and `deadhead graph` read a path named
-to them whatever the walk from the root would do. `graph` still walks each named path that
-the scan did read as a root, so a pattern or `.gitattributes` line written relative to the
-root that matches a deeper path is not applied there.
+to them whatever the walk from the root would do. `graph` draws the files the root's scan
+read under each named path, so the root's `ignore` patterns and `.gitattributes` leave out
+what they leave out of `check`. The change view walks the base revision from the root too,
+with the `.gitattributes` above the named paths written into its checkout, so a file left out
+at both revisions is not drawn as deleted.
 
 ## A corpus pass withholds a tied or crowded rank
 

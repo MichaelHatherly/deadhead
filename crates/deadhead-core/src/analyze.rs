@@ -354,6 +354,16 @@ impl PreparedScan {
         self.entries.is_empty()
     }
 
+    /// Keeps only the files at or under one of `scopes`, so a scan prepared over the request's
+    /// roots reads part of its corpus with the roots' ignore patterns and attributes.
+    pub fn retain_under(&mut self, scopes: &[PathBuf]) {
+        let under = |path: &Path| scopes.iter().any(|s| path.starts_with(s));
+        self.entries.retain(|(path, _)| under(path));
+        self.paths.retain(|path| under(path));
+        self.skipped.retain(|path| under(path));
+        self.skipped_files.retain(|file| under(&file.path));
+    }
+
     /// The path of the `file`th file to digest, as the scan collected it.
     pub fn path(&self, file: usize) -> &Path {
         &self.entries[file].0

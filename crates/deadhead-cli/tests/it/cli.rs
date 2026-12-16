@@ -726,6 +726,22 @@ fn graph_change_draws_the_edges_an_edit_moved() {
     assert!(out.contains("a_jl ==>|new: shared| b_jl"), "{out}");
 }
 
+// Each root matches the ignore patterns relative to itself, so with nested roots `src` leaves
+// out `b/x.jl` while `src/b` reads it. The base must walk both roots, as the head does.
+#[test]
+fn graph_change_walks_the_base_from_every_nested_root() {
+    let cli = Cli::new();
+    let (_guard, root, src) = gitrepo();
+    fs::create_dir(src.join("b")).unwrap();
+    fs::write(root.join(".deadhead.toml"), "ignore = [\"b/x.jl\"]\n").unwrap();
+    fs::write(src.join("m.jl"), "include(\"y.jl\")\ninclude(\"b/x.jl\")\n").unwrap();
+    fs::write(src.join("y.jl"), "export y\ny() = x()\n").unwrap();
+    fs::write(src.join("b/x.jl"), "export x\nx() = 1\n").unwrap();
+    commit_all(&root, "base");
+    let out = cli.stdout(&["graph", "change", "--base=HEAD", s(&src), s(&src.join("b"))]);
+    assert_eq!(out, "flowchart LR\n");
+}
+
 // --- Scripted rules -----------------------------------------------------------------------
 
 /// A scalar counting each unit's decision points, and a flag firing at every comment that
