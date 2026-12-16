@@ -19,7 +19,22 @@ local deliberately_unused, own_parameter = flags.deliberately_unused, flags.own_
 
 local M = { layout = 3 }
 
--- Whether the parameter list around `p` has an ERROR child.
+-- Whether a parameter list or callable lies between `n` and the `list` holding it. A list of
+-- `list`'s kind counts untagged too, as a C++ lambda's does.
+local function nested_in(t, n, list)
+  local kind = t:kind(list)
+  local at = t:parent(n)
+  while at ~= list do
+    if t:is(at, "parameter") or t:kind(at) == kind or t:is_function(at) then
+      return true
+    end
+    at = t:parent(at)
+  end
+  return false
+end
+
+-- Whether the parameter list around `p` holds an ERROR node of its own, outside any nested
+-- parameter list or callable.
 local function in_broken_list(t, p)
   local at = t:parent(p)
   while at ~= nil and not t:is(at, "parameter") do
@@ -28,8 +43,8 @@ local function in_broken_list(t, p)
   if at == nil then
     return false
   end
-  for c in t:children(at) do
-    if t:kind(c) == "ERROR" then
+  for c in t:descendants(at) do
+    if t:kind(c) == "ERROR" and not nested_in(t, c, at) then
       return true
     end
   end

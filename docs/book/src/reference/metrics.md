@@ -363,9 +363,12 @@ location carries the column the name starts at.
 
 A parameter list holding a parse error is not judged. A project macro standing in for a
 qualifier, C's `xxh_u64 *XXH_RESTRICT acc`, parses with the macro as the parameter's name
-and the real name in an `ERROR` node, so every name the list yields is suspect. The report
-lists each such list after the findings, in the text output's closing notes and in the
-JSON's `unjudged_parameters`, so the count stays visible.
+and the real name in an `ERROR` node, so every name the list yields is suspect. A macro
+after the name, `T const& lhs ATTR`, does the same with the `ERROR` node inside the
+parameter. An `ERROR` node inside a nested parameter list, such as a function pointer's or
+a default lambda's, leaves the outer list judged. The report lists each such list after the
+findings, in the text output's closing notes and in the JSON's `unjudged_parameters`, so the
+count stays visible.
 
 deadhead runs this rule from Lua it bundles: [`crates/deadhead-lua/lua/flags/unused_parameter.lua`](https://github.com/MichaelHatherly/deadhead/blob/main/crates/deadhead-lua/lua/flags/unused_parameter.lua).
 

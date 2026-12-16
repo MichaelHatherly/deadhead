@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a file the root's `ignore` patterns or `.gitattributes` leave out of `check` is no longer
   drawn. The `change` graph reads the base revision the same way, so such a file is not drawn
   as deleted.
+- `unused_parameter` leaves a C or C++ parameter list unjudged, and lists it, when a parse
+  error sits inside one of its parameters. A macro after a parameter's name, Catch2's
+  `T const& lhs CATCH_ATTR_LIFETIMEBOUND`, parses as the name and pushes the real one into
+  that error, so the macro was reported as an unused parameter.
 - `duplicate_branches` no longer compares the arms of a Rust `match` or of a Bash, Go,
   Java, JavaScript, PHP or TypeScript `switch`. Their arms hold an expression or
   statements, a block only sometimes, so two empty block arms beside a different arm

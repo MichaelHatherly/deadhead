@@ -1473,6 +1473,12 @@ silent. On xxHash `unused_parameter` fell from 97 to 2 and 45 lists are listed. 
 macro names went, and so did two genuinely unused siblings in broken lists, the cost of not
 trusting a list the parser could not read. No count in the snapshot moved.
 
+A macro after the name leaves the `ERROR` node inside the parameter, not beside it in the
+list: Catch2's `MatcherBase<T> const& lhs CATCH_ATTR_LIFETIMEBOUND` parses with the macro as
+the reference's name and `lhs` in an `ERROR` node under the declarator. The port reads an
+`ERROR` node anywhere in the list. Catch2's `unused_parameter` fell from 28 to 2, every
+dropped finding the macro's name, and its unjudged lists rose from 4 to 54.
+
 ## A call that never returns ends its block
 
 Dendro.jl's `unreachable_after_jump` reads the jump statements alone, so `panic("x"); g()`

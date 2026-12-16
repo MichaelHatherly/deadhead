@@ -245,14 +245,26 @@ pub(crate) const UNUSED_PARAMETER: &str = "unused_parameter";
 /// Whether `unit` has a body and a parameter list holding a parse error, which
 /// `unused_parameter` leaves unjudged: a macro standing in for a qualifier, C's
 /// `int *RESTRICT p`, parses as the parameter's name and pushes the real one into an
-/// `ERROR` node.
+/// `ERROR` node. A macro after the name, `int x ATTR`, leaves that node inside the parameter.
+/// An `ERROR` node inside a nested parameter list or callable belongs to that one.
 pub(crate) fn unjudged_parameter_list(view: &FileView<'_>, unit: &Unit) -> bool {
     view.function_body(unit.node()).is_some()
         && signature_list(view, unit).is_some_and(|list| {
             view.flat
-                .children(list)
-                .any(|c| view.flat.kind_name(c) == "ERROR")
+                .descendants(list)
+                .any(|c| view.flat.kind_name(c) == "ERROR" && !nested_in(view, c, list))
         })
+}
+
+/// Whether a parameter list or callable lies between `n` and the `list` holding it. A list
+/// of `list`'s kind counts untagged too, as a C++ lambda's does.
+fn nested_in(view: &FileView<'_>, n: NodeId, list: NodeId) -> bool {
+    let params = &view.index[ConceptName::Parameter];
+    let kind = view.flat.kind(list);
+    view.flat
+        .ancestors(n)
+        .take_while(|&a| a != list)
+        .any(|a| params.contains(a) || view.flat.kind(a) == kind || view.index.is_function(a))
 }
 
 /// The `@parameter_name` captures in a parameter-list child's subtree, leaving out those
