@@ -52,6 +52,11 @@ fn each_language_names_its_own_test_paths() {
     assert!(test("csharp", "src/Acme.Tests/ParserTest.cs"));
     assert!(!test("csharp", "src/Acme/Parser.cs"));
     assert!(!test("csharp", "src/Acme/Contest.cs"));
+    assert!(test("swift", "Tests/AcmeTests/ParserTests.swift"));
+    assert!(test("swift", "Tests/AcmeTests/Fixtures/Sample.swift"));
+    assert!(test("swift", "AcmeTests/ParserTest.swift"));
+    assert!(!test("swift", "Sources/Acme/Parser.swift"));
+    assert!(!test("swift", "Sources/Acme/Contest.swift"));
     assert!(test("php", "tests/Monolog/LoggerTest.php"));
     assert!(test("c", "test/test-fs.c"));
     assert!(test("cpp", "tests/SelfTest/a.cpp"));

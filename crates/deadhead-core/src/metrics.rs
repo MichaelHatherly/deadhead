@@ -34,10 +34,17 @@ pub fn severity(value: usize, (warn, high): (usize, usize)) -> Band {
 /// Lines in a definition, from the line its parameter list opens on to its last line, so
 /// decoration before the signature (an annotation, attribute or return type on a line of
 /// its own) never counts, whether the grammar puts it inside the definition or outside. A
-/// definition with no parameter list counts from its first line.
+/// definition with no parameter list counts from the line its `@def_name` sits on, else
+/// from its first line.
 pub fn function_length(view: &FileView<'_>, unit: &Unit) -> usize {
-    let first = signature_list(view, unit)
-        .map_or(unit.firstline(), |list| view.flat.start_point(list).row + 1);
+    let line = |n: NodeId| view.flat.start_point(n).row + 1;
+    let first = match signature_list(view, unit) {
+        Some(list) => line(list),
+        None => view
+            .index
+            .def_name_held_by(unit.node())
+            .map_or(unit.firstline(), line),
+    };
     unit.lastline() - first.max(unit.firstline()) + 1
 }
 
@@ -166,7 +173,8 @@ pub fn boolean_complexity(view: &FileView<'_>, unit: &Unit) -> usize {
 }
 
 /// Number of positional parameters in a callable's signature: the named children of the
-/// first `@parameter` node in pre-order, up to the first `@keyword_boundary` (Julia's `;`,
+/// first `@parameter` node in pre-order, or the callable's own `@bare_parameter`s where it
+/// holds them with no list around them, up to the first `@keyword_boundary` (Julia's `;`,
 /// Python's `*args`, `**kwargs` or bare `*`), comments, `@parameter_marker`s and a method's
 /// `@receiver` skipped. A child counts each
 /// `@parameter_name` it declares, and one when it declares none, so Go's `a, b int` is two
@@ -176,7 +184,7 @@ pub fn boolean_complexity(view: &FileView<'_>, unit: &Unit) -> usize {
 /// has no signature, and reading one there would count a call's arguments.
 pub fn parameter_count(view: &FileView<'_>, unit: &Unit) -> usize {
     let Some(container) = signature_list(view, unit) else {
-        return 0;
+        return bare_parameter_count(view, unit);
     };
     if view.index[ConceptName::ParameterName].contains(container) {
         return 1;
@@ -191,6 +199,25 @@ pub fn parameter_count(view: &FileView<'_>, unit: &Unit) -> usize {
         .children(container)
         .take_while(|&c| !opens_keyword_region(view, c))
         .filter(|&c| view.flat.is_named(c) && !skipped.iter().any(|s| s.contains(c)))
+        .map(|c| declared_names(view, c).max(1))
+        .sum()
+}
+
+/// Number of `@bare_parameter`s a callable unit holds directly ahead of its body, each
+/// counting the `@parameter_name`s it declares and one when it declares none. Zero for a
+/// unit that is no callable.
+fn bare_parameter_count(view: &FileView<'_>, unit: &Unit) -> usize {
+    let node = unit.node();
+    if !view.index.is_function(node) {
+        return 0;
+    }
+    let bare = &view.index[ConceptName::BareParameter];
+    let end = view
+        .function_body(node)
+        .map_or(view.flat.subtree_end(node), NodeId::get);
+    view.flat
+        .children(node)
+        .filter(|&c| c.get() < end && bare.contains(c))
         .map(|c| declared_names(view, c).max(1))
         .sum()
 }

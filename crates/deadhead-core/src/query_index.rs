@@ -76,6 +76,9 @@ concept_names! {
     Nesting => "nesting",
     ShortCircuit => "short_circuit",
     Parameter => "parameter",
+    // A parameter its callable holds directly, with no list around it, as Swift's are: the
+    // callable's own such parameters are its list.
+    BareParameter => "bare_parameter",
     // A parameter-list child opening the keyword-argument region, or the marker an
     // annotated splat wraps as its first named child: Julia's `;`, Python's `*args`,
     // `**kwargs` and bare `*`. Parameters past it are named at the call site.

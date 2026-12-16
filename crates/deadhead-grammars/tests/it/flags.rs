@@ -1372,6 +1372,7 @@ fn broad_catches_across_languages() {
                 "class C { void F() { try { G(); } catch (IOException) { } } }",
                 0,
             ),
+            ("swift", "func f() { do { try g() } catch { } }", 0),
             (
                 "ruby",
                 "begin\n  f\nrescue Exception => e\n  log(e)\nend\n",
@@ -2107,6 +2108,189 @@ fn a_csharp_empty_parameterless_constructor_is_no_empty_body() {
             ("class K { private K() { } }\n", 0),
             ("class K { public K(int n) { } }\n", 1),
             ("class K { public void F() { } }\n", 1),
+        ],
+    );
+}
+
+// `if let`, `guard let`, a `for` item, a tuple's elements and a case pattern's variables
+// each bind a local. A case pattern's enum case name, `.s` in `case let .s(l)`, binds none.
+#[test]
+fn swift_unused_locals() {
+    check_in(
+        unused_locals,
+        "swift",
+        &[
+            ("func f() { let x = 1 }\n", 1),
+            ("func f() -> Int { let a = 1; let b = 2; return a }\n", 1),
+            (
+                "func f(_ o: Int?) -> Int { if let n = o { return n }; return 0 }\n",
+                0,
+            ),
+            (
+                "func f(_ o: Int?) -> Int { guard let n = o else { return 0 }; return n }\n",
+                0,
+            ),
+            ("func f(_ xs: [Int]) { for x in xs { } }\n", 1),
+            ("func f() -> Int { let (a, b) = (1, 2); return a }\n", 1),
+            (
+                "func f(_ r: R) -> Int { switch r { case .b(let x): return x; default: return 0 } }\n",
+                0,
+            ),
+            (
+                "func f(_ r: R) -> Int { switch r { case .b(let x): return 0; default: return 1 } }\n",
+                1,
+            ),
+            (
+                "func f(_ a: M, _ b: M) -> Bool { switch (a, b) { case let (.s(l), .s(r)): return l == r; default: return false } }\n",
+                0,
+            ),
+            (
+                "func f(_ r: R) -> Int { switch r { case let .c(y, z): return y; default: return 0 } }\n",
+                1,
+            ),
+            (
+                "func f(_ r: R) -> Int { switch r { case .a(.b(let x)): return 0; default: return 1 } }\n",
+                1,
+            ),
+        ],
+    );
+}
+
+// A variadic parameter is a parameter like any other; a requirement keeps its parameters.
+#[test]
+fn swift_unused_parameters() {
+    check_in(
+        unused_parameters,
+        "swift",
+        &[
+            ("func f(_ a: Int, _ b: Int) -> Int { a }\n", 1),
+            ("func f(_ a: Int) -> Int { a }\n", 0),
+            ("func f(items: Int...) -> Int { 0 }\n", 1),
+            ("protocol P { func f(_ a: Int) }\n", 0),
+            ("func f(_ cb: (Int) -> Void) { cb(1) }\n", 0),
+        ],
+    );
+}
+
+#[test]
+fn a_swift_catch_without_code_is_empty() {
+    check_in(
+        empty_catches,
+        "swift",
+        &[
+            ("func f() { do { try g() } catch { } }\n", 1),
+            ("func f() { do { try g() } catch let e { log(e) } }\n", 0),
+            (
+                "func f() { do { try g() } catch {\n // Best effort.\n } }\n",
+                0,
+            ),
+        ],
+    );
+}
+
+// `#if` and `#else` sit among the statements they guard, so a jump in one branch leaves the
+// other reachable. `fatalError` never returns.
+#[test]
+fn a_swift_jump_statement_ends_its_block() {
+    check_in(
+        unreachable_statements,
+        "swift",
+        &[
+            ("func f() { return; g() }\n", 1),
+            ("func f() throws { throw E.bad; g() }\n", 1),
+            ("func f() { fatalError(\"x\"); g() }\n", 1),
+            (
+                "func f() -> Int {\n#if DEBUG\nreturn 1\n#else\nreturn 2\n#endif\n}\n",
+                0,
+            ),
+            (
+                "func f(_ xs: [Int]) { for x in xs { if x > 0 { break }; g() } }\n",
+                0,
+            ),
+        ],
+    );
+}
+
+// A switch is no `conditional`: its entries hold statements and no body, so comparing the
+// bodies inside them would call two identical closures among different entries duplicates.
+#[test]
+fn swift_duplicate_branches() {
+    check_in(
+        duplicate_branches,
+        "swift",
+        &[
+            (
+                "func f(_ c: Bool) -> Int { if c { return 1 } else { return 1 } }\n",
+                1,
+            ),
+            (
+                "func f(_ c: Bool) -> Int { if c { return 1 } else { return 2 } }\n",
+                0,
+            ),
+            (
+                "func f(_ e: Int) { switch e { case 1: run { g() }; case 2: run { g() }; default: h() } }\n",
+                0,
+            ),
+        ],
+    );
+}
+
+// An empty initializer taking no parameters sets who may construct the type, `private` to
+// forbid it, so it does its work in its signature. One taking parameters drops them.
+#[test]
+fn a_swift_empty_parameterless_initializer_is_no_empty_body() {
+    check_in(
+        empty_bodies,
+        "swift",
+        &[
+            ("struct K { private init() { } }\n", 0),
+            ("struct K { init(n: Int) { } }\n", 1),
+            ("struct K { func f() { } }\n", 1),
+        ],
+    );
+}
+
+// An optional binding naming the value it unwraps, `if let x`, `if let x = x` or
+// `guard let x = self.x`, rebinds that name as Swift's shorthand writes it, so it hides
+// nothing. A binding of another value hides the outer name as any local does.
+#[test]
+fn swift_shadowed_variables() {
+    check_in(
+        shadowed_variables,
+        "swift",
+        &[
+            (
+                "func f(_ x: Int?) -> Int { if let x { return x }; return 0 }\n",
+                0,
+            ),
+            (
+                "func f(_ x: Int?) -> Int { if let x = x { return x }; return 0 }\n",
+                0,
+            ),
+            (
+                "struct K { var x: Int?\n func f() -> Int { guard let x = self.x else { return 0 }; return x } }\n",
+                0,
+            ),
+            (
+                "func f(_ x: Int?, _ y: Int?) -> Int { while let y, let x { return x + y }; return 0 }\n",
+                0,
+            ),
+            (
+                "func f(_ x: Int?, _ o: Int?) -> Int { if let x = o { return x }; return 0 }\n",
+                1,
+            ),
+            (
+                "struct K { var x: Int?\n func f(_ o: K) -> Int { if let x = o.x { return x }; return 0 } }\n",
+                1,
+            ),
+            (
+                "struct K { var x: Int?\n func f() -> Int { guard let x = self.y else { return 0 }; return x } }\n",
+                1,
+            ),
+            (
+                "struct K { var x: Int\n func f() -> Int { let x = 2; return x } }\n",
+                1,
+            ),
         ],
     );
 }

@@ -5,7 +5,7 @@ than the others. [How to add a language](../how-to/languages.md) covers register
 
 ## Languages
 
-deadhead compiles fifteen tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
+deadhead compiles sixteen tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
 file's extension picks its language, case ignored. A file with any other extension is not
 scanned.
 
@@ -24,6 +24,7 @@ scanned.
 | `python` | `.py` | yes | yes | import |
 | `ruby` | `.rb` | yes | yes | splice |
 | `rust` | `.rs` | yes | yes | import |
+| `swift` | `.swift` | yes | yes | namespace |
 | `typescript` | `.ts` | yes | yes | import |
 | `typescript` (`tsx` dialect) | `.tsx` | yes | yes | import |
 | `zig` | `.zig` | yes | yes | import |
@@ -48,7 +49,7 @@ The linkage model says how one file sees another's names:
 | import | a file sees the names its import statements bring in |
 | directory | every file in a directory shares one namespace |
 | package | as import, plus the types of every file in the same directory |
-| namespace | a file sees the types of its own namespace, the namespaces enclosing it and those it imports, wherever their files sit |
+| namespace | a file sees the types of its own namespace, the namespaces enclosing it and those it imports, wherever their files sit; in Swift, every top-level declaration of its module |
 
 C and C++ read a splice per translation unit. A file sees every definition in the files it
 includes, transitively, and only the functions not marked `static` from the other files
@@ -99,6 +100,33 @@ registers it with a framework. A class named `NameAttribute` is a root, since `[
 without spelling its name, and so is a class declaring an extension method, which a call
 reaches through a value, `x.F()`.
 
+A Swift module is a namespace no source declares. A SwiftPM target's module is its directory
+under `Sources/` or `Tests/` at the package root, the nearest directory above the file
+holding a `Package.swift`, so `Sources/App/Views/V.swift` belongs to `App`. Outside any
+package, deadhead takes the root from the first `Sources/` or `Tests/` in the scanned path. A file outside that layout, as in an Xcode
+project, belongs to one module with every other such file. A file sees every top-level
+declaration of its module, a function or a constant as well as a type. `import Lib` adds
+the `public` declarations of the module `Lib`, and `@testable import Lib` its internal ones
+too. An extension declares no type, so it and the type's other parts in its module see one
+another's members.
+
+A Swift type, function or constant without a modifier is `internal`, private to its module,
+so `unreferenced` reports an unused one unless it is `public` or `open`. A member is reached
+through a receiver or satisfies a protocol, so only `private` and `fileprivate` make it
+private. Those keep a declaration in its file. A `private` or `fileprivate` extension
+declares no conformance, so it keeps its members in its file too. A conformance of a
+`private` or `fileprivate` type may lean on such an extension's members, so its extensions
+keep them public. Code anywhere in that
+file may still reach one, so a name no scope in the file binds reaches each definition of
+that name there.
+
+`@main` hands a Swift type to the runtime, and `let package = Package(...)` hands a manifest
+to SwiftPM. XCTest finds a class whose base name ends in `TestCase`, and Codable synthesis
+reads a `CodingKeys` type. An attribute other than one that only annotates, such as `@objc`
+or `@Test`, hands its declaration to a framework. A storyboard, an `Info.plist` or a
+conformance such as `PreviewProvider` registers a type no source names, so `unreferenced`
+reports it.
+
 A JavaScript or TypeScript import of a relative specifier, `./panel`, resolves beside the
 importing file. A bare specifier, `@/components/panel`, resolves through the nearest
 `tsconfig.json` or `jsconfig.json` above the file: its `compilerOptions.paths` patterns
@@ -134,7 +162,8 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@multiway` | a multi-way branch, which `cognitive_complexity` charges once | all but julia, lua |
 | `@nesting` | a construct that deepens nesting | all |
 | `@short_circuit` | a short-circuit operator, `&&`, `\|\|`, `and`, `or`, `??` | all |
-| `@parameter` | a parameter list | all but bash |
+| `@parameter` | a parameter list | all but bash, swift |
+| `@bare_parameter` | a parameter its callable holds directly, with no list around it | only swift |
 | `@keyword_boundary` | the parameter-list child after which parameters are named at the call | only julia, python, ruby |
 | `@parameter_marker` | a parameter-list child that names no parameter, Python's `/` or C's `(void)` | only c, cpp, python |
 | `@receiver` | a method's receiver written in its parameter list, Python's `self`, Rust's `&self`, Zig's `self` or a C# extension method's `this` parameter | only csharp, java, python, rust, typescript, zig |
@@ -146,14 +175,14 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@literal_text` | a string's text and escapes, which clone detection reads as part of the one literal | all |
 | `@assignment` | a write to a variable or place, including compound and increment forms; in Julia also a keyword argument or named-tuple field | all |
 | `@name` | an identifier | all |
-| `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, a Rust block's label or attribute, or a handler's lone `nil` (Ruby) or `nothing` (Julia) | all but csharp, go, java, javascript, php, typescript |
+| `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, a Rust block's label or attribute, or a handler's lone `nil` (Ruby) or `nothing` (Julia) | all but csharp, go, java, javascript, php, swift, typescript |
 | `@return` | a return statement | all but bash |
-| `@finally` | a `finally` clause | all but bash, c, cpp, go, lua, rust, zig |
+| `@finally` | a `finally` clause | all but bash, c, cpp, go, lua, rust, swift, zig |
 | `@call` | a call | all |
 | `@binary_expr` | a binary expression, whose operands `identical_operands` compares | all |
 | `@conditional` | an `if` or `switch`, for `npath` | all |
 | `@terminal` | a statement that leaves its block: return, break, continue, throw, Bash's `exit`, a call that never returns (Rust's panicking macros, Go's `panic`) | all |
-| `@jump_target` | a label a `goto` or `switch` lands on, which makes the code after it reachable | only c, cpp, csharp, lua, php |
+| `@jump_target` | a label a `goto` or `switch` lands on, or a Swift `#if` directive, which makes the code after it reachable | only c, cpp, csharp, lua, php, swift |
 | `@label` | a label's name where a label can also name a loop; its statement is a jump target only when a `@goto` in the same callable names it | only go |
 | `@goto` | the label name a `goto` jumps to | only go |
 | `@conditional_block` | code compiled only under a condition, such as `#if`, which rules read through | only c, cpp, csharp |
@@ -166,7 +195,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@case` | a switch case, for `npath` | all but julia, lua |
 | `@def_name` | a callable's own name where the first identifier is not it | all but bash, python, rust |
 | `@name_attribute` | an attribute after a `@def_name` that leaves the name ending its declaration, Lua's `<const>` | only lua |
-| `@init` | work done in a signature, such as initialisation or a bound the compiler checks, so a body holding nothing is not empty | only cpp, csharp, php, rust, typescript |
+| `@init` | work done in a signature, such as initialisation or a bound the compiler checks, so a body holding nothing is not empty | only cpp, csharp, php, rust, swift, typescript |
 | `@requires_body` | a callable whose syntax delimits its body, so an absent body is empty | only julia, lua, ruby |
 | `@stub_body` | a body that only spells a declaration, Python's lone `...`, so the callable reads as bodyless | only python |
 | `@outer_name` | a name a statement declares bound outside its function, Python's `global` and `nonlocal`, so an assignment to it rebinds | only python |
@@ -209,7 +238,8 @@ in and every rule applies. The exceptions follow.
 Java, PHP and C# resolve types, not methods. Code reaches a method through a receiver whose type
 deadhead never works out, so one file sees another's class names alone. The file graph fills in
 and the rules reading it work. A class definition is not a function unit, so the unit graph
-carries no cross-file edge, and the rules reading it stay silent.
+carries no cross-file edge, and the rules reading it stay silent. Swift resolves types
+and top-level functions, but not methods.
 
 JavaScript resolves ES modules only. The imports query reads `import ... from` and `export`.
 A corpus written with `require()` and `module.exports` resolves nothing across files, so every
@@ -249,6 +279,7 @@ following each language's convention:
 | Rust | `tests.rs`, anything under `tests/` |
 | Java | anything under `src/test/` |
 | C# | `*Tests.cs`, `*Test.cs`, anything under `test/` or `tests/` |
+| Swift | `*Tests.swift`, `*Test.swift`, anything under `Tests/` |
 | Ruby | `*_spec.rb`, `*_test.rb`, anything under `spec/` or `test/` |
 | Julia | anything under `test/` |
 | Lua | `*_spec.lua`, `*_test.lua`, anything under `spec/`, `test/` or `tests/` |
@@ -298,6 +329,16 @@ tests = ["*-spec-support.*", "test-utils/"]
   it, so `unused_local` never reports one. A lambda is part of the member holding it, as in Java, and
   a property with code in its accessors is one unit named by the property. An empty
   constructor taking no parameters sets who may construct its type, so `empty_body` skips it.
+- Swift's grammar writes no node for empty braces. An empty branch adds no `npath` path,
+  and `duplicate_branches` compares only branches with code in them. `#if`, `#else` and
+  `#endif` sit among the statements they guard. A jump in the branch before
+  one leaves the code after it reachable, so each is a jump target. `defer { ... }`
+  parses as a call to `defer` and counts as none. A bare `catch` is how Swift ends an
+  exhaustive `do`, and an error never carries an interrupt, so no handler is a
+  `broad_catch`. A closure is part of the member holding it, and a computed property, or
+  one with observers, is one unit named by the property. An optional binding naming the
+  value it unwraps, `if let x`, `if let x = x` or `guard let x = self.x`, reads on as that
+  name, so it declares no local and hides nothing.
 - Rust's idiomatic return is a bare trailing expression with no node, so `@return` tags only
   an explicit `return`.
 - deadhead resolves names lexically, never types or dispatch. A name matching several visible
@@ -310,4 +351,4 @@ tests = ["*-spec-support.*", "test-utils/"]
 | Default arm adds a path | Languages |
 | --- | --- |
 | yes | `bash`, `c`, `cpp`, `java`, `rust` |
-| no | `csharp`, `go`, `javascript`, `php`, `ruby`, `typescript` |
+| no | `csharp`, `go`, `javascript`, `php`, `ruby`, `swift`, `typescript` |

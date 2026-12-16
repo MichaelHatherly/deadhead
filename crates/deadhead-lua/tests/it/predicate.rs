@@ -125,7 +125,7 @@ const DECLARED: &str = "[patterns.hit]\nmessage = \"m\"\n\
 
 const SCRIPTS: [(&str, &str); 2] = [("no_descendant.lua", NO_DESCENDANT), ("above.lua", ABOVE)];
 
-// The bundled swallowed-handler rule, realised in nine grammars with the built-in
+// The bundled swallowed-handler rule, realised in ten grammars with the built-in
 // `#not-has-descendant?`, reports the same handlers when the predicate is the Lua one.
 #[test]
 fn a_lua_predicate_agrees_with_the_builtin_it_mirrors() {
@@ -158,7 +158,7 @@ fn a_lua_predicate_agrees_with_the_builtin_it_mirrors() {
         assert_eq!(sites(&b, "hit"), expected, "{lang}");
         compared += 1;
     }
-    assert_eq!(compared, 9);
+    assert_eq!(compared, 10);
 }
 
 #[test]

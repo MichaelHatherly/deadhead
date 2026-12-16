@@ -1264,3 +1264,165 @@ fn a_csharp_own_member_leaves_a_same_named_type_to_the_fallback() {
         &[],
     );
 }
+
+// A Swift type or top-level function is private to its module unless `public` or `open`,
+// and a member unless anything but `private` or `fileprivate`. `@main` hands its type to
+// the runtime, and an attribute such as `@objc` its declaration to a framework.
+#[test]
+fn unreferenced_reads_a_private_swift_declaration_as_a_definition() {
+    let src = "public struct Open {\n  private func dead() {}\n  private func used() {}\n\
+               public func run() { used() }\n  @objc private func registered() {}\n}\n\
+               struct Closed {}\nstruct Kept {}\npublic struct User { let k: Kept }\n\
+               @main struct App { static func main() {} }\n";
+    assert_unreferenced("swift", "Sources/App/a.swift", src, &["Closed", "dead"]);
+}
+
+// A top-level declaration is used from any file of its module, and from a module importing
+// it; a module that does not import it reaches nothing. A test target is a module too.
+#[test]
+fn a_swift_declaration_is_used_across_its_module_and_from_an_importer() {
+    assert_sites_in(
+        "swift",
+        &[
+            ("Sources/Core/a.swift", "func helper() {}\n"),
+            ("Sources/Core/b.swift", "public func run() { helper() }\n"),
+            (
+                "Sources/Lib/H.swift",
+                "struct Hidden {}\nstruct Unseen {}\n",
+            ),
+            (
+                "Tests/LibTests/T.swift",
+                "@testable import Lib\npublic func check() { _ = Hidden() }\n",
+            ),
+            ("Tests/LibTests/Helpers.swift", "func fixture() {}\n"),
+            (
+                "Sources/App/A.swift",
+                "public func go() { _ = Unseen(); fixture() }\n",
+            ),
+        ],
+        &[
+            ("Sources/Lib/H.swift", "Unseen"),
+            ("Tests/LibTests/Helpers.swift", "fixture"),
+        ],
+    );
+}
+
+// SwiftPM reads a manifest's `let package = Package(...)`, which nothing in the source names.
+#[test]
+fn a_swift_package_manifest_is_a_root() {
+    let src = "import PackageDescription\nlet package = Package(name: \"Acme\")\nlet unused = 1\n";
+    assert_unreferenced("swift", "Package.swift", src, &["unused"]);
+}
+
+// A `fileprivate` member, or a `private` one in an extension, is reached through a value from
+// anywhere in its file, and a static one through an implicit member, `.make()`. A type calls
+// a private member of its extension in the same file bare. A method named as an enum case is
+// called bare beside it.
+#[test]
+fn a_swift_member_is_reached_through_a_value_in_its_file() {
+    let src = "public func g(_ s: String) -> String { s.ind() }\n\
+               public func h() -> Q { .make() }\n\
+               extension String {\n  fileprivate func ind() -> String { self }\n  \
+               fileprivate func gone() {}\n}\n\
+               extension Q {\n  fileprivate static func make() -> Q { Q() }\n}\n\
+               public struct M {\n  public func run() -> String { mime() }\n}\n\
+               extension M {\n  private func mime() -> String { \"x\" }\n}\n\
+               public enum K {\n  case snake\n  \
+               public func apply(_ k: String) -> String { snake(k) }\n  \
+               private func snake(_ k: String) -> String { k }\n}\n";
+    assert_unreferenced("swift", "Sources/A/a.swift", src, &["gone"]);
+}
+
+// A `private` or `fileprivate` declaration, or a member of a `private` extension, never
+// leaves its file, so another file's use of its name does not reach it. A member of a `private`
+// type may satisfy one of its conformances, which no name shows.
+#[test]
+fn a_swift_file_private_declaration_is_used_only_in_its_file() {
+    assert_sites_in(
+        "swift",
+        &[
+            (
+                "Sources/App/A.swift",
+                "private func helper() {}\nprivate enum Keys {}\n\
+                 extension String {\n  fileprivate func trimmed() -> String { self }\n}\n\
+                 public func run() { helper(); _ = Keys.self; _ = \"\".trimmed() }\n",
+            ),
+            (
+                "Sources/App/B.swift",
+                "private func helper() {}\nprivate enum Keys {}\n\
+                 extension String {\n  fileprivate func trimmed() -> String { self }\n}\n\
+                 public struct P {}\nprivate extension P {\n  func unused() {}\n}\n\
+                 public func show() { print(Shown()) }\n\
+                 private struct Shown: CustomStringConvertible {\n  var description: String { \"\" }\n}\n",
+            ),
+        ],
+        &[
+            ("Sources/App/B.swift", "helper"),
+            ("Sources/App/B.swift", "Keys"),
+            ("Sources/App/B.swift", "trimmed"),
+            ("Sources/App/B.swift", "unused"),
+        ],
+    );
+}
+
+// A plain `import` reaches another module's `public` declarations; `@testable` its internal
+// ones too. A package target sees no file outside the package layout.
+#[test]
+fn a_swift_import_reaches_internal_declarations_only_when_testable() {
+    assert_sites_in(
+        "swift",
+        &[
+            (
+                "Sources/Lib/L.swift",
+                "func helper() {}\nfunc tested() {}\n",
+            ),
+            (
+                "Sources/App/A.swift",
+                "import Lib\npublic func run() { helper() }\n",
+            ),
+            ("Sources/App/H.swift", "func helper() {}\n"),
+            (
+                "Tests/LibTests/T.swift",
+                "@testable import Lib\npublic func check() { tested() }\n",
+            ),
+            ("Example/E.swift", "func shared() {}\n"),
+            ("Sources/App/S.swift", "public func go() { shared() }\n"),
+        ],
+        &[
+            ("Sources/Lib/L.swift", "helper"),
+            ("Example/E.swift", "shared"),
+        ],
+    );
+}
+
+// XCTest finds a test case class at run time, and Codable synthesis reads a type's
+// `CodingKeys` by name, so neither needs a reference.
+#[test]
+fn a_swift_test_case_and_coding_keys_are_roots() {
+    assert_unreferenced(
+        "swift",
+        "Tests/AppTests/FooTests.swift",
+        "import XCTest\nfinal class FooTests: XCTestCase {\n  func testA() {}\n}\n\
+         class SlowTests: BaseTestCase {}\n\
+         public struct User: Codable {\n  public let fullName: String\n  \
+         private enum CodingKeys: String, CodingKey { case fullName = \"full_name\" }\n}\n\
+         struct Unused {}\n",
+        &["Unused"],
+    );
+}
+
+// A `private` type's conformance may be declared in one extension and satisfied in a
+// `fileprivate` one, whose members then stay public.
+#[test]
+fn a_swift_private_types_extension_may_satisfy_its_conformance() {
+    assert_unreferenced(
+        "swift",
+        "Sources/App/B.swift",
+        "protocol Greeter { func greet() -> String }\n\
+         private struct Other: Greeter {}\n\
+         fileprivate extension Other {\n  func greet() -> String { \"y\" }\n}\n\
+         public func make() -> Greeter { Other() }\n\
+         public struct Open {}\nprivate extension Open {\n  func unused() {}\n}\n",
+        &["unused"],
+    );
+}
