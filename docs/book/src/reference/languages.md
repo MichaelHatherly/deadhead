@@ -134,8 +134,8 @@ in another is named by both, `A.C` for `C` inside `A`. Any file reaches a module
 functions by its full name, `A.B.f()`. `alias A.B` binds `B`, so the file reaches them as
 `B.f()`, and `alias A.B, as: Q` binds `Q` instead. `alias A.{B, C}` binds each of `B` and
 `C`. An alias reaches the modules nested under the one it names, `B.Inner.f()`, and a later
-alias or import may start from it, `alias B.Inner`. `import A.B` brings them in bare, `f()`, and its `only:` and `except:` lists are not
-read. A function defined by `defp`, `defmacrop` or `defguardp` is private to its module, so
+alias or import may start from it, `alias B.Inner`. `import A.B` brings them in bare, `f()`,
+and its `only:` and `except:` lists are not read. A function defined by `defp`, `defmacrop` or `defguardp` is private to its module, so
 `unreferenced` reports an unused one. Each clause of a function is a unit, and a call
 reaches every clause of its name.
 
@@ -277,7 +277,9 @@ leaves them alone, as it leaves a Rust `impl`'s.
 Elixir resolves a call to a module's public function by the module's full name, an alias or
 an import. A module named through `__MODULE__`, a nested module's short name used from
 another file, and the functions a `use` injects resolve nothing. A qualified call, `B.f()`,
-also reaches a same-named function in its own file, as a Lua `m.f()` does.
+also reaches a same-named function in its own file, as a Lua `m.f()` does. An `alias` or
+`import` holds for the whole file, so in a file defining several modules, one module's alias
+reaches the others, though Elixir scopes it to its own module.
 
 ## Test files
 
