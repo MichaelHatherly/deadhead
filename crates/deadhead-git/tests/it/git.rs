@@ -144,6 +144,31 @@ fn base_corpus_writes_the_project_configs_above_the_requested_paths() {
     assert!(!base.root().join("notes.json").exists());
 }
 
+// A `.gitattributes` above a scanned path marks files generated or vendored for a walk from
+// a root above it, so the base corpus carries it as the working tree does.
+#[test]
+fn base_corpus_writes_the_gitattributes_above_the_requested_paths() {
+    let (_dir, root, src) = gitrepo();
+    fs::create_dir_all(src.join("app")).unwrap();
+    fs::write(src.join("app/a.jl"), "a() = 1\n").unwrap();
+    fs::write(
+        root.join(".gitattributes"),
+        "src/app/a.jl linguist-generated\n",
+    )
+    .unwrap();
+    fs::write(src.join(".gitattributes"), "*.jl linguist-vendored\n").unwrap();
+    fs::create_dir(root.join("other")).unwrap();
+    fs::write(root.join("other/.gitattributes"), "*.jl -diff\n").unwrap();
+    commit_all(&root, "init");
+
+    let base = open(&root)
+        .base_corpus("HEAD", &[src.join("app")], "base")
+        .unwrap();
+    assert!(base.root().join(".gitattributes").is_file());
+    assert!(base.root().join("src/.gitattributes").is_file());
+    assert!(!base.root().join("other").exists());
+}
+
 // A root that did not exist at the ref is the paths-are-new case, not a failure.
 #[test]
 fn base_corpus_drops_a_root_absent_at_the_ref() {

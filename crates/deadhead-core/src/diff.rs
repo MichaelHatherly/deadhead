@@ -73,13 +73,19 @@ pub struct BaseCorpus {
 
 impl BaseCorpus {
     /// A corpus over `dir`, whose resolved path is `root`.
-    pub fn new(dir: TempDir, root: PathBuf, paths: Vec<PathBuf>) -> Self {
+    pub fn new(dir: TempDir, root: PathBuf) -> Self {
         Self {
             _dir: dir,
             root,
-            paths,
+            paths: Vec::new(),
             renames: BTreeMap::new(),
         }
+    }
+
+    /// The corpus with `paths`, each placed in the checkout by [`BaseCorpus::place`].
+    #[must_use]
+    pub fn with_paths(self, paths: Vec<PathBuf>) -> Self {
+        Self { paths, ..self }
     }
 
     /// The corpus with `renames`, each file's repo-relative path at the revision mapped to
@@ -95,6 +101,13 @@ impl BaseCorpus {
 
     pub fn paths(&self) -> &[PathBuf] {
         &self.paths
+    }
+
+    /// Where `path`, a resolved path in the working tree whose top level is `toplevel`, sits
+    /// in the checkout, or `None` outside `toplevel`.
+    pub fn place(&self, path: &Path, toplevel: &Path) -> Option<PathBuf> {
+        let rel = path.strip_prefix(toplevel).ok()?;
+        Some(self.root.components().chain(rel.components()).collect())
     }
 
     /// Each file renamed since the revision, its repo-relative path then mapped to its

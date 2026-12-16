@@ -90,6 +90,20 @@ impl World {
         deadhead_testkit::write(&self.root().join(rel), text);
     }
 
+    /// Initialises a repository at the root and commits `paths` as its first commit.
+    fn commit(&self, paths: &[&str]) {
+        let repo = git2::Repository::init(self.root()).unwrap();
+        let mut index = repo.index().unwrap();
+        index
+            .add_all(paths, git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("t", "t@example.com").unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "base", &tree, &[])
+            .unwrap();
+    }
+
     fn env(&self) -> Environment {
         Environment {
             global_config: None,
@@ -569,16 +583,7 @@ async fn check_refuses_paths_it_cannot_scope_to() {
 #[tokio::test(flavor = "multi_thread")]
 async fn check_against_a_base_reports_only_changed_lines() {
     let world = World::new(&[("src/a.jl", EMPTY), ("src/b.jl", PLAIN)]);
-    let repo = git2::Repository::init(world.root()).unwrap();
-    let mut index = repo.index().unwrap();
-    index
-        .add_all(["src"], git2::IndexAddOption::DEFAULT, None)
-        .unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let sig = git2::Signature::now("t", "t@example.com").unwrap();
-    repo.commit(Some("HEAD"), &sig, &sig, "base", &tree, &[])
-        .unwrap();
+    world.commit(&["src"]);
     world.write("src/b.jl", &format!("{PLAIN}function h()\nend\n"));
 
     let session = Session::start(&world).await;
@@ -601,16 +606,7 @@ async fn check_against_a_base_reports_only_changed_lines() {
 #[tokio::test(flavor = "multi_thread")]
 async fn check_against_a_base_reports_findings_in_untracked_files() {
     let world = World::new(&[("src/a.jl", PLAIN)]);
-    let repo = git2::Repository::init(world.root()).unwrap();
-    let mut index = repo.index().unwrap();
-    index
-        .add_all(["src"], git2::IndexAddOption::DEFAULT, None)
-        .unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let sig = git2::Signature::now("t", "t@example.com").unwrap();
-    repo.commit(Some("HEAD"), &sig, &sig, "base", &tree, &[])
-        .unwrap();
+    world.commit(&["src"]);
     world.write("src/one.jl", BRANCHY);
     world.write("src/two.jl", BRANCHY);
 
@@ -1192,6 +1188,75 @@ async fn graph_draws_only_files_the_scan_read() {
     assert!(drawn.contains("a.jl") && !drawn.contains("d.jl"), "{drawn}");
     let note = &both.content[1].as_text().unwrap().text;
     assert!(note.starts_with("`vendor/sub` holds no file"), "{note}");
+}
+
+/// A root whose `src/a.jl` reads a definition from a file the root's `ignore` leaves out and
+/// one from a file the root's `.gitattributes` marks generated, both under `src`.
+fn root_left_out_world() -> World {
+    World::new(&[
+        (
+            "src/mod.jl",
+            "include(\"a.jl\")\ninclude(\"gen/g.jl\")\ninclude(\"parser.jl\")\n",
+        ),
+        ("src/a.jl", "export entry\nentry() = shared() + parsed()\n"),
+        ("src/gen/g.jl", "export shared\nshared() = 1\n"),
+        ("src/parser.jl", "export parsed\nparsed() = 2\n"),
+        (".deadhead.toml", "ignore = [\"src/gen/\"]\n"),
+        (".gitattributes", "src/parser.jl linguist-generated\n"),
+    ])
+}
+
+// A named path is read as the root's scan reads it, so the root's `ignore` patterns and
+// `.gitattributes` leave the same files out of `graph` as out of `check`.
+#[tokio::test(flavor = "multi_thread")]
+async fn graph_on_a_named_path_leaves_out_what_the_root_leaves_out() {
+    let world = root_left_out_world();
+    let session = Session::start(&world).await;
+    let drawn = text(
+        &session
+            .ok(
+                "graph",
+                json!({ "kind": "coupling", "granularity": "file", "paths": ["src"] }),
+            )
+            .await,
+    );
+    assert!(drawn.contains("a.jl"), "{drawn}");
+    assert!(!drawn.contains("g.jl"), "{drawn}");
+    assert!(!drawn.contains("parser.jl"), "{drawn}");
+}
+
+// The change view reads the base revision as the root's scan would, so a file the root leaves
+// out at both revisions is not drawn as deleted, and an edge the base already held is drawn
+// as grown.
+#[tokio::test(flavor = "multi_thread")]
+async fn graph_change_on_a_named_path_leaves_out_what_the_root_leaves_out_at_the_base() {
+    let world = root_left_out_world();
+    world.write(
+        "src/mod.jl",
+        "include(\"a.jl\")\ninclude(\"b.jl\")\ninclude(\"gen/g.jl\")\ninclude(\"parser.jl\")\n",
+    );
+    world.write("src/b.jl", "export kept, other\nkept() = 3\nother() = 4\n");
+    world.write(
+        "src/a.jl",
+        "export entry\nentry() = shared() + parsed() + kept()\n",
+    );
+    world.commit(&["*"]);
+    world.write(
+        "src/a.jl",
+        "export entry\nentry() = shared() + parsed() + kept() + other()\n",
+    );
+    let session = Session::start(&world).await;
+    let drawn = text(
+        &session
+            .ok(
+                "graph",
+                json!({ "kind": "change", "base": "HEAD", "paths": ["src"] }),
+            )
+            .await,
+    );
+    assert!(drawn.contains("a_jl ==>|+1 other| b_jl"), "{drawn}");
+    assert!(!drawn.contains("g.jl"), "{drawn}");
+    assert!(!drawn.contains("parser.jl"), "{drawn}");
 }
 
 // A generated file is left out of the scan and listed, named relative to the root like a

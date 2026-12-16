@@ -23,9 +23,12 @@ pub(crate) fn base_corpus(
     root: &Path,
     paths: &[PathBuf],
 ) -> Result<BaseCorpus, RepositoryError> {
+    let mut wanted = Vec::new();
     let mut rels = Vec::new();
     for path in paths {
-        if let Some(rel) = repo_relative(&dunce::canonicalize(path)?, root) {
+        let path = dunce::canonicalize(path)?;
+        if let Some(rel) = repo_relative(&path, root) {
+            wanted.push(path);
             rels.push(rel);
         }
     }
@@ -37,24 +40,20 @@ pub(crate) fn base_corpus(
         })
         .map(|(old, _)| old.clone())
         .collect();
+    wanted.extend(sources.iter().map(|old| root.join(old)));
     rels.extend(sources);
     let dir = TempDir::new()?;
     // macOS maps the temp directory through a symlink; resolve it so paths keyed against
     // the base root line up with the working tree's.
     let troot = dunce::canonicalize(dir.path())?;
     write_tree(repo, tree, &rels, &troot)?;
-    let tpaths = rels
+    let corpus = BaseCorpus::new(dir, troot).with_renames(renames);
+    let tpaths = wanted
         .iter()
-        .map(|rel| {
-            if rel == "." {
-                troot.clone()
-            } else {
-                troot.join(rel)
-            }
-        })
+        .filter_map(|path| corpus.place(path, root))
         .filter(|p| p.exists())
         .collect();
-    Ok(BaseCorpus::new(dir, troot, tpaths).with_renames(renames))
+    Ok(corpus.with_paths(tpaths))
 }
 
 /// `path` relative to `root`, `/`-separated as git names tree entries, with `.` for the
@@ -85,10 +84,11 @@ fn under(path: &str, rel: &str) -> bool {
 }
 
 /// Writes every blob of `tree` lying under one of `rels` into `dest`, and every project
-/// config in a directory above one, since a TypeScript or JavaScript config there decides
-/// how the scanned files' imports resolve. A subtree that cannot hold a wanted path is
-/// skipped rather than walked, so scoping a scan to one folder does not read every blob in
-/// the repository.
+/// config and `.gitattributes` in a directory above one: a TypeScript or JavaScript config
+/// there decides how the scanned files' imports resolve, and a `.gitattributes` which of
+/// them a walk from a root above leaves out as generated or vendored. A subtree that cannot
+/// hold a wanted path is skipped rather than walked, so scoping a scan to one folder does
+/// not read every blob in the repository.
 fn write_tree(
     repo: &git2::Repository,
     tree: &git2::Tree<'_>,
@@ -128,10 +128,11 @@ fn may_hold_wanted(path: &str, rels: &[String]) -> bool {
 }
 
 /// Whether the blob at `path`, in the directory `dir`, lies under one of `rels`, or is a
-/// project config in a directory above one.
+/// project config or `.gitattributes` in a directory above one.
 fn is_wanted_blob(dir: &str, path: &str, rels: &[String]) -> bool {
     let parent = dir.strip_suffix('/').unwrap_or(".");
-    let config_above = is_project_config(path) && rels.iter().any(|r| under(r, parent));
+    let config = is_project_config(path) || path.rsplit('/').next() == Some(".gitattributes");
+    let config_above = config && rels.iter().any(|r| under(r, parent));
     config_above || rels.iter().any(|r| under(path, r))
 }
 
