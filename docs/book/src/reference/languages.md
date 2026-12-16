@@ -5,7 +5,7 @@ than the others. [How to add a language](../how-to/languages.md) covers register
 
 ## Languages
 
-deadhead compiles twelve tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
+deadhead compiles thirteen tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
 file's extension picks its language, case ignored. A file with any other extension is not
 scanned.
 
@@ -18,6 +18,7 @@ scanned.
 | `java` | `.java` | yes | yes | package |
 | `javascript` | `.js`, `.mjs`, `.cjs`, `.jsx` | yes | yes | import |
 | `julia` | `.jl` | yes | yes | splice |
+| `lua` | `.lua` | yes | yes | import |
 | `php` | `.php` | yes | yes | import |
 | `python` | `.py` | yes | yes | import |
 | `ruby` | `.rb` | yes | yes | splice |
@@ -62,6 +63,16 @@ A Julia `include` resolves beside its file, whether it names the path as a strin
 `joinpath` of string literals, with or without a leading `@__DIR__`. A `joinpath` with any
 other argument resolves to nothing.
 
+A Lua module is the table its file returns, and `local m = require("a.b")` binds that table
+to `m`. The requiring file sees the module's members, the functions stored in a table by
+`function M.f`, `M.f = function` or a table constructor, under the alias: `m.f`, never a bare
+`f`. A module's `local function` and its globals stay out of reach. A `local` statement at
+the top of a file is private to the file, so `unreferenced` reports an unused name it binds,
+unless the name starts with `_` or carries `<close>`, whose `__close` runs unread. The module string
+resolves to the corpus file whose path ends in `a/b.lua`, else `a/b/init.lua`, since Lua's
+search path is set at run time. A `require` whose result is not bound to a local brings no
+name in.
+
 A JavaScript or TypeScript import of a relative specifier, `./panel`, resolves beside the
 importing file. A bare specifier, `@/components/panel`, resolves through the nearest
 `tsconfig.json` or `jsconfig.json` above the file: its `compilerOptions.paths` patterns
@@ -93,8 +104,8 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@short_function` | a callable whose body is one expression, such as an arrow function | only javascript, julia, typescript |
 | `@decision` | a branch point; each adds a path to `cyclomatic` | all |
 | `@continuation` | an `elif`-style link continuing a conditional chain, or an `if` written as another's `else` | all |
-| `@arm` | one arm of a multi-way branch | all but julia |
-| `@multiway` | a multi-way branch, which `cognitive_complexity` charges once | all but julia |
+| `@arm` | one arm of a multi-way branch | all but julia, lua |
+| `@multiway` | a multi-way branch, which `cognitive_complexity` charges once | all but julia, lua |
 | `@nesting` | a construct that deepens nesting | all |
 | `@short_circuit` | a short-circuit operator, `&&`, `\|\|`, `and`, `or`, `??` | all |
 | `@parameter` | a parameter list | all but bash |
@@ -102,34 +113,35 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@parameter_marker` | a parameter-list child that names no parameter, Python's `/` or C's `(void)` | only c, cpp, python |
 | `@receiver` | a method's receiver written in its parameter list, Python's `self` or Rust's `&self` | only java, python, rust, typescript |
 | `@body` | a callable's body block | all |
-| `@statements` | a node that runs its children in order and is no body, a `switch` arm | all but bash, julia, python, ruby, rust |
-| `@catch` | an exception handler | all but bash, c, go, rust |
-| `@catch_name` | the variable an exception handler binds the caught exception to | all but bash, c, go, ruby, rust |
+| `@statements` | a node that runs its children in order and is no body, a `switch` arm | all but bash, julia, lua, python, ruby, rust |
+| `@catch` | an exception handler | all but bash, c, go, lua, rust |
+| `@catch_name` | the variable an exception handler binds the caught exception to | all but bash, c, go, lua, ruby, rust |
 | `@comment` | a comment, where directives and fixture markers are read | all |
 | `@literal_text` | a string's text and escapes, which clone detection reads as part of the one literal | all |
 | `@assignment` | a write to a variable or place, including compound and increment forms; in Julia also a keyword argument or named-tuple field | all |
 | `@name` | an identifier | all |
 | `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, a Rust block's label or attribute, or a handler's lone `nil` (Ruby) or `nothing` (Julia) | all but go, java, javascript, php, typescript |
 | `@return` | a return statement | all but bash |
-| `@finally` | a `finally` clause | all but bash, c, cpp, go, rust |
+| `@finally` | a `finally` clause | all but bash, c, cpp, go, lua, rust |
 | `@call` | a call | all |
 | `@binary_expr` | a binary expression, whose operands `identical_operands` compares | all |
 | `@conditional` | an `if` or `switch`, for `npath` | all |
 | `@terminal` | a statement that leaves its block: return, break, continue, throw, Bash's `exit`, a call that never returns (Rust's panicking macros, Go's `panic`) | all |
-| `@jump_target` | a label a `goto` or `switch` lands on, which makes the code after it reachable | only c, cpp, php |
+| `@jump_target` | a label a `goto` or `switch` lands on, which makes the code after it reachable | only c, cpp, lua, php |
 | `@label` | a label's name where a label can also name a loop; its statement is a jump target only when a `@goto` in the same callable names it | only go |
 | `@goto` | the label name a `goto` jumps to | only go |
 | `@conditional_block` | code compiled only under a condition, such as `#if`, which rules read through | only c, cpp |
 | `@conditional_attribute` | an attribute that may compile the statement after it out, Rust's `#[cfg(...)]` | only rust |
 | `@operator` | an operator the grammar writes as a named node | only julia |
 | `@loop` | a loop, for `npath` | all |
-| `@switch` | a switch or match, for `npath` | all but julia |
-| `@ternary` | a conditional expression, for `npath` | all but bash, go, rust |
-| `@try` | a try statement, for `npath` | all but bash, c, go, ruby, rust |
-| `@case` | a switch case, for `npath` | all but julia |
+| `@switch` | a switch or match, for `npath` | all but julia, lua |
+| `@ternary` | a conditional expression, for `npath` | all but bash, go, lua, rust |
+| `@try` | a try statement, for `npath` | all but bash, c, go, lua, ruby, rust |
+| `@case` | a switch case, for `npath` | all but julia, lua |
 | `@def_name` | a callable's own name where the first identifier is not it | all but bash, python, rust |
+| `@name_attribute` | an attribute after a `@def_name` that leaves the name ending its declaration, Lua's `<const>` | only lua |
 | `@init` | work done in a signature, such as initialisation or a bound the compiler checks, so a body holding nothing is not empty | only cpp, php, rust, typescript |
-| `@requires_body` | a callable whose syntax delimits its body, so an absent body is empty | only julia, ruby |
+| `@requires_body` | a callable whose syntax delimits its body, so an absent body is empty | only julia, lua, ruby |
 | `@stub_body` | a body that only spells a declaration, Python's lone `...`, so the callable reads as bodyless | only python |
 | `@outer_name` | a name a statement declares bound outside its function, Python's `global` and `nonlocal`, so an assignment to it rebinds | only python |
 | `@forwards_parameters` | a call passing on every argument of its callable without naming them, Ruby's bare `super`, so every parameter is used | only ruby |
@@ -184,6 +196,11 @@ Ruby resolves `require_relative` only. A plain `require` names a file through a 
 source does not hold. A method inside a `module` or `class` body does not join the requiring
 file's namespace either, so a conventionally written Ruby library resolves nothing.
 
+Lua resolves a call through the local a `require` binds, `m.f()`. A method call `m:f()`, a
+module kept in a global or a table field, and a module that returns something other than its
+own table resolve nothing. A global function is reachable at run time from any file that
+runs after its own, which a name never shows, so it stays in its file.
+
 ## Test files
 
 A test couples to the code it exercises, so the placement rules read a test file as a layer
@@ -202,6 +219,7 @@ following each language's convention:
 | Java | anything under `src/test/` |
 | Ruby | `*_spec.rb`, `*_test.rb`, anything under `spec/` or `test/` |
 | Julia | anything under `test/` |
+| Lua | `*_spec.lua`, `*_test.lua`, anything under `spec/`, `test/` or `tests/` |
 | PHP | anything under `tests/` |
 | C, C++, Bash | anything under `test/` or `tests/` |
 
@@ -227,6 +245,9 @@ tests = ["*-spec-support.*", "test-utils/"]
   protected statements directly, so `npath` wires no `@try`. A modifier form, `g if a`, holds
   a single statement with no body node and adds no `npath` path.
 - Bash has no return statement node, since `return` is a command, and no `finally`.
+- Lua raises with the function `error` and catches with `pcall`, so it has no handler or
+  `finally` syntax and the rules reading them never fire. A statement calling `error` ends
+  its block, read as a `throw`; a call inside an expression, `x or error(m)`, does not.
 - A C or C++ parameter declared unused through a project macro, `int b UNUSED` with `UNUSED`
   defined as `__attribute__((unused))`, is still judged by `unused_parameter`. The macro's
   expansion lives in another file, often behind a preprocessor condition, and the grammar

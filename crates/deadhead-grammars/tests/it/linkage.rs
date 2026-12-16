@@ -656,6 +656,71 @@ fn visibility_reads_each_languages_declared_modifier() {
     );
 }
 
+const LUA_MODULE: &str = "local M = {}\nfunction M.helper() return 1 end\nM.other = function() return 2 end\nlocal function hidden() return 3 end\nfunction M:method() return hidden() end\nreturn M\n";
+
+// A Lua module is the table it returns, so a requiring file reaches its members through
+// the local it binds the table to, never by bare name, and never the module's locals.
+#[test]
+fn a_lua_require_sees_the_module_members_under_its_alias() {
+    let files = digest_in(
+        "lua",
+        &[
+            ("lib/util.lua", LUA_MODULE),
+            (
+                "main.lua",
+                "local util = require(\"lib.util\")\nreturn util.helper()\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        visible_names(&files, 1),
+        BTreeSet::from(["util.helper", "util.method", "util.other"].map(str::to_owned))
+    );
+}
+
+// `require "x"` passes its string without parentheses, and a package directory's module is
+// its `init.lua`, as Lua's default search path reads them. A `<const>` attribute on the
+// local binds the module all the same.
+#[test]
+fn a_lua_require_resolves_a_bare_string_and_a_package_init() {
+    let files = digest_in(
+        "lua",
+        &[
+            ("lib/init.lua", LUA_MODULE),
+            (
+                "main.lua",
+                "local lib <const> = require \"lib\"\nreturn lib.helper()\n",
+            ),
+        ],
+    );
+    assert_sees(
+        &files,
+        1,
+        &["lib.helper"],
+        &["helper", "hidden", "lib.hidden"],
+    );
+}
+
+#[test]
+fn a_lua_local_is_private_and_a_table_member_public() {
+    let files = digest_in(
+        "lua",
+        &[(
+            "a.lua",
+            "local M = {}\nlocal function closed() end\nfunction M.open() end\nfunction open_global() end\nreturn M\n",
+        )],
+    );
+    assert_visibilities(
+        &files,
+        &[
+            (0, "M", Private),
+            (0, "closed", Private),
+            (0, "open", Public),
+            (0, "open_global", Public),
+        ],
+    );
+}
+
 #[test]
 fn external_roots_come_from_the_query_and_the_julia_hook() {
     let files = digest(&[

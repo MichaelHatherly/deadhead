@@ -230,8 +230,9 @@ reaches the gate floor.
 
 An operator applied to two identical operands, such as `x == x` or `a && a`, which is
 almost always a typo for a different name. Operators where equal operands are ordinary
-report nothing: `x + x`, `x * x`, `x ** x`, the shifts, the `x != x` NaN check, `x / x` and
-`x - x`, which numeric code writes on purpose to build a NaN, a one or a zero, and `=>`.
+report nothing: `x + x`, `x * x`, `x ** x` and `x ^ x`, the shifts, the `x != x` NaN check
+and Lua's `x ~= x`, Lua's `s .. s`, `x / x`, `x // x` and `x - x`, which numeric code writes
+on purpose to build a NaN, a one or a zero, and `=>`.
 Without types the rule cannot tell a float `x - x` from an integer one, so an integer typo
 of that form goes unreported.
 

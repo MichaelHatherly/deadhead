@@ -3,7 +3,7 @@ use std::path::Path;
 use deadhead_core::{GrammarSource, TEST_PATHS};
 use deadhead_grammars::Registry;
 
-const LANGUAGES: [&str; 12] = [
+const LANGUAGES: [&str; 13] = [
     "bash",
     "c",
     "cpp",
@@ -11,6 +11,7 @@ const LANGUAGES: [&str; 12] = [
     "java",
     "javascript",
     "julia",
+    "lua",
     "php",
     "python",
     "ruby",
@@ -20,7 +21,7 @@ const LANGUAGES: [&str; 12] = [
 
 // TypeScript ships two grammars, its TSX dialect one more profile under the same name.
 #[test]
-fn registry_ships_the_twelve_languages() {
+fn registry_ships_the_thirteen_languages() {
     let registry = Registry::new();
     let mut names: Vec<_> = registry.profiles().map(|p| &*p.name).collect();
     names.sort_unstable();
@@ -69,6 +70,7 @@ fn language_for(path: &str) -> Option<String> {
 fn each_shipped_extension_maps_to_its_language() {
     let expected = [
         ("jl", "julia"),
+        ("lua", "lua"),
         ("py", "python"),
         ("sh", "bash"),
         ("bash", "bash"),

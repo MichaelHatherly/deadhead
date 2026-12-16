@@ -106,6 +106,9 @@ fn builtin_profiles() -> Vec<LanguageProfile> {
         bundled!("julia", &["jl"], tree_sitter_julia::LANGUAGE)
             .with_line_comment("#")
             .with_block_comment("#=", "=#"),
+        bundled!("lua", &["lua"], tree_sitter_lua::LANGUAGE)
+            .with_line_comment("--")
+            .with_block_comment("--[[", "]]"),
         bundled!("php", &["php"], tree_sitter_php::LANGUAGE_PHP)
             .with_c_comments()
             .with_line_comment("#")

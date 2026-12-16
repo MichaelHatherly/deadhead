@@ -480,6 +480,24 @@ fn idiomatic_empty_handlers_are_empty_catches() {
     );
 }
 
+// Lua spells inequality `~=`, power `^` and floor division `//`, and repeats a string with
+// `..`: the NaN check, a square, an identity and a doubling, none a typo.
+#[test]
+fn lua_operators_where_equal_operands_are_ordinary() {
+    check_in(
+        identical_operands,
+        "lua",
+        &[
+            ("local nan = x ~= x\n", 0),
+            ("local sq = x ^ x\n", 0),
+            ("local one = x // x\n", 0),
+            ("local twice = s .. s\n", 0),
+            ("local same = x == x\n", 1),
+            ("local v = a and a or b\n", 1),
+        ],
+    );
+}
+
 // Bash writes a comparison as a binary expression in a test command.
 #[test]
 fn bash_compares_in_a_test_command() {
@@ -1122,6 +1140,20 @@ fn unused_locals_across_languages() {
             ("ruby", "def f\n  x = 1\n  x\nend\n", 0),
             ("rust", "fn f() -> i32 {\n  let a = 1;\n  2\n}\n", 1),
             ("rust", "fn f() -> i32 {\n  let a = 1;\n  a\n}\n", 0),
+            ("lua", "function f()\n  local x = 1\n  return 2\nend\n", 1),
+            ("lua", "function f()\n  local x = 1\n  return x\nend\n", 0),
+            // A `<close>` local runs its `__close` as its scope ends, unread; a `<const>`
+            // one is a plain local.
+            (
+                "lua",
+                "function f()\n  local h <close> = guard()\n  return 1\nend\n",
+                0,
+            ),
+            (
+                "lua",
+                "function f()\n  local h <const> = guard()\n  return 1\nend\n",
+                1,
+            ),
         ],
     );
 }

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- deadhead reads Lua (`.lua`), with concept, scopes and imports queries, test-file
+  conventions and a linkage. A file reaches a module's members through the local its
+  `require` binds, as `m.f()`, so the cross-file rules apply to Lua. A function bound by
+  `local f = function` or `M.f = function` is named `f`.
+
 ### Changed
 
 - The macOS release binaries and wheels are cross-compiled on Linux with cargo-zigbuild, as
@@ -14,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `identical_operands` reads more operators as ones where equal operands are written on
+  purpose, so Catch2's count goes from 45 to 44:
+  - `x ^ x`, a power or a xor to zero
+  - `x // x`, an identity
+  - Lua's `x ~= x`, the NaN check
+  - Lua's `s .. s`, a doubling
 - A Julia macro is reached only as `@name`, so a plain `name`, such as a parameter, no
   longer counts as a use of a same-named macro, and `@name` no longer reaches a function.
   A macro used only through a plain name now reports `unreferenced`, and Flux's

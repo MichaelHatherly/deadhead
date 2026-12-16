@@ -60,10 +60,20 @@ impl<'a> FileView<'a> {
         self.flat.named_children(node).last()
     }
 
-    /// The `@def_name` held by `node`'s parent, a sibling outside its subtree: an anonymous
-    /// callable bound to a name (`const f = () => ...`) carries its name on its binder.
+    /// The `@def_name` held by `node`'s binder, outside its subtree: an anonymous callable
+    /// bound to a name (`const f = () => ...`) carries its name on its binder. The binder is
+    /// `node`'s parent, past any that holds `node` alone, as Lua's list of assigned values
+    /// does in `local f = function`. A binding sits inside one statement, so the walk stops
+    /// at a body or a callable: a returned closure takes no name from its function.
     pub fn binder_name(&self, node: NodeId) -> Option<NodeId> {
-        self.index.def_name_held_by(self.flat.parent(node)?)
+        let mut binder = self.flat.parent(node)?;
+        while self.flat.named_children(binder).nth(1).is_none()
+            && !self.index[ConceptName::Body].contains(binder)
+            && !self.index.is_function(binder)
+        {
+            binder = self.flat.parent(binder)?;
+        }
+        self.index.def_name_held_by(binder)
     }
 
     /// The name a unit is labelled by; see [`Self::node_name`].

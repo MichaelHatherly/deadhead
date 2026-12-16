@@ -38,7 +38,7 @@ impl World {
         Self { tmp }
     }
 
-    /// Every language's fixtures, twelve grammars.
+    /// Every language's fixtures, thirteen grammars.
     pub fn full() -> Self {
         let tmp = TempDir::new().unwrap();
         copy_dir(Path::new(CORPUS), &tmp.path().join("src"));

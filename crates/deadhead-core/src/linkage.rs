@@ -43,11 +43,14 @@ impl ModuleRegion {
 }
 
 /// One import statement: the module string its `@import.from` names, the names it brings
-/// into scope (empty for a whole-module import), and the 1-based line it sits on.
+/// into scope (empty for a whole-module import), the local its `@import.alias` binds the
+/// module to, and the 1-based line it sits on. A module bound to an alias is reached through
+/// it, its names qualified by it as Lua's `m.f`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportStatement {
     pub module_name: String,
     pub names: BTreeSet<String>,
+    pub alias: Option<String>,
     pub line: usize,
 }
 
@@ -73,13 +76,14 @@ pub(crate) enum Role {
     Import,
     ImportFrom,
     ImportName,
+    ImportAlias,
     IncludePath,
     /// A predicate helper (`@_x`) or an `@import.*` capture nothing reads.
     Ignored,
 }
 
 /// Each imports query capture name a role reads, by name.
-const ROLE_NAMES: [(&str, Role); 10] = [
+const ROLE_NAMES: [(&str, Role); 11] = [
     ("module", Role::Module),
     ("module.name", Role::ModuleName),
     ("module.base", Role::ModuleBase),
@@ -89,6 +93,7 @@ const ROLE_NAMES: [(&str, Role); 10] = [
     ("import", Role::Import),
     ("import.from", Role::ImportFrom),
     ("import.name", Role::ImportName),
+    ("import.alias", Role::ImportAlias),
     ("include.path", Role::IncludePath),
 ];
 
@@ -125,6 +130,7 @@ struct RawCaptures {
     imports: Vec<NodeId>,
     froms: Vec<NodeId>,
     names: Vec<NodeId>,
+    aliases: Vec<NodeId>,
 }
 
 impl RawCaptures {
@@ -139,6 +145,7 @@ impl RawCaptures {
             Role::Import => &mut self.imports,
             Role::ImportFrom => &mut self.froms,
             Role::ImportName => &mut self.names,
+            Role::ImportAlias => &mut self.aliases,
             Role::Export | Role::ExternalRoot | Role::IncludePath | Role::Ignored => return None,
         })
     }
@@ -285,8 +292,9 @@ fn first(texts: Vec<String>) -> String {
     texts.into_iter().next().unwrap_or_default()
 }
 
-/// Each `@import` statement paired with the first `@import.from` inside it and every
-/// `@import.name` inside it. A statement naming no module declares nothing and is dropped.
+/// Each `@import` statement paired with the first `@import.from` and `@import.alias` inside
+/// it and every `@import.name` inside it. A statement naming no module declares nothing and
+/// is dropped.
 fn import_statements(raw: &RawCaptures, flat: &FlatTree, source: &str) -> Vec<ImportStatement> {
     let mut out = Vec::new();
     for &statement in &raw.imports {
@@ -306,9 +314,15 @@ fn import_statements(raw: &RawCaptures, flat: &FlatTree, source: &str) -> Vec<Im
             .filter(|n| inside(n))
             .map(|&n| name_text(flat, n, source).to_owned())
             .collect();
+        let alias = raw
+            .aliases
+            .iter()
+            .find(|n| inside(n))
+            .map(|&n| name_text(flat, n, source).to_owned());
         out.push(ImportStatement {
             module_name: module_name.to_owned(),
             names,
+            alias,
             line: line_of(flat, statement),
         });
     }
@@ -474,6 +488,27 @@ fn has_modifier(flat: &FlatTree, decl: NodeId, keyword: &str) -> bool {
     flat.children(decl)
         .filter(|&c| flat.kind_name(c) == "modifiers")
         .any(|c| flat.children(c).any(|m| flat.kind_name(m) == keyword))
+}
+
+/// Lua: a `local function` or `local` name is private to its file; a global function or a
+/// member of a table is reachable from outside it. A `local` declaration holds its names in
+/// a list, directly or under the assignment giving them values.
+fn lua_visibility(flat: &FlatTree, _: &str, def: NodeId) -> Visibility {
+    let local = flat
+        .parent(def)
+        .is_some_and(|holder| match flat.kind_name(holder) {
+            "function_declaration" => flat.children(holder).any(|c| flat.kind_name(c) == "local"),
+            "variable_list" => flat
+                .ancestors(holder)
+                .take(2)
+                .any(|n| flat.kind_name(n) == "variable_declaration"),
+            _ => false,
+        });
+    if local {
+        Visibility::Private
+    } else {
+        Visibility::Public
+    }
 }
 
 /// PHP: only a method marked `private` is private.
@@ -857,7 +892,7 @@ const fn link(
 
 /// Every language with a linkage, by name. A language missing here sees nothing across
 /// the file boundary.
-pub static LINKAGES: [(&str, Linkage); 11] = {
+pub static LINKAGES: [(&str, Linkage); 12] = {
     use LinkageModel::{Directory, Import, Package, Splice};
     [
         (
@@ -927,6 +962,23 @@ pub static LINKAGES: [(&str, Linkage); 11] = {
                 capitalized_public,
                 no_visibility,
             ),
+        ),
+        (
+            "lua",
+            Linkage {
+                access: Some(ModuleAccess {
+                    access: "dot_index_expression",
+                    separator: ".",
+                    macro_name: None,
+                }),
+                ..link(
+                    Import,
+                    lua_resolve,
+                    member_exported,
+                    modifier_public,
+                    lua_visibility,
+                )
+            },
         ),
         (
             "python",
@@ -1026,6 +1078,12 @@ fn import_exported(_: &CorpusDef, _: &BTreeSet<String>) -> bool {
 /// public for the spliced file defining it.
 fn in_export_list(def: &CorpusDef, exports: &BTreeSet<String>) -> bool {
     exports.contains(&def.name)
+}
+
+/// Lua: a module is the table its file returns, so a requiring file reaches only the
+/// functions stored in a table, never the module's locals or globals.
+fn member_exported(def: &CorpusDef, _: &BTreeSet<String>) -> bool {
+    def.namespace == Namespace::Members
 }
 
 /// Python: public unless the name leads with an underscore.
@@ -1302,6 +1360,13 @@ const JS_SOURCE_EXTENSIONS: [&str; 6] = [".js", ".jsx", ".mjs", ".cjs", ".ts", "
 /// names the emitted `.js` while the source is `.ts`, so such a specifier is also tried
 /// with the extension dropped.
 const JS_OUTPUT_EXTENSIONS: [&str; 4] = [".js", ".jsx", ".mjs", ".cjs"];
+
+/// Lua: `require("a.b")` names `a/b.lua`, or the package `a/b/init.lua`, along a search
+/// path the source does not hold, so either matches by suffix.
+fn lua_resolve(target: &str, _: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    let rel = target.replace('.', "/");
+    corpus.suffix_match(&[format!("{rel}.lua"), format!("{rel}/init.lua")])
+}
 
 /// A JavaScript or TypeScript module specifier. A relative one names a path beside the
 /// importing file, and a bare one the paths its project config's `paths` or `baseUrl` map
@@ -1581,7 +1646,8 @@ impl VisibilityIndex<'_> {
     }
 
     /// The cross-file names an importing file sees: per import statement, the definitions
-    /// of each resolved module file the statement names and the module exports.
+    /// of each resolved module file the statement names and the module exports, each under
+    /// the statement's alias where it binds one.
     fn import_visible(&self, at: usize, link: &Linkage) -> Visible {
         let mut names = Visible::new();
         let from = self.corpus.path(at);
@@ -1594,7 +1660,13 @@ impl VisibilityIndex<'_> {
                     && (link.is_exported)(d, exports)
                     && (statement.names.is_empty() || statement.names.contains(&d.name))
                 {
-                    see(&mut names, d.name.clone(), di);
+                    let name = match (&statement.alias, link.access) {
+                        (Some(alias), Some(access)) => {
+                            format!("{alias}{}{}", access.separator, d.name)
+                        }
+                        _ => d.name.clone(),
+                    };
+                    see(&mut names, name, di);
                 }
             }
         }
