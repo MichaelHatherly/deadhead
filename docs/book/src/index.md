@@ -42,7 +42,7 @@ Check that it runs:
 
 ```console
 $ deadhead --version
-deadhead 0.3.0
+deadhead 0.4.0
 ```
 
 ## Usage
