@@ -2035,17 +2035,19 @@ impl VisibilityIndex<'_> {
                 })
                 .collect()
         };
-        let mut names = Visible::new();
+        let mut bound_names = Visible::new();
         for statement in self.files[at].linkage().imports() {
             for module in module_names(&statement.module_name) {
                 let bound = statement.alias.as_deref().map(|a| alias_name(a, &module));
                 for di in exported(&module) {
                     let name = &self.defs[di].name;
-                    let key = bound.map_or_else(|| name.clone(), |b| format!("{b}{separator}{name}"));
-                    see(&mut names, key, di);
+                    let key =
+                        bound.map_or_else(|| name.clone(), |b| format!("{b}{separator}{name}"));
+                    see(&mut bound_names, key, di);
                 }
             }
         }
+        let mut full_names = Visible::new();
         let read: BTreeSet<String> = unbound_references(&self.files[at])
             .into_iter()
             .map(|r| r.name)
@@ -2054,15 +2056,14 @@ impl VisibilityIndex<'_> {
             let Some((module, name)) = full.rsplit_once(separator) else {
                 continue;
             };
-            for di in exported(module).into_iter().filter(|&di| self.defs[di].name == name) {
-                see(&mut names, full.clone(), di);
+            for di in exported(module)
+                .into_iter()
+                .filter(|&di| self.defs[di].name == name)
+            {
+                see(&mut full_names, full.clone(), di);
             }
         }
-        for dis in names.values_mut() {
-            let mut seen = BTreeSet::new();
-            dis.retain(|&di| seen.insert(di));
-        }
-        names
+        merge_visible(bound_names, full_names)
     }
 
     /// The same-package type names a file sees: the top-level types its sibling files

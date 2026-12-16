@@ -6,7 +6,8 @@
 ; --- Callables ---
 ; Each clause of a named function is a unit: `def f(0)` and `def f(n)` are two. A head with
 ; no body, a protocol's `def f(x)` or a default-argument header, declares and runs nothing.
-; A function whose body is a `do:` keyword, `def f(x), do: x`, holds it as an argument.
+; A function whose body is a `do:` keyword, `def f(x), do: x`, holds it as an argument: the
+; keyword list is its body.
 ((call
    target: (identifier) @_def
    (arguments
@@ -20,8 +21,7 @@
 
 ((call
    target: (identifier) @_def
-   (arguments
-     (keywords . (pair key: (keyword) @_do value: (_) @body)))) @short_function
+   (arguments (keywords . (pair key: (keyword) @_do)) @body)) @short_function
  (#any-of? @_def "def" "defp" "defmacro" "defmacrop" "defguard" "defguardp")
  (#match? @_do "^do:"))
 
@@ -64,8 +64,11 @@
 ((call target: (identifier) @_k (do_block) @body)
  (#not-any-of? @_k "case" "cond" "receive"))
 [(else_block) (after_block)] @body
-[(do_block) (else_block) (after_block) (rescue_block) (catch_block)]
-  (stab_clause right: (body) @body)
+[(do_block (stab_clause right: (body) @body))
+ (else_block (stab_clause right: (body) @body))
+ (after_block (stab_clause right: (body) @body))
+ (rescue_block (stab_clause right: (body) @body))
+ (catch_block (stab_clause right: (body) @body))]
 ((call
    target: (identifier) @_k
    (arguments (keywords (pair key: (keyword) @_branch value: (_) @body))))
@@ -93,7 +96,10 @@
 ; `case`, `cond` and `receive` choose among arms. Every arm is a path; an arm matching
 ; anything, `_ ->` or a bare variable in a `case`, or `true ->` in a `cond`, is the default
 ; and no decision, as a `switch`'s `default` is none.
-((call target: (identifier) @_k) @multiway @switch @nesting @conditional
+; A pattern step holds at most three captures, so a `case` takes its fourth from a second.
+((call target: (identifier) @_k) @multiway @switch @nesting
+ (#any-of? @_k "case" "cond" "receive"))
+((call target: (identifier) @_k) @conditional
  (#any-of? @_k "case" "cond" "receive"))
 ((call target: (identifier) @_k (do_block (stab_clause) @arm @case))
  (#any-of? @_k "case" "cond" "receive"))
@@ -129,10 +135,11 @@
 [(rescue_block (stab_clause right: (body . (nil) @trivial_body .)))
  (catch_block (stab_clause right: (body . (nil) @trivial_body .)))]
 
-; `catch kind, value` with any kind but `:throw` catches exits too. A bare `rescue` catches
-; exceptions only, and `catch value` only throws.
-((catch_block (stab_clause left: (arguments . (_) @_kind . (_) .)) @broad_catch)
- (#not-eq? @_kind ":throw"))
+; `catch kind, value` catches exits when its kind is a variable, which takes every kind, or
+; `:exit`. A bare `rescue` catches exceptions only, and `catch value` only throws.
+[(catch_block (stab_clause left: (arguments . (identifier) . (_) .)) @broad_catch)
+ ((catch_block (stab_clause left: (arguments . (atom) @_kind . (_) .)) @broad_catch)
+  (#eq? @_kind ":exit"))]
 
 ; A statement raising, throwing or exiting never returns. A program can rebind none of these
 ; names short of shadowing a `Kernel` import, which it rarely does.

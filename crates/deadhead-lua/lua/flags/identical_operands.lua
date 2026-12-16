@@ -9,14 +9,14 @@ local normalized_text, ends_differ = flags.normalized_text, flags.ends_differ
 local M = { layout = 3 }
 
 -- Operators where two equal operands are ordinary, not a mistake: doubling (`x + x`, Lua's
--- `s .. s`), scaling (`x * x`, `x ^ x` as a power), shifts, the `x != x` NaN check (Lua's
--- `~=`), `x / x`, `x // x` and `x - x` NaN, identity or zero construction, `x ^ x` as a
--- zeroing xor, and `=>` pair construction, where an identity entry is a canonicalisation
--- table.
+-- `s .. s`, Elixir's `s <> s` and `l ++ l`), scaling (`x * x`, `x ^ x` as a power), shifts,
+-- the `x != x` NaN check (Lua's `~=`), `x / x`, `x // x`, `x - x` and Elixir's `l -- l`
+-- NaN, identity or zero construction, `x ^ x` as a zeroing xor, and `=>` pair
+-- construction, where an identity entry is a canonicalisation table.
 local IDEMPOTENT = {
   ["+"] = true, ["*"] = true, ["**"] = true, ["^"] = true, ["<<"] = true, [">>"] = true,
-  ["/"] = true, ["//"] = true, ["-"] = true, [".."] = true,
-  ["!="] = true, ["!=="] = true, ["~="] = true, ["=>"] = true,
+  ["/"] = true, ["//"] = true, ["-"] = true, [".."] = true, ["<>"] = true, ["++"] = true,
+  ["--"] = true, ["!="] = true, ["!=="] = true, ["~="] = true, ["=>"] = true,
 }
 
 local function identical(t, n)

@@ -519,6 +519,19 @@ struct Profile {
 
 const PROFILES: &[Profile] = &[
     Profile {
+        lang: "elixir",
+        src: "def f(x, y) do\n  # TODO\n  if x > 0 and y > 0 do\n    for i <- [1, 2], do: i\n  end\n  0\nend\n",
+        cyclomatic: 4,
+        cognitive: 4,
+        params: 2,
+        nesting: 2,
+        length: 7,
+        boolean: 1,
+        returns: 0,
+        catches: 0,
+        stubs: 1,
+    },
+    Profile {
         lang: "bash",
         src: "f() {\n  # TODO\n  if [ \"$1\" -gt 0 ] && [ \"$2\" -gt 0 ]; then\n    for i in 1 2; do echo $i; done\n  fi\n}\n",
         cyclomatic: 4,
@@ -1165,5 +1178,50 @@ fn npath_reads_bash_loops_and_cases() {
         Indexed::only_metric,
         npath,
         &cases.map(|(src, want)| ("bash", src, want)),
+    );
+}
+
+// A `case` arm that binds the whole value, `_` or `other`, and a `cond` arm on `true` match
+// every value, so neither is a decision.
+#[test]
+fn an_elixir_catch_all_arm_is_no_decision() {
+    assert_metric_in(
+        Indexed::only_metric,
+        cyclomatic,
+        "elixir",
+        &[
+            (
+                "def f(x) do\n  case x do\n    1 -> :a\n    _ -> :b\n  end\nend\n",
+                2,
+            ),
+            (
+                "def f(x) do\n  case x do\n    1 -> :a\n    other -> other\n  end\nend\n",
+                2,
+            ),
+            (
+                "def f(x) do\n  case x do\n    1 -> :a\n    2 -> :b\n  end\nend\n",
+                3,
+            ),
+            (
+                "def f(x) do\n  cond do\n    x > 1 -> :a\n    true -> :b\n  end\nend\n",
+                2,
+            ),
+        ],
+    );
+}
+
+// A default, a pattern and a guard each leave one parameter per argument.
+#[test]
+fn elixir_parameter_count_reads_one_per_argument() {
+    assert_metric_in(
+        Indexed::only_metric,
+        parameter_count,
+        "elixir",
+        &[
+            ("def f(a, b \\\\ 1), do: a\n", 2),
+            ("def f(%{k: v}, [h | t]), do: {v, h, t}\n", 2),
+            ("def f(a, b) when a > b, do: a\n", 2),
+            ("def f, do: 1\n", 0),
+        ],
     );
 }

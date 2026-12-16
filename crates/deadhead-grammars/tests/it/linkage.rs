@@ -790,7 +790,8 @@ fn a_zig_declaration_is_private_unless_pub() {
     );
 }
 
-const ELIXIR_MODULE: &str = "defmodule A.B do\n  def f(x), do: g(x)\n  defp g(x), do: x\n  defmacro m(ast), do: ast\nend\n";
+const ELIXIR_MODULE: &str =
+    "defmodule A.B do\n  def f(x), do: g(x)\n  defp g(x), do: x\n  defmacro m(ast), do: ast\nend\n";
 
 // An Elixir module is named in its source, wherever its file sits, so any file reaches its
 // public functions by that name. A private one, or a bare name, stays out of reach.

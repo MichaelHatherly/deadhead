@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `trivial_wrapper` count goes from 334 to 328 and its `duplicate` count from 114 to 115.
 - A scan publishes its cache while another deadhead process reads the cache index, where
   Windows used to refuse the publish with "Access is denied".
+- `unused_parameter` no longer reports a name two parameters of one callable share, which
+  Elixir's `f(x, x)` reads as an equality match. In C++ a macro written after a parameter's
+  type parses as its name, so Catch2's count goes from 68 to 28 where two parameters carry
+  the same macro.
 
 ## [0.3.0] - 2026-12-14
 

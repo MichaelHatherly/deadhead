@@ -2294,3 +2294,186 @@ fn swift_shadowed_variables() {
         ],
     );
 }
+
+// Elixir joins two strings with `<>` and two lists with `++`, and `--` takes a list from
+// itself: a doubling and an emptying, none a typo.
+#[test]
+fn elixir_operators_where_equal_operands_are_ordinary() {
+    check_in(
+        identical_operands,
+        "elixir",
+        &[
+            ("def f(s), do: s <> s\n", 0),
+            ("def f(l), do: l ++ l\n", 0),
+            ("def f(l), do: l -- l\n", 0),
+            ("def f(x), do: x == x\n", 1),
+            ("def f(a), do: a and a\n", 1),
+        ],
+    );
+}
+
+// A parameter is a bare name, one with a default, or the name a pattern binds whole. A
+// `do:` body is read as a body, and a head without one declares its parameters.
+#[test]
+fn elixir_unused_parameters() {
+    check_in(
+        unused_parameters,
+        "elixir",
+        &[
+            ("def f(a, b), do: a\n", 1),
+            ("def f(a, _b), do: a\n", 0),
+            ("def f(a, b \\\\ 1), do: a\n", 1),
+            ("def f(%{k: v} = m), do: v\n", 1),
+            ("def f(%{k: v} = m), do: {v, m}\n", 0),
+            ("def f(a, b) do\n  a\nend\n", 1),
+            ("def f(a, b) when b > 0, do: a\n", 0),
+            ("def f(a, b \\\\ 1)\n", 0),
+            ("defp f({:a, _} = alias, env), do: {alias, env}\n", 0),
+            ("defp f(ref, ref), do: :ok\n", 0),
+            (
+                "defmacro m(opts) do\n  quote do\n    @o unquote(opts)\n  end\nend\n",
+                0,
+            ),
+        ],
+    );
+}
+
+// A pattern binds each name it holds; a pinned `^x` reads one. Binding a name again in the
+// same block makes one variable.
+#[test]
+fn elixir_unused_locals() {
+    check_in(
+        unused_locals,
+        "elixir",
+        &[
+            ("def f do\n  x = 1\n  2\nend\n", 1),
+            ("def f do\n  x = 1\n  x = x + 1\n  x\nend\n", 0),
+            ("def f do\n  {:ok, v} = g()\n  1\nend\n", 1),
+            ("def f do\n  {:ok, _v} = g()\n  1\nend\n", 0),
+            ("def f(x) do\n  ^x = g()\n  1\nend\n", 0),
+            (
+                "def f do\n  case g() do\n    {:ok, v} -> 1\n  end\nend\n",
+                1,
+            ),
+            ("def f do\n  for x <- g(), do: x\nend\n", 0),
+            ("def f do\n  cond do\n    x > 1 -> 1\n  end\nend\n", 0),
+            ("def f do\n  alias = g()\n  alias\nend\n", 0),
+            ("def f(d) do\n  <<x::binary>> = d\n  x\nend\n", 0),
+            (
+                "def f(d) do\n  <<_::16, x::binary-size(2)>> = d\n  x\nend\n",
+                0,
+            ),
+            ("def f(d) do\n  <<x::utf8, _::binary>> = d\n  x\nend\n", 0),
+            (
+                "def f do\n  quote do\n    unquote(c) = g(unquote(c))\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f do\n  with u when is_binary(u) <- g(), do: u\nend\n",
+                0,
+            ),
+            ("def f do\n  x = g()\n  @a x\nend\n", 0),
+            ("def f(x) do\n  y = -h(x)\n  y\nend\n", 0),
+        ],
+    );
+}
+
+// Elixir rebinds a name by matching it again, in an arm, a `fn` clause or a nested block as in
+// a statement, so no binding hides another.
+#[test]
+fn elixir_rebinding_shadows_nothing() {
+    check_in(
+        shadowed_variables,
+        "elixir",
+        &[
+            ("def f(x) do\n  case g() do\n    x -> x\n  end\nend\n", 0),
+            ("def f(x) do\n  Enum.map(x, fn x -> x end)\nend\n", 0),
+            (
+                "def f(x, c) do\n  if c do\n    x = x + 1\n    x\n  end\nend\n",
+                0,
+            ),
+            ("def f do\n  y = 1\n  y = y + 1\n  y\nend\n", 0),
+        ],
+    );
+}
+
+// A `rescue`, `else` or `after` block runs after a jump in the `do` part before it.
+#[test]
+fn elixir_code_after_a_raise_is_unreachable_until_a_handler() {
+    check_in(
+        unreachable_statements,
+        "elixir",
+        &[
+            ("def f do\n  raise \"x\"\n  1\nend\n", 1),
+            ("def f do\n  raise \"x\"\nrescue\n  e -> e\nend\n", 0),
+            (
+                "def f(c) do\n  if c do\n    raise \"x\"\n  else\n    1\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f do\n  g(fn ->\n    throw(:x)\n    1\n  end)\nend\n",
+                1,
+            ),
+            ("def f(x) do\n  x = raise_if(x)\n  x\nend\n", 0),
+        ],
+    );
+}
+
+// The arms of a keyword `if` and of a `case` are compared. A block `if` holds its `else`
+// inside its `do`, so its arms never are, and a `fn` body is no arm.
+#[test]
+fn elixir_duplicate_branches() {
+    check_in(
+        duplicate_branches,
+        "elixir",
+        &[
+            ("def f(c), do: if(c, do: g(), else: g())\n", 1),
+            ("def f(c), do: if(c, do: g(), else: h())\n", 0),
+            (
+                "def f(x) do\n  case x do\n    1 -> g()\n    2 -> g()\n  end\nend\n",
+                1,
+            ),
+            (
+                "def f(x) do\n  case x do\n    1 -> g()\n    2 -> h()\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f(c, l, m) do\n  if c do\n    Enum.map(l, fn x -> x end)\n  else\n    Enum.map(m, fn x -> x end)\n  end\nend\n",
+                0,
+            ),
+        ],
+    );
+}
+
+// A `rescue` or `catch` clause is a handler. One returning only `nil` swallows the error.
+// `catch kind, value` catches exits when its kind is a variable or `:exit`.
+#[test]
+fn elixir_handlers() {
+    check_in(
+        empty_catches,
+        "elixir",
+        &[
+            (
+                "def f do\n  try do\n    g()\n  rescue\n    _ -> nil\n  end\nend\n",
+                1,
+            ),
+            (
+                "def f do\n  try do\n    g()\n  rescue\n    e -> log(e)\n  end\nend\n",
+                0,
+            ),
+            ("def f do\n  g()\ncatch\n  _, _ -> nil\nend\n", 1),
+        ],
+    );
+    check_in(
+        broad_catches,
+        "elixir",
+        &[
+            ("def f do\n  g()\ncatch\n  _, _ -> :error\nend\n", 1),
+            ("def f do\n  g()\ncatch\n  :exit, _ -> :error\nend\n", 1),
+            ("def f do\n  g()\ncatch\n  :throw, v -> v\nend\n", 0),
+            ("def f do\n  g()\ncatch\n  v -> v\nend\n", 0),
+            ("def f do\n  g()\nrescue\n  e -> e\nend\n", 0),
+            ("def f do\n  g()\ncatch\n  :error, e -> e\nend\n", 0),
+        ],
+    );
+}
