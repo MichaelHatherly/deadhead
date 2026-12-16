@@ -615,6 +615,58 @@ fn unreferenced_reads_a_module_level_lua_local_as_a_definition() {
     );
 }
 
+// A Zig declaration without `pub` is private to its file, so an unused one is dead, a
+// function or a value. An `export` declaration is handed to the linker, and a struct's
+// methods are reached through values deadhead does not type. The compiler rejects a `main`
+// without `pub`, so a private one is as dead as any function.
+#[test]
+fn unreferenced_reads_a_private_zig_declaration_as_a_definition() {
+    let src = "const std = @import(\"std\");\nconst dead_value = 1;\nconst used = 2;\n\
+               fn dead_fn() void {}\nfn helper() i32 { return used; }\n\
+               pub fn open() i32 { return helper(); }\nexport fn c_entry() void {}\n\
+               fn main() void {}\nconst S = struct {\n    fn get(self: S) void { _ = self; }\n};\n\
+               pub const T = S;\n";
+    assert_unreferenced(
+        "zig",
+        "a.zig",
+        src,
+        &["dead_fn", "dead_value", "main", "std"],
+    );
+}
+
+// Zig evaluates a container-level declaration only when something uses it, so the names
+// its initializer reads, its own through `std.mem.Allocator` or a dead struct's callees
+// among them, are used only if it is.
+#[test]
+fn a_zig_declaration_initializer_runs_only_when_used() {
+    let src = "const std = @import(\"std\");\nconst Allocator = std.mem.Allocator;\n\
+               const Used = std.mem.Used;\npub fn f(u: Used) void { _ = u; }\n\
+               const S = struct {\n    fn get() i32 { return helper(); }\n};\n\
+               fn helper() i32 { return 1; }\n";
+    assert_unreferenced("zig", "a.zig", src, &["Allocator", "S", "helper"]);
+    assert_sites_in(
+        "zig",
+        &[
+            ("b.zig", "pub fn helper() i32 { return 1; }\n"),
+            (
+                "a.zig",
+                "const helper = @import(\"b.zig\").helper;\npub fn f() void {}\n",
+            ),
+        ],
+        &[("a.zig", "helper")],
+    );
+}
+
+// A field's default value and a type position read a declaration; an error name is its
+// own namespace, read by no declaration.
+#[test]
+fn a_zig_field_default_reads_a_declaration_and_an_error_name_none() {
+    let src = "const default_size = 4;\nconst err_name = 1;\n\
+               pub const Options = struct {\n    size: u8 = default_size,\n};\n\
+               pub const e = error.err_name;\npub const E = error{err_name};\n";
+    assert_unreferenced("zig", "a.zig", src, &["err_name"]);
+}
+
 // A `repeat` body's locals reach its `until` condition, so the condition reads the body's
 // `count` and leaves the module-level one unused.
 #[test]

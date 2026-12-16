@@ -71,7 +71,7 @@ fn assert_bindings_of(lang: &str, src: &str, expected: &[(&str, usize, usize)]) 
     assert_eq!(found, want, "{src}");
 }
 
-const LANGUAGE_BINDING_CASES: [(&str, &str, usize, usize); 11] = [
+const LANGUAGE_BINDING_CASES: [(&str, &str, usize, usize); 12] = [
     (
         "bash",
         "helper() {\n  echo $1\n}\nf() {\n  helper $1\n}\n",
@@ -136,6 +136,12 @@ const LANGUAGE_BINDING_CASES: [(&str, &str, usize, usize); 11] = [
         "typescript",
         "function helper(x: number): number { return x + 1; }\nfunction f(a: number): number { return helper(a); }\n",
         2,
+        1,
+    ),
+    (
+        "zig",
+        "fn helper(x: i32) i32 {\n    return x + 1;\n}\nfn f(a: i32) i32 {\n    return helper(a);\n}\n",
+        5,
         1,
     ),
 ];
@@ -680,6 +686,26 @@ fn a_go_method_is_reached_only_through_a_selector() {
             ("size", 10, 4),
             ("size", 11, 7),
             ("size", 11, 4),
+        ],
+    );
+}
+
+// A Zig container's declarations are in scope across it, so a method calls a sibling bare
+// or through `self`, and a field is reached only after `.`. A destructuring declaration
+// binds each name after its keyword.
+#[test]
+fn a_zig_container_reaches_its_declarations_bare_and_its_fields_after_a_dot() {
+    assert_bindings_of(
+        "zig",
+        "const S = struct {\n    count: i32,\n    fn get(self: S) i32 {\n        return self.count + twice(self);\n    }\n\
+               fn twice(self: S) i32 {\n        return self.get() * 2;\n    }\n};\n\
+               fn f(o: ?i32) i32 {\n    const a, const b = pair();\n    if (o) |count| return count + a + b;\n    return 0;\n}\n",
+        &[
+            ("count", 4, 2),
+            ("twice", 4, 6),
+            ("get", 7, 3),
+            ("a", 12, 11),
+            ("b", 12, 11),
         ],
     );
 }

@@ -511,6 +511,18 @@ fn lua_visibility(flat: &FlatTree, _: &str, def: NodeId) -> Visibility {
     }
 }
 
+/// Zig: a declaration marked `pub` is public, any other private to its file.
+fn zig_visibility(flat: &FlatTree, _: &str, def: NodeId) -> Visibility {
+    let public = flat
+        .parent(def)
+        .is_some_and(|decl| flat.children(decl).any(|c| flat.kind_name(c) == "pub"));
+    if public {
+        Visibility::Public
+    } else {
+        Visibility::Private
+    }
+}
+
 /// PHP: only a method marked `private` is private.
 fn php_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
     let Some(decl) = flat.parent(def) else {
@@ -858,6 +870,9 @@ pub enum LinkageFlag {
     /// table holding both then means a macro scoped each apart, so a reference to the
     /// variable may name the function.
     OneBindingPerName,
+    /// A module-level declaration's initializer runs only when something uses the
+    /// declaration, so the names it reads are used only through it.
+    DeclarationsRunOnUse,
 }
 
 impl std::fmt::Debug for Linkage {
@@ -892,7 +907,7 @@ const fn link(
 
 /// Every language with a linkage, by name. A language missing here sees nothing across
 /// the file boundary.
-pub static LINKAGES: [(&str, Linkage); 12] = {
+pub static LINKAGES: [(&str, Linkage); 13] = {
     use LinkageModel::{Directory, Import, Package, Splice};
     [
         (
@@ -1042,6 +1057,24 @@ pub static LINKAGES: [(&str, Linkage); 12] = {
                 modifier_public,
                 php_visibility,
             ),
+        ),
+        (
+            "zig",
+            Linkage {
+                access: Some(ModuleAccess {
+                    access: "field_expression",
+                    separator: ".",
+                    macro_name: None,
+                }),
+                flags: &[LinkageFlag::DeclarationsRunOnUse],
+                ..link(
+                    Import,
+                    zig_resolve,
+                    modifier_public,
+                    modifier_public,
+                    zig_visibility,
+                )
+            },
         ),
     ]
 };
@@ -1441,6 +1474,20 @@ fn java_resolve(target: &str, _: &str, corpus: &CorpusPaths) -> Vec<usize> {
 fn php_resolve(target: &str, _: &str, corpus: &CorpusPaths) -> Vec<usize> {
     let rel = target.trim_matches('\\').replace('\\', "/");
     corpus.suffix_match(&[format!("{rel}.php")])
+}
+
+/// Zig: `@import("a/b.zig")` names a file relative to the importing one. Any other string
+/// names a package, `std` or one a build script maps, which the source does not locate.
+#[allow(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "Zig reads an import as a file only when it ends in exactly `.zig`"
+)]
+fn zig_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    if target.ends_with(".zig") {
+        splice_resolve(target, from, corpus)
+    } else {
+        Vec::new()
+    }
 }
 
 /// Package-by-directory models resolve no target string.

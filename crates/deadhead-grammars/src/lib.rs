@@ -130,5 +130,6 @@ fn builtin_profiles() -> Vec<LanguageProfile> {
         )
         .with_c_comments()
         .with_dialect("tsx"),
+        bundled!("zig", &["zig"], tree_sitter_zig::LANGUAGE).with_line_comment("//"),
     ]
 }

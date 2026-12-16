@@ -65,7 +65,7 @@ The gate runs with the rest of the suite. Run it alone with
 ## The corpus snapshot
 
 `xtask/corpus-snapshot.tsv` records how many findings of each metric deadhead reports on each
-of the thirteen bench corpora under `$DEADHEAD_CORPORA`, with every rule on, and the commit
+of the fourteen bench corpora under `$DEADHEAD_CORPORA`, with every rule on, and the commit
 each corpus was read at. A refactor should leave every count where it was:
 
 ```bash

@@ -470,12 +470,27 @@ fn an_else_if_chain_reads_like_an_elif_chain() {
             "php",
             "<?php function f($a) { if ($a) { } else if ($a) { } else if ($a) { if ($a) { } } }",
         ),
+        (
+            "zig",
+            "fn f(a: bool) void { if (a) { } else if (a) { } else if (a) { if (a) { } } }",
+        ),
     ];
     for (lang, src) in cases {
         let i = Indexed::new(&registry, lang, src);
         let got = i.first_metrics([nesting_depth, cognitive_complexity, cyclomatic, npath]);
         assert_eq!(got, [2, 5, 5, 5], "{lang}");
     }
+}
+
+// Zig writes an `if` as an expression too, whose `else if` continues the chain as the
+// statement's does.
+#[test]
+fn a_zig_else_if_expression_chain_reads_like_an_elif_chain() {
+    let registry = Registry::new();
+    let src = "fn f(a: bool) i32 {\n    return if (a) 1 else if (a) 2 else if (a) (if (a) 3 else 4) else 5;\n}\n";
+    let i = Indexed::new(&registry, "zig", src);
+    let got = i.first_metrics([nesting_depth, cognitive_complexity, cyclomatic]);
+    assert_eq!(got, [2, 5, 5]);
 }
 
 /// One language's expected scalar readings of a small function `f`.

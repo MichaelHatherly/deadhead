@@ -42,6 +42,11 @@ fn each_language_names_its_own_test_paths() {
     assert!(test("lua", "src/parser_spec.lua"));
     assert!(test("lua", "tests/run.lua"));
     assert!(!test("lua", "src/parser.lua"));
+    assert!(test("zig", "test/behavior/align.zig"));
+    assert!(test("zig", "tests/run.zig"));
+    assert!(test("zig", "src/parser_test.zig"));
+    assert!(test("zig", "src/tests.zig"));
+    assert!(!test("zig", "src/parser.zig"));
     assert!(test("php", "tests/Monolog/LoggerTest.php"));
     assert!(test("c", "test/test-fs.c"));
     assert!(test("cpp", "tests/SelfTest/a.cpp"));

@@ -721,6 +721,66 @@ fn a_lua_local_is_private_and_a_table_member_public() {
     );
 }
 
+const ZIG_MODULE: &str = "pub fn helper() i32 { return hidden(); }\nfn hidden() i32 { return 3; }\npub const limit = 4;\npub const S = struct {\n    pub fn get(self: S) i32 { _ = self; return 1; }\n};\n";
+
+// A Zig file is a struct, so an importing file reaches its `pub` declarations through the
+// name its `@import` binds, never by bare name, and never a private one or a struct's
+// method.
+#[test]
+fn a_zig_import_sees_the_pub_declarations_under_its_alias() {
+    let files = digest_in(
+        "zig",
+        &[
+            ("src/lib/util.zig", ZIG_MODULE),
+            (
+                "src/main.zig",
+                "const std = @import(\"std\");\nconst util = @import(\"lib/util.zig\");\npub fn main() void { _ = util.helper(); }\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        visible_names(&files, 1),
+        BTreeSet::from(["util.S", "util.helper", "util.limit"].map(str::to_owned))
+    );
+}
+
+// An import path is relative to the importing file. A declaration taken off the import,
+// `const helper = @import("util.zig").helper`, is seen under its own name.
+#[test]
+fn a_zig_import_resolves_beside_its_file_and_brings_a_named_declaration() {
+    let files = digest_in(
+        "zig",
+        &[
+            ("src/util.zig", ZIG_MODULE),
+            (
+                "src/cmd/run.zig",
+                "const helper = @import(\"../util.zig\").helper;\npub fn run() i32 { return helper(); }\n",
+            ),
+        ],
+    );
+    assert_sees(&files, 1, &["helper"], &["hidden", "limit", "util.helper"]);
+}
+
+#[test]
+fn a_zig_declaration_is_private_unless_pub() {
+    let files = digest_in(
+        "zig",
+        &[(
+            "a.zig",
+            "pub fn open() void {}\nfn closed() void {}\npub const shown = 1;\nconst kept = 2;\n",
+        )],
+    );
+    assert_visibilities(
+        &files,
+        &[
+            (0, "closed", Private),
+            (0, "kept", Private),
+            (0, "open", Public),
+            (0, "shown", Public),
+        ],
+    );
+}
+
 #[test]
 fn external_roots_come_from_the_query_and_the_julia_hook() {
     let files = digest(&[
