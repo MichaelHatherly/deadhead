@@ -638,8 +638,9 @@ fn csharp_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
 /// module, so it is reached from outside only when `public` or `open`. A member is reached
 /// through a receiver the resolver does not follow, or satisfies a protocol, so it is public
 /// unless `private` or `fileprivate`. Those keep a declaration in its file, and so does a
-/// `private` or `fileprivate` extension around it, which can declare no conformance. A
-/// protocol requirement is reached through the protocol.
+/// `private` or `fileprivate` extension around it, which declares no conformance. A
+/// file-private type's conformance may still lean on such an extension's members, so they
+/// stay public there. A protocol requirement is reached through the protocol.
 fn swift_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
     let Some(mut decl) = flat.parent(def) else {
         return Visibility::Unknown;
@@ -663,13 +664,32 @@ fn swift_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
             .iter()
             .any(|&m| m == "private" || m == "fileprivate")
     };
-    let is_extension = |n: NodeId| flat.children(n).any(|c| flat.kind_name(c) == "extension");
-    let mut around = flat.parent(decl);
-    while let Some(n) = around {
-        if is_extension(n) && file_private(n) {
+    let named = |n: NodeId, kind: &str| {
+        flat.children(n)
+            .find(|&c| flat.kind_name(c) == kind)
+            .and_then(|c| {
+                flat.descendants(c)
+                    .filter(|&t| flat.kind_name(t) == "type_identifier")
+                    .last()
+            })
+            .map(|t| flat.text(t, source))
+    };
+    let file_private_type = |name: &str| {
+        let root = flat.ancestors(decl).last().unwrap_or(decl);
+        flat.descendants(root).any(|n| {
+            flat.kind_name(n) == "class_declaration"
+                && named(n, "type_identifier") == Some(name)
+                && file_private(n)
+        })
+    };
+    for n in flat.ancestors(decl) {
+        let Some(extended) = named(n, "user_type") else {
+            continue;
+        };
+        let is_extension = flat.children(n).any(|c| flat.kind_name(c) == "extension");
+        if is_extension && file_private(n) && !file_private_type(extended) {
             return Visibility::File;
         }
-        around = flat.parent(n);
     }
     if file_private(decl) {
         return Visibility::File;

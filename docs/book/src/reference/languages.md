@@ -101,8 +101,9 @@ without spelling its name, and so is a class declaring an extension method, whic
 reaches through a value, `x.F()`.
 
 A Swift module is a namespace no source declares. A SwiftPM target's module is its directory
-under the last `Sources/` or `Tests/` in the file's absolute path, so
-`Sources/App/Views/V.swift` belongs to `App`. A file outside that layout, as in an Xcode
+under `Sources/` or `Tests/` at the package root, the nearest directory above the file
+holding a `Package.swift`, so `Sources/App/Views/V.swift` belongs to `App`. Outside any
+package, deadhead takes the root from the first `Sources/` or `Tests/` in the scanned path. A file outside that layout, as in an Xcode
 project, belongs to one module with every other such file. A file sees every top-level
 declaration of its module, a function or a constant as well as a type. `import Lib` adds
 the `public` declarations of the module `Lib`, and `@testable import Lib` its internal ones
@@ -113,7 +114,9 @@ A Swift type, function or constant without a modifier is `internal`, private to 
 so `unreferenced` reports an unused one unless it is `public` or `open`. A member is reached
 through a receiver or satisfies a protocol, so only `private` and `fileprivate` make it
 private. Those keep a declaration in its file. A `private` or `fileprivate` extension
-declares no conformance, so it keeps its members in its file too. Code anywhere in that
+declares no conformance, so it keeps its members in its file too. A conformance of a
+`private` or `fileprivate` type may lean on such an extension's members, so its extensions
+keep them public. Code anywhere in that
 file may still reach one, so a name no scope in the file binds reaches each definition of
 that name there.
 

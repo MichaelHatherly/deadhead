@@ -1410,3 +1410,19 @@ fn a_swift_test_case_and_coding_keys_are_roots() {
         &["Unused"],
     );
 }
+
+// A `private` type's conformance may be declared in one extension and satisfied in a
+// `fileprivate` one, whose members then stay public.
+#[test]
+fn a_swift_private_types_extension_may_satisfy_its_conformance() {
+    assert_unreferenced(
+        "swift",
+        "Sources/App/B.swift",
+        "protocol Greeter { func greet() -> String }\n\
+         private struct Other: Greeter {}\n\
+         fileprivate extension Other {\n  func greet() -> String { \"y\" }\n}\n\
+         public func make() -> Greeter { Other() }\n\
+         public struct Open {}\nprivate extension Open {\n  func unused() {}\n}\n",
+        &["unused"],
+    );
+}

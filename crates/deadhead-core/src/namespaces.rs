@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use crate::digest::FileDigest;
 use crate::linkage::{
@@ -24,6 +24,9 @@ pub(crate) struct NamespaceIndex {
     members: HashMap<Part, ByName>,
     homes: HashMap<usize, Home>,
     global_usings: BTreeSet<String>,
+    /// Each file's module where its language reads one from the path, read once, since
+    /// reading it searches the directories above the file.
+    modules: HashMap<PathBuf, String>,
 }
 
 /// A type's part in one file: its namespace and its module path.
@@ -46,24 +49,25 @@ fn has_flag(f: &FileDigest, flag: LinkageFlag) -> bool {
     linkage(f.language()).is_some_and(|l| l.has(flag))
 }
 
-/// The namespace holding `span` of `f`: the module its path names where the language reads
-/// one from the path, else the namespaces declared around it.
-fn namespace_at(f: &FileDigest, span: &Range<usize>) -> String {
-    match linkage(f.language()).and_then(|l| l.module_of_path) {
-        Some(module) => module(f.path()),
-        None => f.linkage().namespace_at(span),
-    }
-}
-
 impl NamespaceIndex {
     pub(crate) fn new(files: &[FileDigest], defs: &[CorpusDef]) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            modules: files
+                .iter()
+                .filter(|f| links_by_namespace(f))
+                .filter_map(|f| {
+                    let module = linkage(f.language())?.module_of_path?;
+                    Some((f.path().to_owned(), module(f.path())))
+                })
+                .collect(),
+            ..Self::default()
+        };
         for (di, d) in defs.iter().enumerate() {
             let file = &files[d.file];
             if !links_by_namespace(file) || d.visibility == Visibility::File {
                 continue;
             }
-            let namespace = namespace_at(file, &file.tree().byte_range(d.id));
+            let namespace = index.namespace_at(file, &file.tree().byte_range(d.id));
             // A type's body is its own region, so its module path ends in its own name.
             let owners = match d.module_path.split_last() {
                 Some((own, owners)) if is_type_kind(d.kind) && *own == d.name => owners,
@@ -117,7 +121,7 @@ impl NamespaceIndex {
         at: usize,
     ) -> Visible {
         let open = self.opened(&files[at]);
-        let sealed = sealed(&files[at]);
+        let sealed = self.sealed(&files[at]);
         let top_level: Vec<(&ByName, bool)> = open
             .iter()
             .filter_map(|namespace| {
@@ -125,7 +129,8 @@ impl NamespaceIndex {
                 Some((by, sealed.contains(namespace)))
             })
             .collect();
-        let parts: Vec<&ByName> = parts_of(&files[at])
+        let parts: Vec<&ByName> = self
+            .parts_of(&files[at])
             .iter()
             .filter_map(|key| self.members.get(key))
             .collect();
@@ -181,8 +186,8 @@ impl NamespaceIndex {
                 continue;
             }
             let open = self.opened(f);
-            let sealed = sealed(f);
-            let parts = parts_of(f);
+            let sealed = self.sealed(f);
+            let parts = self.parts_of(f);
             let distinct: BTreeSet<usize> = seen.values().flatten().copied().collect();
             for di in distinct {
                 let ruled = match &self.homes[&di] {
@@ -226,11 +231,7 @@ impl NamespaceIndex {
     /// names.
     fn opened(&self, f: &FileDigest) -> BTreeSet<String> {
         let captures = f.linkage();
-        let home = match linkage(f.language()).and_then(|l| l.module_of_path) {
-            Some(module) => module(f.path()),
-            None => String::new(),
-        };
-        let mut open = BTreeSet::from([home]);
+        let mut open = BTreeSet::from([self.module(f).unwrap_or_default().to_owned()]);
         for namespace in captures.declared_namespaces() {
             let mut prefix = String::new();
             for part in namespace.split('.') {
@@ -250,37 +251,55 @@ impl NamespaceIndex {
         open.extend(self.global_usings.iter().cloned());
         open
     }
-}
 
-/// The modules `f` imports sealed, reaching only their public declarations: where its
-/// language reads a module from the path, each it imports without `@testable`, its own
-/// aside.
-fn sealed(f: &FileDigest) -> BTreeSet<String> {
-    let Some(module) = linkage(f.language()).and_then(|l| l.module_of_path) else {
-        return BTreeSet::new();
-    };
-    let imports = f.linkage().imports();
-    let testable: BTreeSet<String> = imports
-        .iter()
-        .filter(|s| s.testable)
-        .map(|s| namespace_name(&s.module_name))
-        .collect();
-    let own = module(f.path());
-    imports
-        .iter()
-        .map(|s| namespace_name(&s.module_name))
-        .filter(|m| *m != own && !testable.contains(m))
-        .collect()
-}
+    /// The module `f`'s path names, where its language reads one from the path.
+    fn module(&self, f: &FileDigest) -> Option<&str> {
+        self.modules.get(f.path()).map(String::as_str)
+    }
 
-/// The type parts `f` declares, each once.
-fn parts_of(f: &FileDigest) -> BTreeSet<Part> {
-    let captures = f.linkage();
-    let regions = captures.regions();
-    regions
-        .iter()
-        .map(|r| (namespace_at(f, &r.span), module_path_of(regions, &r.span)))
-        .collect()
+    /// The namespace holding `span` of `f`: the module its path names where the language
+    /// reads one from the path, else the namespaces declared around it.
+    fn namespace_at(&self, f: &FileDigest, span: &Range<usize>) -> String {
+        match self.module(f) {
+            Some(module) => module.to_owned(),
+            None => f.linkage().namespace_at(span),
+        }
+    }
+
+    /// The modules `f` imports sealed, reaching only their public declarations: where its
+    /// language reads a module from the path, each it imports without `@testable`, its own
+    /// aside.
+    fn sealed(&self, f: &FileDigest) -> BTreeSet<String> {
+        let Some(own) = self.module(f) else {
+            return BTreeSet::new();
+        };
+        let imports = f.linkage().imports();
+        let testable: BTreeSet<String> = imports
+            .iter()
+            .filter(|s| s.testable)
+            .map(|s| namespace_name(&s.module_name))
+            .collect();
+        imports
+            .iter()
+            .map(|s| namespace_name(&s.module_name))
+            .filter(|m| m != own && !testable.contains(m))
+            .collect()
+    }
+
+    /// The type parts `f` declares, each once.
+    fn parts_of(&self, f: &FileDigest) -> BTreeSet<Part> {
+        let captures = f.linkage();
+        let regions = captures.regions();
+        regions
+            .iter()
+            .map(|r| {
+                (
+                    self.namespace_at(f, &r.span),
+                    module_path_of(regions, &r.span),
+                )
+            })
+            .collect()
+    }
 }
 
 /// Definitions by name.
@@ -297,23 +316,32 @@ impl ByName {
     }
 }
 
-/// A Swift package target's module: the directory under the last `Sources` or `Tests` in the
-/// file's absolute path, so `Sources/App/Views/V.swift` is in `App` however the scan spells
-/// it. Empty for a file outside that layout, as an Xcode project's are, so its files share
-/// one module.
+/// A Swift package target's module: the directory under `Sources` or `Tests` at the root
+/// of the package holding the file, the nearest directory above it with a `Package.swift`,
+/// so `Sources/App/Views/V.swift` is in `App`. Outside any package, the first `Sources` or
+/// `Tests` the path spells stands for the root. Empty for a file outside that layout, as an
+/// Xcode project's are, so its files share one module.
 pub(crate) fn swiftpm_module(path: &Path) -> String {
-    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-    let parts: Vec<&str> = path
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let below_root = absolute
+        .ancestors()
+        .skip(1)
+        .find(|dir| dir.join("Package.swift").is_file())
+        .and_then(|root| absolute.strip_prefix(root).ok());
+    let parts: Vec<&str> = below_root
+        .unwrap_or(path)
         .components()
         .filter_map(|c| match c {
             Component::Normal(part) => part.to_str(),
             _ => None,
         })
         .collect();
-    parts
-        .windows(3)
-        .rfind(|w| w[0] == "Sources" || w[0] == "Tests")
-        .map_or_else(String::new, |w| w[1].to_owned())
+    let layout = |w: &&[&str]| w[0] == "Sources" || w[0] == "Tests";
+    let target = match below_root {
+        Some(_) => parts.windows(3).next().filter(layout),
+        None => parts.windows(3).find(layout),
+    };
+    target.map_or_else(String::new, |w| w[1].to_owned())
 }
 
 /// A namespace name as written, `A . B`, without the whitespace: `A.B`.
@@ -325,11 +353,29 @@ fn namespace_name(written: &str) -> String {
 mod tests {
     use super::*;
 
+    /// A package at `dir` under a fresh temporary directory, its `Package.swift` written.
+    fn package(dir: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(dir);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("Package.swift"), "").unwrap();
+        (tmp, root)
+    }
+
     #[test]
-    fn a_swift_package_module_is_read_below_the_last_sources_directory() {
+    fn a_swift_package_module_is_read_below_the_package_root() {
+        let (_tmp, root) = package("Sources/proj");
+        let module = |p: &str| swiftpm_module(&root.join(p));
+        assert_eq!(module("Sources/App/A.swift"), "App");
+        assert_eq!(module("Sources/App/Tests/Sub/H.swift"), "App");
+        assert_eq!(module("Tests/AppTests/Fixtures/F.swift"), "AppTests");
+        assert_eq!(module("Example/E.swift"), "");
+    }
+
+    #[test]
+    fn a_swift_module_outside_any_package_is_read_from_the_spelled_layout() {
         let module = |p: &str| swiftpm_module(Path::new(p));
-        assert_eq!(module("/home/Sources/proj/Sources/App/A.swift"), "App");
-        assert_eq!(module("/proj/Tests/AppTests/Fixtures/F.swift"), "AppTests");
-        assert_eq!(module("/proj/Example/E.swift"), "");
+        assert_eq!(module("Sources/App/Tests/Sub/H.swift"), "App");
+        assert_eq!(module("Example/E.swift"), "");
     }
 }
