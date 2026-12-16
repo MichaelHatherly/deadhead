@@ -66,9 +66,9 @@ other argument resolves to nothing.
 A Lua module is the table its file returns, and `local m = require("a.b")` binds that table
 to `m`. The requiring file sees the module's members, the functions stored in a table by
 `function M.f`, `M.f = function` or a table constructor, under the alias: `m.f`, never a bare
-`f`. A module's `local function` and its globals stay out of reach. A module-level `local`
-is private to its file, so `unreferenced` reports an unused one, unless its name starts with
-`_`. The module string
+`f`. A module's `local function` and its globals stay out of reach. A `local` statement at
+the top of a file is private to the file, so `unreferenced` reports an unused name it binds,
+unless the name starts with `_` or carries `<close>`, whose `__close` runs unread. The module string
 resolves to the corpus file whose path ends in `a/b.lua`, else `a/b/init.lua`, since Lua's
 search path is set at run time. A `require` whose result is not bound to a local brings no
 name in.

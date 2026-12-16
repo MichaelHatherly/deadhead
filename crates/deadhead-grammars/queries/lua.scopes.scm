@@ -29,19 +29,21 @@
 ; `local x = x` reads the enclosing `x` on its right, so a local binds after its statement.
 ; A module-level `local` is a definition of the file, as a function is: nothing outside the
 ; file reaches it, so an unused one is dead. A name starting `_` opts out: `_` discards a
-; value, and every global access reads `_ENV`.
-((variable_declaration (variable_list name: (identifier) @definition.const)) @binds_after
-  (#has-parent? @binds_after chunk)
-  (#not-match? @definition.const "^_"))
+; value, and every global access reads `_ENV`. A `<close>` local binds nothing: its scope's
+; end runs its `__close`, so it is used without being read.
 ((variable_declaration
-  (assignment_statement (variable_list name: (identifier) @definition.const))) @binds_after
+  [(variable_list name: (identifier) @definition.const . (attribute (identifier) @_attribute)?)
+   (assignment_statement
+     (variable_list name: (identifier) @definition.const . (attribute (identifier) @_attribute)?))]) @binds_after
   (#has-parent? @binds_after chunk)
-  (#not-match? @definition.const "^_"))
-((variable_declaration (variable_list name: (identifier) @definition.local)) @binds_after
-  (#not-has-parent? @binds_after chunk))
+  (#not-match? @definition.const "^_")
+  (#not-eq? @_attribute "close"))
 ((variable_declaration
-  (assignment_statement (variable_list name: (identifier) @definition.local))) @binds_after
-  (#not-has-parent? @binds_after chunk))
+  [(variable_list name: (identifier) @definition.local . (attribute (identifier) @_attribute)?)
+   (assignment_statement
+     (variable_list name: (identifier) @definition.local . (attribute (identifier) @_attribute)?))]) @binds_after
+  (#not-has-parent? @binds_after chunk)
+  (#not-eq? @_attribute "close"))
 (for_numeric_clause name: (identifier) @definition.local)
 (for_generic_clause (variable_list name: (identifier) @definition.local))
 

@@ -598,18 +598,20 @@ fn unreferenced_reads_a_module_level_const_as_a_definition_ecmascript() {
 // dead, whether it holds a function, declared or assigned, or a table. The module table the
 // file returns, and a local its members call, are alive. A name starting `_` opts out, as
 // it does from `unused_local`: `_` discards a value, and every global access reads `_ENV`.
+// A `<close>` local runs its `__close` as its scope ends, so it is used unread.
 #[test]
 fn unreferenced_reads_a_module_level_lua_local_as_a_definition() {
     let src = "local M = {}\nlocal function dead_decl() return 1 end\n\
                local dead_expr = function() return 2 end\nlocal dead_table = { 3 }\n\
                local function helper() return 4 end\nfunction M.f() return helper() end\n\
                local _, kept = pair()\nlocal _ENV = {}\nfunction M.g() return kept end\n\
+               local held <close>, dead_const <const> = guard(), 1\n\
                return M\n";
     assert_unreferenced(
         "lua",
         "a.lua",
         src,
-        &["dead_decl", "dead_expr", "dead_table"],
+        &["dead_const", "dead_decl", "dead_expr", "dead_table"],
     );
 }
 

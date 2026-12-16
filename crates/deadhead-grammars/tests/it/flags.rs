@@ -1142,6 +1142,18 @@ fn unused_locals_across_languages() {
             ("rust", "fn f() -> i32 {\n  let a = 1;\n  a\n}\n", 0),
             ("lua", "function f()\n  local x = 1\n  return 2\nend\n", 1),
             ("lua", "function f()\n  local x = 1\n  return x\nend\n", 0),
+            // A `<close>` local runs its `__close` as its scope ends, unread; a `<const>`
+            // one is a plain local.
+            (
+                "lua",
+                "function f()\n  local h <close> = guard()\n  return 1\nend\n",
+                0,
+            ),
+            (
+                "lua",
+                "function f()\n  local h <const> = guard()\n  return 1\nend\n",
+                1,
+            ),
         ],
     );
 }
