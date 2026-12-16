@@ -32,9 +32,10 @@
 (function_declaration name: (method_index_expression method: (identifier) @def_name))
 
 ; An anonymous function bound to a name, by `local f = function`, `M.f = function` or a
-; table field, carries its name on its binder.
+; table field, carries its name on its binder. A `<const>` after the name leaves the name
+; ending its list.
 (assignment_statement
-  (variable_list . name: (identifier) @def_name .)
+  (variable_list . name: (identifier) @def_name . (attribute)? @name_attribute .)
   (expression_list . value: (function_definition) .))
 (assignment_statement
   (variable_list . name: (dot_index_expression field: (identifier) @def_name) .)

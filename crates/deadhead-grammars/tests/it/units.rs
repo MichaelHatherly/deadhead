@@ -142,6 +142,7 @@ fn a_lua_unit_takes_its_last_name_component_or_its_binder() {
         ("lua", "function M.f(x) end\n", "f"),
         ("lua", "function M.sub:f(x) end\n", "f"),
         ("lua", "local f = function(x) end\n", "f"),
+        ("lua", "local f <const> = function(x) end\n", "f"),
         ("lua", "M.f = function(x) end\n", "f"),
         ("lua", "local t = { f = function(x) end }\n", "f"),
     ]);

@@ -129,6 +129,8 @@ concept_names! {
     // A callable's defining name, captured only where the first `@name` would mislabel it,
     // such as the final component of a qualified method `Module.method`.
     DefName => "def_name",
+    // A node after a `@def_name` that leaves the name ending its parent, Lua's `<const>`.
+    NameAttribute => "name_attribute",
     // Work a callable does in its signature, so an empty body with one is not empty: a PHP
     // promoted parameter, a C++ member-initializer list, a bound on an argument-free Rust fn.
     Init => "init",
@@ -567,13 +569,19 @@ impl QueryIndex {
 
     /// Each `@def_name` under its parent, and under each further ancestor it ends: Lua
     /// wraps an assignment's targets in a list, so `f` in `M.f = function` ends the
-    /// `M.f` and the list, and the statement holding them holds it.
+    /// `M.f` and the list, and the statement holding them holds it. A `@name_attribute`
+    /// after a node leaves it ending its parent.
     fn index_def_name_parents(&mut self, flat: &FlatTree) {
+        let attributes = &self.concepts[ConceptName::NameAttribute as usize];
         for &n in self.concepts[ConceptName::DefName as usize].nodes() {
             let mut child = n;
             while let Some(p) = flat.parent(child) {
                 self.def_name_parents.entry(p).or_insert(n);
-                if flat.named_children(p).last() != Some(child) {
+                let last = flat
+                    .named_children(p)
+                    .filter(|&c| !attributes.contains(c))
+                    .last();
+                if last != Some(child) {
                     break;
                 }
                 child = p;
