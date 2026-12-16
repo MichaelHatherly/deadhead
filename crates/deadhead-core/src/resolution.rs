@@ -22,9 +22,10 @@ use crate::digest::FileDigest;
 use crate::flat_tree::NodeId;
 use crate::graph_edges::UnitLookup;
 use crate::linkage::{
-    CorpusDef, CorpusPaths, LinkageFlag, LinkageModel, NamespaceIndex, VisibilityIndex, Visible,
-    file_symbols, is_type_kind, linkage, module_path_of, posix_dirname, reference_name,
+    CorpusDef, CorpusPaths, LinkageFlag, LinkageModel, VisibilityIndex, Visible, file_symbols,
+    is_type_kind, linkage, module_path_of, posix_dirname, reference_name,
 };
+use crate::namespaces::NamespaceIndex;
 use crate::union_find;
 
 /// Every top-level definition across the corpus. A cross-file reference resolves against

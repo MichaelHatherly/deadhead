@@ -65,8 +65,9 @@
 (catch_clause) @catch
 (catch_clause (catch_declaration name: (identifier) @catch_name))
 
-; A `catch` naming no type catches everything thrown, as C++'s `catch (...)` does.
-((catch_clause) @broad_catch (#not-match? @broad_catch "^catch\\s*\\("))
+; A `catch` naming no type catches everything thrown, as C++'s `catch (...)` does. A
+; `when` filter narrows it.
+((catch_clause) @broad_catch (#not-match? @broad_catch "^catch\\s*(\\(|when\\b)"))
 
 (comment) @comment
 

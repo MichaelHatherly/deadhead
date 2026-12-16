@@ -17,7 +17,8 @@ use crate::bindings::{DefKind, Namespace, ScopeEntry, name_text};
 use crate::digest::FileDigest;
 use crate::flat_tree::{FlatTree, NodeId};
 use crate::graph_edges::UnitLookup;
-use crate::resolution::{reaches, unbound_references};
+use crate::namespaces::NamespaceIndex;
+use crate::resolution::reaches;
 use crate::suppress::line_of;
 use crate::tsconfig::JsAliases;
 use crate::units::FileView;
@@ -1644,7 +1645,7 @@ fn closure(edges: &[Vec<usize>], starts: impl IntoIterator<Item = usize>) -> BTr
 pub type Visible = BTreeMap<String, Vec<usize>>;
 
 /// Records that `name` reaches definition `di`.
-fn see(names: &mut Visible, name: String, di: usize) {
+pub(crate) fn see(names: &mut Visible, name: String, di: usize) {
     names.entry(name).or_default().push(di);
 }
 
@@ -1666,65 +1667,6 @@ pub(crate) struct VisibilityIndex<'a> {
     pub by_dir: HashMap<&'a str, Vec<usize>>,
     pub namespaces: NamespaceIndex,
     pub files: &'a [FileDigest],
-}
-
-/// The corpus definitions a [`LinkageModel::Namespace`] language reaches by namespace: each
-/// top-level type by the namespace declaring it and by its name, each type's members by that
-/// namespace and the type's module path, and the namespaces a `global using` opens in every
-/// file.
-#[derive(Default)]
-pub(crate) struct NamespaceIndex {
-    types: HashMap<String, Vec<usize>>,
-    types_by_name: HashMap<String, Vec<usize>>,
-    members: HashMap<(String, Vec<String>), Vec<usize>>,
-    global_usings: BTreeSet<String>,
-}
-
-impl NamespaceIndex {
-    pub(crate) fn new(files: &[FileDigest], defs: &[CorpusDef]) -> Self {
-        let by_namespace = |f: &FileDigest| {
-            linkage(f.language()).is_some_and(|l| l.model == LinkageModel::Namespace)
-        };
-        let mut index = Self::default();
-        for (di, d) in defs.iter().enumerate() {
-            let file = &files[d.file];
-            if !by_namespace(file) {
-                continue;
-            }
-            let namespace = file.linkage().namespace_at(&file.tree().byte_range(d.id));
-            // A type's body is its own region, so its module path ends in its own name.
-            let owners = match d.module_path.split_last() {
-                Some((own, owners)) if is_type_kind(d.kind) && *own == d.name => owners,
-                _ => &d.module_path[..],
-            };
-            if owners.is_empty() {
-                if is_type_kind(d.kind) {
-                    index.types.entry(namespace).or_default().push(di);
-                    index
-                        .types_by_name
-                        .entry(d.name.clone())
-                        .or_default()
-                        .push(di);
-                }
-            } else {
-                let key = (namespace, owners.to_vec());
-                index.members.entry(key).or_default().push(di);
-            }
-        }
-        index.global_usings = files
-            .iter()
-            .filter(|f| by_namespace(f))
-            .flat_map(|f| f.linkage().imports())
-            .filter(|s| s.global)
-            .map(|s| namespace_name(&s.module_name))
-            .collect();
-        index
-    }
-}
-
-/// A namespace name as written, `A . B`, without the whitespace: `A.B`.
-fn namespace_name(written: &str) -> String {
-    written.split_whitespace().collect()
 }
 
 impl VisibilityIndex<'_> {
@@ -1777,74 +1719,11 @@ impl VisibilityIndex<'_> {
                 self.package_visible(at, dir()),
             ),
             LinkageModel::Import => self.import_visible(at, link),
-            LinkageModel::Namespace => self.namespace_visible(at),
-        }
-    }
-
-    /// The cross-file names a file sees by namespace: the types of the global namespace, of
-    /// each namespace it declares and those enclosing it, and of each namespace a `using`
-    /// opens, its own or a `global using` anywhere. A file declaring a type sees the members
-    /// of the same type in the same namespace elsewhere, the other parts of a partial class.
-    ///
-    /// A project file can open a namespace in every file, which no source shows, so a name
-    /// the file reads that none of those reach takes the same-named types anywhere.
-    fn namespace_visible(&self, at: usize) -> Visible {
-        let captures = self.files[at].linkage();
-        let mut open = BTreeSet::from([String::new()]);
-        for namespace in captures.declared_namespaces() {
-            let mut prefix = String::new();
-            for part in namespace.split('.') {
-                if !prefix.is_empty() {
-                    prefix.push('.');
-                }
-                prefix.push_str(part);
-                open.insert(prefix.clone());
+            LinkageModel::Namespace => {
+                self.namespaces
+                    .visible(self.files, self.defs, &self.by_file[at], at)
             }
         }
-        open.extend(
-            captures
-                .imports()
-                .iter()
-                .map(|s| namespace_name(&s.module_name)),
-        );
-        open.extend(self.namespaces.global_usings.iter().cloned());
-        let regions = captures.regions();
-        let parts = regions.iter().map(|r| {
-            (
-                captures.namespace_at(&r.span),
-                module_path_of(regions, &r.span),
-            )
-        });
-        let members: Vec<usize> = parts
-            .filter_map(|key| self.namespaces.members.get(&key))
-            .flatten()
-            .copied()
-            .collect();
-        let types = open
-            .iter()
-            .filter_map(|namespace| self.namespaces.types.get(namespace))
-            .flatten();
-        let mut names = Visible::new();
-        for &di in types.chain(&members) {
-            let d = &self.defs[di];
-            if d.file != at {
-                see(&mut names, d.name.clone(), di);
-            }
-        }
-        for reference in unbound_references(&self.files[at]) {
-            if names.contains_key(&reference.name) {
-                continue;
-            }
-            let Some(anywhere) = self.namespaces.types_by_name.get(&reference.name) else {
-                continue;
-            };
-            for &di in anywhere {
-                if self.defs[di].file != at {
-                    see(&mut names, reference.name.clone(), di);
-                }
-            }
-        }
-        names
     }
 
     /// The cross-file names a file sees from a splice component or package directory. A

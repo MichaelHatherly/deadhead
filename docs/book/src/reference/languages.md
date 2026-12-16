@@ -92,7 +92,7 @@ A project file can open a namespace in every file, `<Using Include="A.B" />`, wh
 never reads, so a type name the file uses that none of these reach resolves to the types of
 that name anywhere in the corpus. The parts of a partial class see one another's members,
 private ones included, where they share a namespace. A type is private to its project unless marked `public` or `protected`,
-and a method unless marked anything but `private`. An unmarked method in a class is private,
+and a method unless its access modifier is anything but `private`. An unmarked method in a class is private,
 one in an interface public. `unreferenced` reports an unused private one, unless the runtime
 calls it as `Main` or an attribute other than one that only annotates, such as `[Obsolete]`,
 registers it with a framework. A class named `NameAttribute` is a root, since `[Name]` uses it

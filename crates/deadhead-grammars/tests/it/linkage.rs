@@ -22,6 +22,15 @@ fn visible_names(files: &[FileDigest], at: usize) -> BTreeSet<String> {
 
 /// Asserts that `files[at]` sees each of `seen` across the file boundary and none of `unseen`.
 #[track_caller]
+/// The files holding each definition of `name` that file `at` sees.
+fn homes(files: &[FileDigest], at: usize, name: &str) -> Vec<usize> {
+    let table = corpus_symbols(files);
+    corpus_visibility(files, &table)[at][name]
+        .iter()
+        .map(|&di| table.defs[di].file)
+        .collect()
+}
+
 fn assert_sees(files: &[FileDigest], at: usize, seen: &[&str], unseen: &[&str]) {
     let names = visible_names(files, at);
     for name in seen {
@@ -1117,6 +1126,7 @@ fn a_bare_typescript_specifier_without_a_config_names_a_package() {
 // the global namespace, and of each namespace a `using` opens, its own or a `global using`
 // in any file. A namespace names no directory, so a type is found wherever its file sits.
 // A type's members and the types nested in it are reached through it, never by bare name.
+// `Far` is left unread: a name no namespace reaches resolves anywhere in the corpus.
 #[test]
 fn a_csharp_file_sees_the_types_of_its_namespaces_and_its_usings() {
     let files = digest_in(
@@ -1140,7 +1150,7 @@ fn a_csharp_file_sees_the_types_of_its_namespaces_and_its_usings() {
             ("App/Globals.cs", "global using Acme.Other;\n"),
             (
                 "App/Painter.cs",
-                "using Acme.Util;\nnamespace Acme.Shapes.Draw;\nclass Painter {}\n",
+                "using Acme.Util;\nnamespace Acme.Shapes.Draw;\nclass Painter {\n  object[] all = { Circle, Hidden, Everywhere, IRoot, Tool, Thing, Inner, Draw };\n}\n",
             ),
         ],
     );
@@ -1162,12 +1172,20 @@ fn a_csharp_nested_namespace_block_joins_its_names() {
                 "a.cs",
                 "namespace A { namespace B.C { class Deep {} } class Shallow {} }\n",
             ),
-            ("b.cs", "namespace A.B.C;\nclass User {}\n"),
-            ("c.cs", "namespace B.C;\nclass Stranger {}\n"),
+            (
+                "b.cs",
+                "namespace A.B.C;\nclass User { Deep d; Shallow s; }\n",
+            ),
+            (
+                "c.cs",
+                "namespace B.C;\nclass Stranger { Deep d; Shallow s; }\n",
+            ),
+            ("d.cs", "namespace B.C { class Deep {} }\n"),
         ],
     );
-    assert_sees(&files, 1, &["Deep", "Shallow"], &[]);
-    assert_sees(&files, 2, &[], &["Deep", "Shallow"]);
+    assert_eq!(homes(&files, 1, "Deep"), [0]);
+    assert_eq!(homes(&files, 1, "Shallow"), [0]);
+    assert_eq!(homes(&files, 2, "Deep"), [3]);
 }
 
 // The parts of a partial class share their members, private ones included, across files of
@@ -1185,7 +1203,10 @@ fn a_csharp_partial_class_sees_its_other_parts_members() {
                 "b.cs",
                 "namespace N;\npartial class P { void Run() { Helper(); } }\n",
             ),
-            ("c.cs", "namespace M;\npartial class P {}\n"),
+            (
+                "c.cs",
+                "namespace M;\npartial class P { void Run() { Helper(); } }\n",
+            ),
         ],
     );
     assert_sees(&files, 1, &["Helper"], &[]);
@@ -1246,14 +1267,26 @@ fn a_csharp_type_name_no_namespace_reaches_resolves_across_the_corpus() {
         ],
     );
     assert_sees(&files, 4, &[], &["Helper"]);
-    let visible = corpus_visibility(&files, &corpus_symbols(&files));
-    let table = corpus_symbols(&files);
-    let homes = |name: &str| -> Vec<usize> {
-        visible[3][name]
-            .iter()
-            .map(|&di| table.defs[di].file)
-            .collect()
-    };
-    assert_eq!(homes("Helper"), [0]);
-    assert_eq!(homes("Dup"), [2]);
+    assert_eq!(homes(&files, 3, "Helper"), [0]);
+    assert_eq!(homes(&files, 3, "Dup"), [2]);
+}
+
+// A file sees only the names it reads or declares, so a namespace many files share costs
+// each of them its own names and not the namespace's.
+#[test]
+fn a_csharp_file_sees_only_the_names_it_reads_or_declares() {
+    let files = digest_in(
+        "csharp",
+        &[
+            (
+                "a.cs",
+                "namespace N;\nclass A {}\nclass B {}\npartial class P {}\n",
+            ),
+            ("b.cs", "namespace N;\npartial class P { B b; }\n"),
+        ],
+    );
+    assert_eq!(
+        visible_names(&files, 1),
+        BTreeSet::from(["B", "P"].map(str::to_owned))
+    );
 }

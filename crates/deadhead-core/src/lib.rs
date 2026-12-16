@@ -36,6 +36,7 @@ mod linkage;
 mod mermaid;
 mod metric_docs;
 mod metrics;
+mod namespaces;
 mod naturalness;
 mod pattern_tests;
 mod patterns;

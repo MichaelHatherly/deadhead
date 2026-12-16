@@ -1358,6 +1358,21 @@ fn broad_catches_across_languages() {
             ("php", "<?php try { f(); } catch (Throwable $e) { }", 1),
             ("php", "<?php try { f(); } catch (Exception $e) { }", 0),
             (
+                "csharp",
+                "class C { void F() { try { G(); } catch { } } }",
+                1,
+            ),
+            (
+                "csharp",
+                "class C { void F() { try { G(); } catch when (Ok()) { } } }",
+                0,
+            ),
+            (
+                "csharp",
+                "class C { void F() { try { G(); } catch (IOException) { } } }",
+                0,
+            ),
+            (
                 "ruby",
                 "begin\n  f\nrescue Exception => e\n  log(e)\nend\n",
                 1,
