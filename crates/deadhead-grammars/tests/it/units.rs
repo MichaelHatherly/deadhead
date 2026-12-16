@@ -277,3 +277,41 @@ fn assert_own_nodes_partition(indexer: &mut Indexer, path: &Path) {
         }
     }
 }
+
+// A C# property or indexer with code in its accessors is one unit, named by the property;
+// an operator is named by its operator.
+#[test]
+fn a_csharp_unit_takes_its_declared_name() {
+    assert_names(&[
+        (
+            "csharp",
+            "class K { [Fact] public int F() { return 1; } }\n",
+            "F",
+        ),
+        ("csharp", "class K { public K(int n) { } }\n", "K"),
+        (
+            "csharp",
+            "class K { int v; public int P { get { return v; } set { v = value; } } }\n",
+            "P",
+        ),
+        ("csharp", "class K { int v; public int Q => v * 2; }\n", "Q"),
+        (
+            "csharp",
+            "class K { public static K operator +(K a, K b) => a; }\n",
+            "+",
+        ),
+        (
+            "csharp",
+            "class K { public int this[int i] => i; }\n",
+            "this",
+        ),
+    ]);
+}
+
+// A C# local function is a unit of its own, beside the method holding it.
+#[test]
+fn a_csharp_local_function_is_a_unit_of_its_own() {
+    let registry = Registry::new();
+    let src = "class K { void F() { int Local(int w) => w * 2; } }\n";
+    assert_eq!(names(&registry, "csharp", src), ["F", "Local"]);
+}

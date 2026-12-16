@@ -17,6 +17,7 @@ use crate::bindings::{DefKind, Namespace, ScopeEntry, name_text};
 use crate::digest::FileDigest;
 use crate::flat_tree::{FlatTree, NodeId};
 use crate::graph_edges::UnitLookup;
+use crate::namespaces::NamespaceIndex;
 use crate::resolution::reaches;
 use crate::suppress::line_of;
 use crate::tsconfig::JsAliases;
@@ -44,14 +45,23 @@ impl ModuleRegion {
 
 /// One import statement: the module string its `@import.from` names, the names it brings
 /// into scope (empty for a whole-module import), the local its `@import.alias` binds the
-/// module to, and the 1-based line it sits on. A module bound to an alias is reached through
-/// it, its names qualified by it as Lua's `m.f`.
+/// module to, whether `@import.global` opens it in every file of the corpus, and the 1-based
+/// line it sits on. A module bound to an alias is reached through it, its names qualified by
+/// it as Lua's `m.f`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportStatement {
     pub module_name: String,
     pub names: BTreeSet<String>,
     pub alias: Option<String>,
+    pub global: bool,
     pub line: usize,
+}
+
+/// A declared namespace, a C# `namespace`: its byte span and its name as written, `A.B`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamespaceRegion {
+    pub span: Range<usize>,
+    pub name: String,
 }
 
 /// One splice target an imports query tagged (`@include.path`): the path text as written,
@@ -77,13 +87,16 @@ pub(crate) enum Role {
     ImportFrom,
     ImportName,
     ImportAlias,
+    ImportGlobal,
     IncludePath,
+    NamespaceRegion,
+    NamespaceName,
     /// A predicate helper (`@_x`) or an `@import.*` capture nothing reads.
     Ignored,
 }
 
 /// Each imports query capture name a role reads, by name.
-const ROLE_NAMES: [(&str, Role); 11] = [
+const ROLE_NAMES: [(&str, Role); 14] = [
     ("module", Role::Module),
     ("module.name", Role::ModuleName),
     ("module.base", Role::ModuleBase),
@@ -94,7 +107,10 @@ const ROLE_NAMES: [(&str, Role); 11] = [
     ("import.from", Role::ImportFrom),
     ("import.name", Role::ImportName),
     ("import.alias", Role::ImportAlias),
+    ("import.global", Role::ImportGlobal),
     ("include.path", Role::IncludePath),
+    ("namespace", Role::NamespaceRegion),
+    ("namespace.name", Role::NamespaceName),
 ];
 
 impl Role {
@@ -107,12 +123,13 @@ impl Role {
 }
 
 /// What a file's imports query declares, read once at digest time so no corpus stage
-/// re-walks a tree: its namespace regions, the definitions handed to outside machinery, the
-/// names it exports, its import statements and its splice targets. Empty for a language
-/// with no imports query.
+/// re-walks a tree: its module regions, its declared namespaces, the definitions handed to
+/// outside machinery, the names it exports, its import statements and its splice targets.
+/// Empty for a language with no imports query.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkageCaptures {
     regions: Vec<ModuleRegion>,
+    namespaces: Vec<NamespaceRegion>,
     /// Sorted.
     external_roots: Vec<NodeId>,
     exports: BTreeSet<String>,
@@ -131,6 +148,9 @@ struct RawCaptures {
     froms: Vec<NodeId>,
     names: Vec<NodeId>,
     aliases: Vec<NodeId>,
+    globals: Vec<NodeId>,
+    namespaces: Vec<NodeId>,
+    namespace_names: Vec<NodeId>,
 }
 
 impl RawCaptures {
@@ -146,6 +166,9 @@ impl RawCaptures {
             Role::ImportFrom => &mut self.froms,
             Role::ImportName => &mut self.names,
             Role::ImportAlias => &mut self.aliases,
+            Role::ImportGlobal => &mut self.globals,
+            Role::NamespaceRegion => &mut self.namespaces,
+            Role::NamespaceName => &mut self.namespace_names,
             Role::Export | Role::ExternalRoot | Role::IncludePath | Role::Ignored => return None,
         })
     }
@@ -213,6 +236,16 @@ impl LinkageCollector {
                 mixins,
             })
             .collect();
+        let spans: Vec<_> = raw.namespaces.iter().map(|&n| flat.byte_range(n)).collect();
+        let names = region_texts(&spans, &raw.namespace_names, flat, source);
+        out.namespaces = spans
+            .into_iter()
+            .zip(names)
+            .map(|(span, name)| NamespaceRegion {
+                span,
+                name: first(name),
+            })
+            .collect();
         out.imports = import_statements(&raw, flat, source);
         out
     }
@@ -221,6 +254,27 @@ impl LinkageCollector {
 impl LinkageCaptures {
     pub fn regions(&self) -> &[ModuleRegion] {
         &self.regions
+    }
+
+    /// The namespace enclosing `range`: the names of the namespaces containing it,
+    /// outermost first, joined by `.`. Empty in the global namespace.
+    pub fn namespace_at(&self, range: &Range<usize>) -> String {
+        let mut containing: Vec<&NamespaceRegion> = self
+            .namespaces
+            .iter()
+            .filter(|n| contains(&n.span, range))
+            .collect();
+        containing.sort_by_key(|n| std::cmp::Reverse(n.span.len()));
+        let names: Vec<String> = containing
+            .iter()
+            .map(|n| n.name.split_whitespace().collect())
+            .collect();
+        names.join(".")
+    }
+
+    /// Every namespace the file declares, each as [`Self::namespace_at`] names it.
+    pub fn declared_namespaces(&self) -> impl Iterator<Item = String> + '_ {
+        self.namespaces.iter().map(|n| self.namespace_at(&n.span))
     }
 
     /// Whether the query tagged `n` `@external_root`: a definition a decorator, annotation
@@ -323,6 +377,7 @@ fn import_statements(raw: &RawCaptures, flat: &FlatTree, source: &str) -> Vec<Im
             module_name: module_name.to_owned(),
             names,
             alias,
+            global: raw.globals.iter().any(inside),
             line: line_of(flat, statement),
         });
     }
@@ -516,6 +571,52 @@ fn zig_visibility(flat: &FlatTree, _: &str, def: NodeId) -> Visibility {
     let public = flat
         .parent(def)
         .is_some_and(|decl| flat.children(decl).any(|c| flat.kind_name(c) == "pub"));
+    if public {
+        Visibility::Public
+    } else {
+        Visibility::Private
+    }
+}
+
+/// C#: a type or method is reached from outside the file unless its access is `private`
+/// or, for a type, `internal`, where an unmarked one is `internal` at namespace level and
+/// `private` nested in a type. An unmarked method is `private` too, except in an interface.
+/// An `internal` or `protected` method, and an explicit interface implementation, is
+/// reached through a receiver the resolver does not follow, so it reads as public.
+fn csharp_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
+    let Some(decl) = flat.parent(def) else {
+        return Visibility::Unknown;
+    };
+    let modifiers: Vec<&str> = flat
+        .children(decl)
+        .filter(|&c| flat.kind_name(c) == "modifier")
+        .map(|c| flat.text(c, source))
+        .collect();
+    let has = |m: &str| modifiers.contains(&m);
+    let in_interface = || {
+        flat.parent(decl)
+            .and_then(|body| flat.parent(body))
+            .is_some_and(|t| flat.kind_name(t) == "interface_declaration")
+    };
+    let public = match flat.kind_name(decl) {
+        "class_declaration"
+        | "struct_declaration"
+        | "record_declaration"
+        | "interface_declaration"
+        | "enum_declaration"
+        | "delegate_declaration" => has("public") || has("protected"),
+        "method_declaration" => {
+            has("protected")
+                || (!has("private")
+                    && (has("public")
+                        || has("internal")
+                        || in_interface()
+                        || flat
+                            .children(decl)
+                            .any(|c| flat.kind_name(c) == "explicit_interface_specifier")))
+        }
+        _ => true,
+    };
     if public {
         Visibility::Public
     } else {
@@ -818,6 +919,9 @@ pub enum LinkageModel {
     Directory,
     /// An import model plus the same-directory types resolved without an import (Java).
     Package,
+    /// A file sees the types of the namespaces it declares, those enclosing them, and those
+    /// its imports open, wherever their files sit (C#).
+    Namespace,
 }
 
 /// A language's linkage. `resolve_target` maps a declared include or import string to the
@@ -907,8 +1011,8 @@ const fn link(
 
 /// Every language with a linkage, by name. A language missing here sees nothing across
 /// the file boundary.
-pub static LINKAGES: [(&str, Linkage); 13] = {
-    use LinkageModel::{Directory, Import, Package, Splice};
+pub static LINKAGES: [(&str, Linkage); 14] = {
+    use LinkageModel::{Directory, Import, Namespace, Package, Splice};
     [
         (
             "julia",
@@ -1046,6 +1150,16 @@ pub static LINKAGES: [(&str, Linkage); 13] = {
                 import_exported,
                 modifier_public,
                 java_visibility,
+            ),
+        ),
+        (
+            "csharp",
+            link(
+                Namespace,
+                no_resolve,
+                import_exported,
+                modifier_public,
+                csharp_visibility,
             ),
         ),
         (
@@ -1531,7 +1645,7 @@ fn closure(edges: &[Vec<usize>], starts: impl IntoIterator<Item = usize>) -> BTr
 pub type Visible = BTreeMap<String, Vec<usize>>;
 
 /// Records that `name` reaches definition `di`.
-fn see(names: &mut Visible, name: String, di: usize) {
+pub(crate) fn see(names: &mut Visible, name: String, di: usize) {
     names.entry(name).or_default().push(di);
 }
 
@@ -1551,6 +1665,7 @@ pub(crate) struct VisibilityIndex<'a> {
     pub by_component: HashMap<usize, Vec<usize>>,
     pub by_file: Vec<Vec<usize>>,
     pub by_dir: HashMap<&'a str, Vec<usize>>,
+    pub namespaces: &'a NamespaceIndex,
     pub files: &'a [FileDigest],
 }
 
@@ -1604,6 +1719,10 @@ impl VisibilityIndex<'_> {
                 self.package_visible(at, dir()),
             ),
             LinkageModel::Import => self.import_visible(at, link),
+            LinkageModel::Namespace => {
+                self.namespaces
+                    .visible(self.files, self.defs, &self.by_file[at], at)
+            }
         }
     }
 

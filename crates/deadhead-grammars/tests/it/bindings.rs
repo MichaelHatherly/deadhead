@@ -71,7 +71,7 @@ fn assert_bindings_of(lang: &str, src: &str, expected: &[(&str, usize, usize)]) 
     assert_eq!(found, want, "{src}");
 }
 
-const LANGUAGE_BINDING_CASES: [(&str, &str, usize, usize); 12] = [
+const LANGUAGE_BINDING_CASES: [(&str, &str, usize, usize); 13] = [
     (
         "bash",
         "helper() {\n  echo $1\n}\nf() {\n  helper $1\n}\n",
@@ -143,6 +143,12 @@ const LANGUAGE_BINDING_CASES: [(&str, &str, usize, usize); 12] = [
         "fn helper(x: i32) i32 {\n    return x + 1;\n}\nfn f(a: i32) i32 {\n    return helper(a);\n}\n",
         5,
         1,
+    ),
+    (
+        "csharp",
+        "class K {\n  int helper(int x) { return x + 1; }\n  int f(int a) { return helper(a); }\n}\n",
+        3,
+        2,
     ),
 ];
 
@@ -749,5 +755,23 @@ fn a_julia_qualified_reference_reaches_the_module_its_whole_path_names() {
     assert_julia_digest_binds(
         "module A\nmodule M\nstruct Q; a; end\nend\nend\nmodule B\nmodule M\nstruct Q; a; end\nend\nx = M.Q(1)\nend\ny = B.M.Q(2)\nz = A.M.Q(3)\n",
         &[("Q", 10, 8), ("Q", 12, 8), ("Q", 13, 3)],
+    );
+}
+
+// A C# simple name finds a local, then a member of any kind, so a method passed as a
+// delegate reads it as a call does.
+#[test]
+fn a_csharp_type_body_binds_its_members_bare_and_after_this() {
+    let src = "class K {\n  int count;\n  int Get() {\n    var count = 1;\n    return count + this.count + Twice(count);\n  }\n  int Twice(int x) => Helper(x) * 2;\n  static int Helper(int x) => x;\n  void Pass() { Run(Twice); }\n}\n";
+    assert_binds(
+        "csharp",
+        src,
+        &[
+            ("count", 5, 4),
+            ("Twice", 5, 7),
+            ("Helper", 7, 8),
+            ("Twice", 9, 7),
+        ],
+        &[],
     );
 }

@@ -5,7 +5,7 @@ than the others. [How to add a language](../how-to/languages.md) covers register
 
 ## Languages
 
-deadhead compiles fourteen tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
+deadhead compiles fifteen tree-sitter grammars into the binary, plus TypeScript's TSX dialect. A
 file's extension picks its language, case ignored. A file with any other extension is not
 scanned.
 
@@ -14,6 +14,7 @@ scanned.
 | `bash` | `.sh`, `.bash`, `.zsh` | yes | no | none |
 | `c` | `.c`, `.h` | yes | yes | splice |
 | `cpp` | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` | yes | yes | splice |
+| `csharp` | `.cs` | yes | yes | namespace |
 | `go` | `.go` | yes | yes | directory |
 | `java` | `.java` | yes | yes | package |
 | `javascript` | `.js`, `.mjs`, `.cjs`, `.jsx` | yes | yes | import |
@@ -47,6 +48,7 @@ The linkage model says how one file sees another's names:
 | import | a file sees the names its import statements bring in |
 | directory | every file in a directory shares one namespace |
 | package | as import, plus the types of every file in the same directory |
+| namespace | a file sees the types of its own namespace, the namespaces enclosing it and those it imports, wherever their files sit |
 
 C and C++ read a splice per translation unit. A file sees every definition in the files it
 includes, transitively, and only the functions not marked `static` from the other files
@@ -82,6 +84,21 @@ an `export` the linker hands out. Zig evaluates a declaration only when somethin
 the names its initializer reads are used only through it: an unused
 `const Allocator = std.mem.Allocator` is dead. The path resolves beside the importing file. A package name such as `std`, or a module a build script maps, lies outside the corpus.
 
+A C# namespace names no file or directory. A file sees the types its namespace declares, in
+any file, and those of each enclosing namespace and of the global namespace. A
+`using A.B;` adds `A.B`, and a `global using` in any file adds it to every file. An alias,
+`using IO = System.IO;`, and the static members a `using static` brings in resolve nothing.
+A project file can open a namespace in every file, `<Using Include="A.B" />`, which deadhead
+never reads, so a type name the file uses that none of these reach resolves to the types of
+that name anywhere in the corpus. The parts of a partial class see one another's members,
+private ones included, where they share a namespace. A type is private to its project unless marked `public` or `protected`,
+and a method unless its access modifier is anything but `private`. An unmarked method in a class is private,
+one in an interface public. `unreferenced` reports an unused private one, unless the runtime
+calls it as `Main` or an attribute other than one that only annotates, such as `[Obsolete]`,
+registers it with a framework. A class named `NameAttribute` is a root, since `[Name]` uses it
+without spelling its name, and so is a class declaring an extension method, which a call
+reaches through a value, `x.F()`.
+
 A JavaScript or TypeScript import of a relative specifier, `./panel`, resolves beside the
 importing file. A bare specifier, `@/components/panel`, resolves through the nearest
 `tsconfig.json` or `jsconfig.json` above the file: its `compilerOptions.paths` patterns
@@ -110,7 +127,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | Capture | Marks | Languages |
 | --- | --- | --- |
 | `@function` | a callable definition, measured as a unit | all |
-| `@short_function` | a callable whose body is one expression, such as an arrow function | only javascript, julia, typescript |
+| `@short_function` | a callable whose body is one expression, such as an arrow function | only csharp, javascript, julia, typescript |
 | `@decision` | a branch point; each adds a path to `cyclomatic` | all |
 | `@continuation` | an `elif`-style link continuing a conditional chain, or an `if` written as another's `else` | all |
 | `@arm` | one arm of a multi-way branch | all but julia, lua |
@@ -120,7 +137,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@parameter` | a parameter list | all but bash |
 | `@keyword_boundary` | the parameter-list child after which parameters are named at the call | only julia, python, ruby |
 | `@parameter_marker` | a parameter-list child that names no parameter, Python's `/` or C's `(void)` | only c, cpp, python |
-| `@receiver` | a method's receiver written in its parameter list, Python's `self`, Rust's `&self` or Zig's `self` | only java, python, rust, typescript, zig |
+| `@receiver` | a method's receiver written in its parameter list, Python's `self`, Rust's `&self`, Zig's `self` or a C# extension method's `this` parameter | only csharp, java, python, rust, typescript, zig |
 | `@body` | a callable's body block | all |
 | `@statements` | a node that runs its children in order and is no body, a `switch` arm | all but bash, julia, lua, python, ruby, rust, zig |
 | `@catch` | an exception handler | all but bash, c, go, lua, rust |
@@ -129,17 +146,17 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@literal_text` | a string's text and escapes, which clone detection reads as part of the one literal | all |
 | `@assignment` | a write to a variable or place, including compound and increment forms; in Julia also a keyword argument or named-tuple field | all |
 | `@name` | an identifier | all |
-| `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, a Rust block's label or attribute, or a handler's lone `nil` (Ruby) or `nothing` (Julia) | all but go, java, javascript, php, typescript |
+| `@trivial_body` | a statement that runs nothing, such as `pass`, Bash's `:`, a preprocessor directive, a Rust block's label or attribute, or a handler's lone `nil` (Ruby) or `nothing` (Julia) | all but csharp, go, java, javascript, php, typescript |
 | `@return` | a return statement | all but bash |
 | `@finally` | a `finally` clause | all but bash, c, cpp, go, lua, rust, zig |
 | `@call` | a call | all |
 | `@binary_expr` | a binary expression, whose operands `identical_operands` compares | all |
 | `@conditional` | an `if` or `switch`, for `npath` | all |
 | `@terminal` | a statement that leaves its block: return, break, continue, throw, Bash's `exit`, a call that never returns (Rust's panicking macros, Go's `panic`) | all |
-| `@jump_target` | a label a `goto` or `switch` lands on, which makes the code after it reachable | only c, cpp, lua, php |
+| `@jump_target` | a label a `goto` or `switch` lands on, which makes the code after it reachable | only c, cpp, csharp, lua, php |
 | `@label` | a label's name where a label can also name a loop; its statement is a jump target only when a `@goto` in the same callable names it | only go |
 | `@goto` | the label name a `goto` jumps to | only go |
-| `@conditional_block` | code compiled only under a condition, such as `#if`, which rules read through | only c, cpp |
+| `@conditional_block` | code compiled only under a condition, such as `#if`, which rules read through | only c, cpp, csharp |
 | `@conditional_attribute` | an attribute that may compile the statement after it out, Rust's `#[cfg(...)]` | only rust |
 | `@operator` | an operator the grammar writes as a named node | only julia |
 | `@loop` | a loop, for `npath` | all |
@@ -149,13 +166,13 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@case` | a switch case, for `npath` | all but julia, lua |
 | `@def_name` | a callable's own name where the first identifier is not it | all but bash, python, rust |
 | `@name_attribute` | an attribute after a `@def_name` that leaves the name ending its declaration, Lua's `<const>` | only lua |
-| `@init` | work done in a signature, such as initialisation or a bound the compiler checks, so a body holding nothing is not empty | only cpp, php, rust, typescript |
+| `@init` | work done in a signature, such as initialisation or a bound the compiler checks, so a body holding nothing is not empty | only cpp, csharp, php, rust, typescript |
 | `@requires_body` | a callable whose syntax delimits its body, so an absent body is empty | only julia, lua, ruby |
 | `@stub_body` | a body that only spells a declaration, Python's lone `...`, so the callable reads as bodyless | only python |
 | `@outer_name` | a name a statement declares bound outside its function, Python's `global` and `nonlocal`, so an assignment to it rebinds | only python |
 | `@forwards_parameters` | a call passing on every argument of its callable without naming them, Ruby's bare `super`, so every parameter is used | only ruby |
 | `@parameter_name` | a parameter's name in a signature | all but bash |
-| `@broad_catch` | a handler broad enough to swallow interrupts and exits | only cpp, java, php, python, ruby |
+| `@broad_catch` | a handler broad enough to swallow interrupts and exits | only cpp, csharp, java, php, python, ruby |
 | `@callee` | a call's target name, which `fan_out` and the vocabulary passes read | all |
 | `@toplevel` | a container whose direct children are top-level code, such as a module body | only julia |
 | `@declaration` | a top-level form that declares and does not execute | only julia |
@@ -189,7 +206,7 @@ Where the matching reaches nothing, those rules go quiet. A quiet report there s
 A language with a linkage resolves a reference to a top-level function, so both graphs fill
 in and every rule applies. The exceptions follow.
 
-Java and PHP resolve types, not methods. Code reaches a method through a receiver whose type
+Java, PHP and C# resolve types, not methods. Code reaches a method through a receiver whose type
 deadhead never works out, so one file sees another's class names alone. The file graph fills in
 and the rules reading it work. A class definition is not a function unit, so the unit graph
 carries no cross-file edge, and the rules reading it stay silent.
@@ -231,6 +248,7 @@ following each language's convention:
 | JavaScript, TypeScript | `*.test.*`, `*.spec.*`, `*.stories.*`, anything under `__tests__/`, `test/` or `tests/` |
 | Rust | `tests.rs`, anything under `tests/` |
 | Java | anything under `src/test/` |
+| C# | `*Tests.cs`, `*Test.cs`, anything under `test/` or `tests/` |
 | Ruby | `*_spec.rb`, `*_test.rb`, anything under `spec/` or `test/` |
 | Julia | anything under `test/` |
 | Lua | `*_spec.lua`, `*_test.lua`, anything under `spec/`, `test/` or `tests/` |
@@ -275,6 +293,11 @@ tests = ["*-spec-support.*", "test-utils/"]
   defined as `__attribute__((unused))`, is still judged by `unused_parameter`. The macro's
   expansion lives in another file, often behind a preprocessor condition, and the grammar
   parses its name as an identifier or an error. Only the attribute written out opts it out.
+- C# binds `this.count` like a bare `count`, so a local of the field's name takes the
+  reference, as in Java. A `using` local binds nothing, since disposal at its scope's end uses
+  it, so `unused_local` never reports one. A lambda is part of the member holding it, as in Java, and
+  a property with code in its accessors is one unit named by the property. An empty
+  constructor taking no parameters sets who may construct its type, so `empty_body` skips it.
 - Rust's idiomatic return is a bare trailing expression with no node, so `@return` tags only
   an explicit `return`.
 - deadhead resolves names lexically, never types or dispatch. A name matching several visible
@@ -287,4 +310,4 @@ tests = ["*-spec-support.*", "test-utils/"]
 | Default arm adds a path | Languages |
 | --- | --- |
 | yes | `bash`, `c`, `cpp`, `java`, `rust` |
-| no | `go`, `javascript`, `php`, `ruby`, `typescript` |
+| no | `csharp`, `go`, `javascript`, `php`, `ruby`, `typescript` |

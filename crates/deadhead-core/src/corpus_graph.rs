@@ -12,7 +12,8 @@ use rayon::prelude::*;
 use crate::community::communities;
 use crate::digest::FileDigest;
 use crate::graph_edges::{COHESION_UBIQUITY, binding_groups};
-use crate::linkage::Visible;
+use crate::linkage::{CorpusDef, Visible};
+use crate::namespaces::{NamespaceIndex, links_by_namespace};
 use crate::resolution::{ResolvedLinkage, SymbolTable};
 
 /// A definition referenced from more than this fraction of the units that can see it is
@@ -132,11 +133,16 @@ fn ubiquity_threshold(reach: usize) -> usize {
 /// population its reference breadth is measured against. A file's own definitions are
 /// outside its `visible` map, so this counts the same population the cross-file references
 /// draw from.
-pub fn definition_reach(files: &[FileDigest], visible: &[Visible], ndefs: usize) -> Vec<usize> {
-    let mut reach = vec![0; ndefs];
+pub(crate) fn definition_reach(
+    files: &[FileDigest],
+    visible: &[Visible],
+    namespaces: &NamespaceIndex,
+    defs: &[CorpusDef],
+) -> Vec<usize> {
+    let mut reach = vec![0; defs.len()];
     for (f, seen) in files.iter().zip(visible) {
         let units = f.index().units().len();
-        if units == 0 {
+        if units == 0 || links_by_namespace(f) {
             continue;
         }
         let distinct: BTreeSet<usize> = seen.values().flatten().copied().collect();
@@ -144,6 +150,7 @@ pub fn definition_reach(files: &[FileDigest], visible: &[Visible], ndefs: usize)
             reach[di] += units;
         }
     }
+    namespaces.add_reach(files, defs, visible, &mut reach);
     reach
 }
 
@@ -189,7 +196,7 @@ pub fn build_corpus_graph_within(
             breadth.entry(di).or_default().insert(src);
         }
     }
-    let reach = definition_reach(files, &linkage.visible, table.defs.len());
+    let reach = &linkage.reach;
     let utility: BTreeSet<usize> = breadth
         .into_iter()
         .filter(|(di, srcs)| srcs.len() > ubiquity_threshold(reach[*di]))

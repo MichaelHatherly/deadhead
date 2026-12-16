@@ -474,6 +474,10 @@ fn an_else_if_chain_reads_like_an_elif_chain() {
             "zig",
             "fn f(a: bool) void { if (a) { } else if (a) { } else if (a) { if (a) { } } }",
         ),
+        (
+            "csharp",
+            "class F { void f(bool a) { if (a) { } else if (a) { } else if (a) { if (a) { } } } }",
+        ),
     ];
     for (lang, src) in cases {
         let i = Indexed::new(&registry, lang, src);

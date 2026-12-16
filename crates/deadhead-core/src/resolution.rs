@@ -18,6 +18,7 @@ use std::ops::Range;
 use rayon::prelude::*;
 
 use crate::bindings::Namespace;
+use crate::corpus_graph::definition_reach;
 use crate::digest::FileDigest;
 use crate::flat_tree::NodeId;
 use crate::graph_edges::UnitLookup;
@@ -25,6 +26,7 @@ use crate::linkage::{
     CorpusDef, CorpusPaths, LinkageFlag, LinkageModel, VisibilityIndex, Visible, file_symbols,
     is_type_kind, linkage, module_path_of, posix_dirname, reference_name,
 };
+use crate::namespaces::NamespaceIndex;
 use crate::union_find;
 
 /// Every top-level definition across the corpus. A cross-file reference resolves against
@@ -269,6 +271,18 @@ pub fn visible_defs(
     corpus: &CorpusPaths,
     declared: &DeclaredLinkage,
 ) -> Vec<Visible> {
+    let namespaces = NamespaceIndex::new(files, &table.defs);
+    visible_through(files, table, corpus, declared, &namespaces)
+}
+
+/// [`visible_defs`] with the namespace index built.
+fn visible_through(
+    files: &[FileDigest],
+    table: &SymbolTable,
+    corpus: &CorpusPaths,
+    declared: &DeclaredLinkage,
+    namespaces: &NamespaceIndex,
+) -> Vec<Visible> {
     let components = &declared.splices.components;
     let mut by_component: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut by_file = vec![Vec::new(); files.len()];
@@ -291,6 +305,7 @@ pub fn visible_defs(
         by_component,
         by_file,
         by_dir,
+        namespaces,
         files,
     };
     (0..files.len())
@@ -417,6 +432,8 @@ pub struct ResolvedLinkage {
     pub references: Vec<CorpusReference>,
     pub consumers: Vec<BTreeMap<usize, BTreeSet<usize>>>,
     pub surface: Vec<BTreeSet<String>>,
+    /// Per definition, the units that can reference it across the file boundary.
+    pub reach: Vec<usize>,
 }
 
 /// Resolves `files` against `table` once: the path set, the visibility map, the
@@ -425,7 +442,9 @@ pub struct ResolvedLinkage {
 pub fn resolve_linkage(files: &[FileDigest], table: &SymbolTable) -> ResolvedLinkage {
     let corpus = CorpusPaths::from_files(files);
     let declared = DeclaredLinkage::new(files, &corpus);
-    let visible = visible_defs(files, table, &corpus, &declared);
+    let namespaces = NamespaceIndex::new(files, &table.defs);
+    let visible = visible_through(files, table, &corpus, &declared, &namespaces);
+    let reach = definition_reach(files, &visible, &namespaces, &table.defs);
     let references = corpus_references(files, &visible, table);
     let consumers = consumer_sets(&references, table, files.len());
     let surface = public_surface(files, &declared);
@@ -435,5 +454,6 @@ pub fn resolve_linkage(files: &[FileDigest], table: &SymbolTable) -> ResolvedLin
         references,
         consumers,
         surface,
+        reach,
     }
 }

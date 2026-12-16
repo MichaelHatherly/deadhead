@@ -49,6 +49,8 @@ fn every_imports_query_uses_only_known_capture_names() {
         "external_root",
         "import",
         "include.path",
+        "namespace",
+        "namespace.name",
     ];
     for profile in Registry::new().profiles() {
         let Some(imports) = profile.imports.as_deref() else {
