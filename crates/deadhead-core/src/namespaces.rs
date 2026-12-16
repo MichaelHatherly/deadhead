@@ -113,14 +113,14 @@ impl NamespaceIndex {
                 .chain(&parts)
                 .flat_map(|by| by.get(&name))
                 .copied()
+                .filter(|&di| defs[di].file != at)
                 .collect();
             if homes.is_empty() && read.contains(&name) {
                 homes = self.types_by_name.get(&name).to_vec();
+                homes.retain(|&di| defs[di].file != at);
             }
             for di in homes {
-                if defs[di].file != at {
-                    see(&mut names, name.clone(), di);
-                }
+                see(&mut names, name.clone(), di);
             }
         }
         names

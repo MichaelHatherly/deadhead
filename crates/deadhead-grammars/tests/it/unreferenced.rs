@@ -1246,3 +1246,21 @@ fn a_csharp_local_function_hides_no_same_named_type() {
         &[("h.cs", "Helper")],
     );
 }
+
+// A file's own member blocks no type the file reads by the same name from a namespace a
+// project file opens: the member is out of the reader's reach.
+#[test]
+fn a_csharp_own_member_leaves_a_same_named_type_to_the_fallback() {
+    assert_sites_in(
+        "csharp",
+        &[
+            (
+                "a.cs",
+                "namespace A;\npublic partial class P { public void Retry() {} }\n\
+                 public class V { public object M() { return new Retry(); } }\n",
+            ),
+            ("b.cs", "namespace Lib;\nclass Retry { }\n"),
+        ],
+        &[],
+    );
+}
