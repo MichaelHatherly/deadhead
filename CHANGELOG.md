@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   namespaces and those its `using` directives open, wherever their files sit, and the parts
   of a partial class see one another's members. `unreferenced` reports an unused `internal`
   type and an unused private method.
+- deadhead reads Swift (`.swift`), with concept, scopes and imports queries, test-file
+  conventions and a module linkage. A file sees every top-level declaration of its module, a
+  SwiftPM target's directory under `Sources/` or `Tests/`, and of each module it imports, and
+  an extension sees its type's members across files. `unreferenced` reports an unused
+  `internal` type or function and an unused `private` or `fileprivate` method.
 
 ### Changed
 

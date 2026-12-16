@@ -315,3 +315,47 @@ fn a_csharp_local_function_is_a_unit_of_its_own() {
     let src = "class K { void F() { int Local(int w) => w * 2; } }\n";
     assert_eq!(names(&registry, "csharp", src), ["F", "Local"]);
 }
+
+// A Swift computed property, or one with observers, is one unit named by the property; an
+// initializer, subscript or deinitializer by its keyword and an operator by its symbol.
+#[test]
+fn a_swift_unit_takes_its_declared_name() {
+    assert_names(&[
+        ("swift", "struct K { @objc func f() -> Int { 1 } }\n", "f"),
+        ("swift", "struct K { init(n: Int) { } }\n", "init"),
+        (
+            "swift",
+            "struct K { var v = 0\n var p: Int { get { v } set { v = newValue } } }\n",
+            "p",
+        ),
+        (
+            "swift",
+            "struct K { var v = 0\n var q: Int { v * 2 } }\n",
+            "q",
+        ),
+        (
+            "swift",
+            "struct K { var v = 0 { didSet { print(v) } } }\n",
+            "v",
+        ),
+        (
+            "swift",
+            "struct K { static func + (a: K, b: K) -> K { a } }\n",
+            "+",
+        ),
+        (
+            "swift",
+            "struct K { subscript(i: Int) -> Int { i } }\n",
+            "subscript",
+        ),
+        ("swift", "class K { deinit { } }\n", "deinit"),
+    ]);
+}
+
+// A Swift local function is a unit of its own, beside the function holding it.
+#[test]
+fn a_swift_local_function_is_a_unit_of_its_own() {
+    let registry = Registry::new();
+    let src = "struct K { func f() { func local(_ w: Int) -> Int { w * 2 } } }\n";
+    assert_eq!(names(&registry, "swift", src), ["f", "local"]);
+}

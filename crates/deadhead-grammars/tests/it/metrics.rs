@@ -478,6 +478,11 @@ fn an_else_if_chain_reads_like_an_elif_chain() {
             "csharp",
             "class F { void f(bool a) { if (a) { } else if (a) { } else if (a) { if (a) { } } } }",
         ),
+        // Swift's grammar writes no node for empty braces, so its branches each hold a call.
+        (
+            "swift",
+            "func f(_ a: Bool) { if a { g() } else if a { g() } else if a { if a { g() } } }",
+        ),
     ];
     for (lang, src) in cases {
         let i = Indexed::new(&registry, lang, src);

@@ -21,7 +21,7 @@ use crate::digest::FileDigest;
 use crate::flat_tree::NodeId;
 use crate::linkage::{LinkageFlag, is_type_kind, linkage};
 use crate::report::{Band, Finding, FindingKind, Location};
-use crate::resolution::{ResolvedLinkage, SymbolTable};
+use crate::resolution::{ResolvedLinkage, SymbolTable, unbound_references};
 use crate::rules::relational;
 use crate::suppress::is_suppressed;
 
@@ -76,7 +76,9 @@ fn enclosing_def(ranges: &[(Range<usize>, usize)], at: &Range<usize>) -> Option<
 /// from. `adj[i]` lists the definitions definition `i` references; the roots are the
 /// declared-public definitions, those referenced from top-level code, the external roots,
 /// the plausible overrides, and every definition named in `entry_points`. Each reference
-/// is attributed to the innermost top-level definition enclosing it by byte range.
+/// is attributed to the innermost top-level definition enclosing it by byte range. Under
+/// [`LinkageFlag::MembersReachFileWide`] a reference no scope binds reaches its file's
+/// definitions of that name.
 pub fn reach_graph(
     files: &[FileDigest],
     table: &SymbolTable,
@@ -98,6 +100,13 @@ pub fn reach_graph(
         for &(r, d) in f.index().bindings() {
             if let Some(targets) = classes.targets(fi, d) {
                 attribute(fi, &flat.byte_range(r), targets);
+            }
+        }
+        if linkage(f.language()).is_some_and(|l| l.has(LinkageFlag::MembersReachFileWide)) {
+            for r in unbound_references(f) {
+                if let Some(targets) = classes.named(fi, &r.name) {
+                    attribute(fi, &flat.byte_range(r.id), targets);
+                }
             }
         }
     }
@@ -140,16 +149,21 @@ fn declared_roots(
 struct NameClasses<'t> {
     table: &'t SymbolTable,
     by_id: HashMap<(usize, NodeId), usize>,
-    classes: HashMap<(usize, &'t str), Vec<usize>>,
+    classes: HashMap<usize, HashMap<&'t str, Vec<usize>>>,
 }
 
 impl<'t> NameClasses<'t> {
     fn new(files: &[FileDigest], table: &'t SymbolTable, linkage_of: &ResolvedLinkage) -> Self {
         let mut by_id: HashMap<(usize, NodeId), usize> = HashMap::new();
-        let mut classes: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
+        let mut classes: HashMap<usize, HashMap<&str, Vec<usize>>> = HashMap::new();
         for (i, d) in table.defs.iter().enumerate() {
             by_id.insert((d.file, d.id), i);
-            classes.entry((d.file, &d.name)).or_default().push(i);
+            classes
+                .entry(d.file)
+                .or_default()
+                .entry(&d.name)
+                .or_default()
+                .push(i);
         }
         for (fi, f) in files.iter().enumerate() {
             if linkage(f.language()).is_some_and(|l| l.has(LinkageFlag::OneBindingPerName)) {
@@ -160,9 +174,11 @@ impl<'t> NameClasses<'t> {
         }
         // A function's methods can sit in several files of one namespace, so a name class
         // also holds the same-name definitions its file sees across the boundary.
-        for ((file, name), class) in &mut classes {
-            if let Some(seen) = linkage_of.visible[*file].get(*name) {
-                class.extend(seen);
+        for (file, names) in &mut classes {
+            for (name, class) in names {
+                if let Some(seen) = linkage_of.visible[*file].get(*name) {
+                    class.extend(seen);
+                }
             }
         }
         Self {
@@ -176,7 +192,13 @@ impl<'t> NameClasses<'t> {
     /// names no corpus definition and shares no scope with a same-name one.
     fn targets(&self, fi: usize, d: NodeId) -> Option<&[usize]> {
         let &target = self.by_id.get(&(fi, d))?;
-        Some(&self.classes[&(fi, self.table.defs[target].name.as_str())])
+        self.named(fi, &self.table.defs[target].name)
+    }
+
+    /// The definitions a reference to `name` in file `fi` reaches, `None` when file `fi`
+    /// declares no corpus definition of that name.
+    fn named(&self, fi: usize, name: &str) -> Option<&[usize]> {
+        self.classes.get(&fi)?.get(name).map(Vec::as_slice)
     }
 }
 

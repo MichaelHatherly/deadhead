@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use tree_sitter::QueryCapture;
@@ -18,6 +19,7 @@ use crate::digest::FileDigest;
 use crate::flat_tree::{FlatTree, NodeId};
 use crate::graph_edges::UnitLookup;
 use crate::namespaces::NamespaceIndex;
+use crate::namespaces::swiftpm_module;
 use crate::resolution::reaches;
 use crate::suppress::line_of;
 use crate::tsconfig::JsAliases;
@@ -624,6 +626,40 @@ fn csharp_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
     }
 }
 
+/// Swift: a type or top-level declaration is `internal` unless marked, private to its
+/// module, so it is reached from outside only when `public` or `open`. A member is reached
+/// through a receiver the resolver does not follow, so only `private` and `fileprivate` keep
+/// it private. A protocol requirement is reached through the protocol.
+fn swift_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
+    let Some(mut decl) = flat.parent(def) else {
+        return Visibility::Unknown;
+    };
+    if flat.kind_name(decl) == "pattern" {
+        let Some(property) = flat.parent(decl) else {
+            return Visibility::Unknown;
+        };
+        decl = property;
+    }
+    let access: Vec<&str> = flat
+        .children(decl)
+        .filter(|&c| flat.kind_name(c) == "modifiers")
+        .flat_map(|m| flat.children(m))
+        .filter(|&c| flat.kind_name(c) == "visibility_modifier")
+        .map(|c| flat.text(c, source))
+        .collect();
+    let has = |m: &str| access.contains(&m);
+    let public = match flat.parent(decl).map(|p| flat.kind_name(p)) {
+        Some("protocol_body") => true,
+        Some("class_body" | "enum_class_body") => !has("private") && !has("fileprivate"),
+        _ => has("public") || has("open"),
+    };
+    if public {
+        Visibility::Public
+    } else {
+        Visibility::Private
+    }
+}
+
 /// PHP: only a method marked `private` is private.
 fn php_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
     let Some(decl) = flat.parent(def) else {
@@ -949,6 +985,9 @@ pub struct Linkage {
     pub external_root: fn(&FlatTree, &str, NodeId) -> bool,
     pub access: Option<ModuleAccess>,
     pub external_linkage: Option<fn(&CorpusDef) -> bool>,
+    /// The namespace a [`LinkageModel::Namespace`] file's path puts its declarations in,
+    /// for a language whose source declares none (Swift's module).
+    pub module_of_path: Option<fn(&Path) -> String>,
     pub flags: &'static [LinkageFlag],
 }
 
@@ -977,6 +1016,16 @@ pub enum LinkageFlag {
     /// A module-level declaration's initializer runs only when something uses the
     /// declaration, so the names it reads are used only through it.
     DeclarationsRunOnUse,
+    /// Every top-level declaration of a namespace, a function or a variable as well as a
+    /// type, is visible across the namespace's files.
+    NamespaceSharesTopLevel,
+    /// A project file can open a namespace in every file, which no source shows, so a type
+    /// name no namespace reaches resolves to the same-named types anywhere.
+    ProjectOpensNamespaces,
+    /// A member may sit anywhere in its file and still be reached, through a value as a
+    /// Swift `fileprivate` one is, or bare from another part of its type, so a reference no
+    /// scope binds reaches each definition of that name in its file.
+    MembersReachFileWide,
 }
 
 impl std::fmt::Debug for Linkage {
@@ -1005,13 +1054,14 @@ const fn link(
         external_root: no_external_root,
         access: None,
         external_linkage: None,
+        module_of_path: None,
         flags: &[],
     }
 }
 
 /// Every language with a linkage, by name. A language missing here sees nothing across
 /// the file boundary.
-pub static LINKAGES: [(&str, Linkage); 14] = {
+pub static LINKAGES: [(&str, Linkage); 15] = {
     use LinkageModel::{Directory, Import, Namespace, Package, Splice};
     [
         (
@@ -1154,13 +1204,33 @@ pub static LINKAGES: [(&str, Linkage); 14] = {
         ),
         (
             "csharp",
-            link(
-                Namespace,
-                no_resolve,
-                import_exported,
-                modifier_public,
-                csharp_visibility,
-            ),
+            Linkage {
+                flags: &[LinkageFlag::ProjectOpensNamespaces],
+                ..link(
+                    Namespace,
+                    no_resolve,
+                    import_exported,
+                    modifier_public,
+                    csharp_visibility,
+                )
+            },
+        ),
+        (
+            "swift",
+            Linkage {
+                module_of_path: Some(swiftpm_module),
+                flags: &[
+                    LinkageFlag::NamespaceSharesTopLevel,
+                    LinkageFlag::MembersReachFileWide,
+                ],
+                ..link(
+                    Namespace,
+                    no_resolve,
+                    import_exported,
+                    modifier_public,
+                    swift_visibility,
+                )
+            },
         ),
         (
             "php",

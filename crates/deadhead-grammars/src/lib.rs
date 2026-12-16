@@ -117,6 +117,7 @@ fn builtin_profiles() -> Vec<LanguageProfile> {
         bundled!("python", &["py"], tree_sitter_python::LANGUAGE).with_line_comment("#"),
         bundled!("ruby", &["rb"], tree_sitter_ruby::LANGUAGE).with_line_comment("#"),
         bundled!("rust", &["rs"], tree_sitter_rust::LANGUAGE).with_c_comments(),
+        bundled!("swift", &["swift"], tree_sitter_swift::LANGUAGE).with_c_comments(),
         bundled!(
             "typescript",
             &["ts"],

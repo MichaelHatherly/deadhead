@@ -71,7 +71,7 @@ fn assert_bindings_of(lang: &str, src: &str, expected: &[(&str, usize, usize)]) 
     assert_eq!(found, want, "{src}");
 }
 
-const LANGUAGE_BINDING_CASES: [(&str, &str, usize, usize); 13] = [
+const LANGUAGE_BINDING_CASES: [(&str, &str, usize, usize); 14] = [
     (
         "bash",
         "helper() {\n  echo $1\n}\nf() {\n  helper $1\n}\n",
@@ -147,6 +147,12 @@ const LANGUAGE_BINDING_CASES: [(&str, &str, usize, usize); 13] = [
     (
         "csharp",
         "class K {\n  int helper(int x) { return x + 1; }\n  int f(int a) { return helper(a); }\n}\n",
+        3,
+        2,
+    ),
+    (
+        "swift",
+        "struct K {\n  func helper(_ x: Int) -> Int { x + 1 }\n  func f(_ a: Int) -> Int { helper(a) }\n}\n",
         3,
         2,
     ),
@@ -774,4 +780,30 @@ fn a_csharp_type_body_binds_its_members_bare_and_after_this() {
         ],
         &[],
     );
+}
+
+// A Swift simple name finds a local, then a member of any kind, so a method passed as a
+// function value reads it as a call does.
+#[test]
+fn a_swift_type_body_binds_its_members_bare() {
+    let src = "struct K {\n  var count = 0\n  func get() -> Int {\n    let count = 1\n    return count + self.count + twice(count)\n  }\n  func twice(_ x: Int) -> Int { K.helper(x) * 2 }\n  static func helper(_ x: Int) -> Int { x }\n  func pass() { run(twice) }\n}\n";
+    assert_binds(
+        "swift",
+        src,
+        &[
+            ("count", 5, 4),
+            ("twice", 5, 7),
+            ("helper", 7, 8),
+            ("twice", 9, 7),
+        ],
+        &[],
+    );
+}
+
+// A `guard let` binds after the guard: its `else` never reads the local, and the code after
+// it does.
+#[test]
+fn a_swift_guard_binds_after_itself() {
+    let src = "func f(_ n: Int, _ o: Int?) -> Int {\n  guard let n = o else {\n    return n\n  }\n  return n\n}\n";
+    assert_binds("swift", src, &[("n", 5, 2)], &[("n", 3, 2)]);
 }

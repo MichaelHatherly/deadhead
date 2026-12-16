@@ -1319,3 +1319,92 @@ fn a_csharp_definition_reaches_every_file_opening_its_namespace() {
     assert_eq!(reach[def("T")], units(1) + units(2) + units(3));
     assert_eq!(reach[def("Help")], units(3));
 }
+
+// A Swift file sees every top-level declaration of its module, a function or a constant as
+// well as a type, without an import. A SwiftPM target's module is its directory under
+// `Sources` or `Tests`; `import` opens another. A name no module it opens declares stays
+// unresolved, with no corpus-wide fallback.
+#[test]
+fn a_swift_file_sees_its_modules_top_level_declarations() {
+    let files = digest_in(
+        "swift",
+        &[
+            (
+                "Sources/Core/Shapes/Circle.swift",
+                "struct Circle {}\nfunc area() -> Int { 0 }\nlet unit = 1\n",
+            ),
+            ("Sources/Core/Pi.swift", "let pi = 3.14\n"),
+            (
+                "Sources/Util/Tool.swift",
+                "struct Tool {}\nstruct Hidden {}\n",
+            ),
+            ("Sources/Far/Far.swift", "struct Far {}\n"),
+            (
+                "Sources/Core/User.swift",
+                "import Util\nstruct User { let all: [Any] = [Circle(), area(), unit, pi, Tool(), Far()] }\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        visible_names(&files, 4),
+        BTreeSet::from(["Circle", "Tool", "area", "pi", "unit"].map(str::to_owned))
+    );
+}
+
+// An extension declares no type: it adds members to one, so it sees the members the type's
+// other parts in its module declare, as a C# partial class does.
+#[test]
+fn a_swift_extension_sees_its_types_members_across_files() {
+    let files = digest_in(
+        "swift",
+        &[
+            (
+                "Sources/App/Point.swift",
+                "struct Point { func helper() -> Int { 1 } }\n",
+            ),
+            (
+                "Sources/App/Point+Twice.swift",
+                "extension Point { func twice() -> Int { helper() * 2 } }\n",
+            ),
+            (
+                "Sources/App/Other.swift",
+                "struct Other { func run() -> Int { helper() } }\n",
+            ),
+        ],
+    );
+    assert_sees(&files, 1, &["helper"], &[]);
+    assert_sees(&files, 2, &[], &["helper"]);
+}
+
+// A type, function or constant without a modifier is `internal`, private to its module; a
+// member is reached through a receiver deadhead does not type, so only `private` and
+// `fileprivate` keep it in its file. A protocol requirement is reached through the protocol.
+#[test]
+fn a_swift_declaration_is_private_unless_reached_from_outside() {
+    let table = corpus_symbols(&digest_in(
+        "swift",
+        &[(
+            "Sources/App/a.swift",
+            "public struct Open {\n  func member() {}\n  private func hidden() {}\n  fileprivate func near() {}\n}\n\
+             struct Closed {}\nfunc helper() {}\npublic func api() {}\nopen class Base {}\n\
+             protocol Shape { func area() -> Double }\n",
+        )],
+    ));
+    let visibility = |name: &str| {
+        table
+            .defs
+            .iter()
+            .find(|d| d.name == name)
+            .unwrap()
+            .visibility
+    };
+    assert_eq!(visibility("Open"), Public);
+    assert_eq!(visibility("member"), Public);
+    assert_eq!(visibility("hidden"), Private);
+    assert_eq!(visibility("near"), Private);
+    assert_eq!(visibility("Closed"), Private);
+    assert_eq!(visibility("helper"), Private);
+    assert_eq!(visibility("api"), Public);
+    assert_eq!(visibility("Base"), Public);
+    assert_eq!(visibility("area"), Public);
+}
