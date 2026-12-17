@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use tree_sitter::QueryCapture;
 
 use crate::bindings::{DefKind, Namespace, ScopeEntry, name_text};
+use crate::candidates::{Binding, FileCandidates, ScopedVisible};
 use crate::digest::FileDigest;
+use crate::elixir_directives::{Binds, arities, directives, excepted, last_name, lists};
 use crate::flat_tree::{FlatTree, NodeId};
 use crate::graph_edges::UnitLookup;
 use crate::namespaces::NamespaceIndex;
@@ -48,18 +50,32 @@ impl ModuleRegion {
 }
 
 /// One import statement: the module string its `@import.from` names, the names it brings
-/// into scope (empty for a whole-module import), the local its `@import.alias` binds the
-/// module to, whether `@import.global` opens it in every file of the corpus, whether
-/// `@import.testable` opens its internal declarations too, and the 1-based line it sits on. A module bound to an alias is reached through it, its names qualified by
-/// it as Lua's `m.f`.
+/// into scope (empty for a whole-module import), whether `@import.listed` marks those as a
+/// list, so an empty one brings in nothing, the names `@import.hidden` leaves out,
+/// the local its `@import.alias` binds the module to, whether `@import.global` opens it in
+/// every file of the corpus, whether `@import.testable` opens its internal declarations too,
+/// its byte span and the 1-based line it sits on. A module bound to an alias is reached through it, its names
+/// qualified by it as Lua's `m.f`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportStatement {
     pub module_name: String,
     pub names: BTreeSet<String>,
+    pub listed: bool,
+    pub hidden: BTreeSet<String>,
     pub alias: Option<String>,
     pub global: bool,
     pub testable: bool,
+    pub span: Range<usize>,
     pub line: usize,
+}
+
+/// A part of a call after its first block, an `@import.clause` such as Elixir's `else`: the
+/// span of the block holding it and where it starts. A statement in that block holds only up
+/// to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clause {
+    pub block: Range<usize>,
+    pub start: usize,
 }
 
 /// A declared namespace, a C# `namespace`: its byte span and its name as written, `A.B`.
@@ -91,9 +107,12 @@ pub(crate) enum Role {
     Import,
     ImportFrom,
     ImportName,
+    ImportListed,
+    ImportHidden,
     ImportAlias,
     ImportGlobal,
     ImportTestable,
+    ImportClause,
     IncludePath,
     NamespaceRegion,
     NamespaceName,
@@ -102,7 +121,7 @@ pub(crate) enum Role {
 }
 
 /// Each imports query capture name a role reads, by name.
-const ROLE_NAMES: [(&str, Role); 15] = [
+const ROLE_NAMES: [(&str, Role); 18] = [
     ("module", Role::Module),
     ("module.name", Role::ModuleName),
     ("module.base", Role::ModuleBase),
@@ -112,9 +131,12 @@ const ROLE_NAMES: [(&str, Role); 15] = [
     ("import", Role::Import),
     ("import.from", Role::ImportFrom),
     ("import.name", Role::ImportName),
+    ("import.listed", Role::ImportListed),
+    ("import.hidden", Role::ImportHidden),
     ("import.alias", Role::ImportAlias),
     ("import.global", Role::ImportGlobal),
     ("import.testable", Role::ImportTestable),
+    ("import.clause", Role::ImportClause),
     ("include.path", Role::IncludePath),
     ("namespace", Role::NamespaceRegion),
     ("namespace.name", Role::NamespaceName),
@@ -142,6 +164,7 @@ pub struct LinkageCaptures {
     exports: BTreeSet<String>,
     imports: Vec<ImportStatement>,
     includes: Vec<SpliceTarget>,
+    clauses: Vec<Clause>,
 }
 
 /// The captures one match-ordered walk of an imports query collects, before pairing.
@@ -154,9 +177,12 @@ struct RawCaptures {
     imports: Vec<NodeId>,
     froms: Vec<NodeId>,
     names: Vec<NodeId>,
+    listed: Vec<NodeId>,
+    hidden: Vec<NodeId>,
     aliases: Vec<NodeId>,
     globals: Vec<NodeId>,
     testables: Vec<NodeId>,
+    clauses: Vec<NodeId>,
     namespaces: Vec<NodeId>,
     namespace_names: Vec<NodeId>,
 }
@@ -173,9 +199,12 @@ impl RawCaptures {
             Role::Import => &mut self.imports,
             Role::ImportFrom => &mut self.froms,
             Role::ImportName => &mut self.names,
+            Role::ImportListed => &mut self.listed,
+            Role::ImportHidden => &mut self.hidden,
             Role::ImportAlias => &mut self.aliases,
             Role::ImportGlobal => &mut self.globals,
             Role::ImportTestable => &mut self.testables,
+            Role::ImportClause => &mut self.clauses,
             Role::NamespaceRegion => &mut self.namespaces,
             Role::NamespaceName => &mut self.namespace_names,
             Role::Export | Role::ExternalRoot | Role::IncludePath | Role::Ignored => return None,
@@ -256,6 +285,15 @@ impl LinkageCollector {
             })
             .collect();
         out.imports = import_statements(&raw, flat, source);
+        out.clauses = raw
+            .clauses
+            .iter()
+            .filter_map(|&c| {
+                let block = flat.byte_range(flat.parent(c)?);
+                let start = flat.byte_range(c).start;
+                Some(Clause { block, start })
+            })
+            .collect();
         out
     }
 }
@@ -307,6 +345,11 @@ impl LinkageCaptures {
         &self.includes
     }
 
+    /// The parts of calls after their first block.
+    pub fn clauses(&self) -> &[Clause] {
+        &self.clauses
+    }
+
     /// Every linkage target the file declares, each as the string its language's resolver
     /// maps to corpus paths and the 1-based line of its statement: the splice targets, then
     /// the import statements' modules.
@@ -356,8 +399,9 @@ fn first(texts: Vec<String>) -> String {
 }
 
 /// Each `@import` statement paired with the first `@import.from` and `@import.alias` inside
-/// it and every `@import.name` inside it. A statement naming no module declares nothing and
-/// is dropped.
+/// it, and every `@import.name` and `@import.hidden` inside it. It is listed when an
+/// `@import.listed` sits inside it. A statement naming no module declares nothing and is
+/// dropped.
 fn import_statements(raw: &RawCaptures, flat: &FlatTree, source: &str) -> Vec<ImportStatement> {
     let mut out = Vec::new();
     for &statement in &raw.imports {
@@ -371,12 +415,13 @@ fn import_statements(raw: &RawCaptures, flat: &FlatTree, source: &str) -> Vec<Im
         if module_name.is_empty() {
             continue;
         }
-        let names = raw
-            .names
-            .iter()
-            .filter(|n| inside(n))
-            .map(|&n| name_text(flat, n, source).to_owned())
-            .collect();
+        let texts = |nodes: &[NodeId]| {
+            nodes
+                .iter()
+                .filter(|n| inside(n))
+                .map(|&n| name_text(flat, n, source).to_owned())
+                .collect()
+        };
         let alias = raw
             .aliases
             .iter()
@@ -384,11 +429,14 @@ fn import_statements(raw: &RawCaptures, flat: &FlatTree, source: &str) -> Vec<Im
             .map(|&n| name_text(flat, n, source).to_owned());
         out.push(ImportStatement {
             module_name: module_name.to_owned(),
-            names,
+            names: texts(&raw.names),
+            listed: raw.listed.iter().any(inside),
+            hidden: texts(&raw.hidden),
             alias,
             global: raw.globals.iter().any(inside),
             testable: raw.testables.iter().any(inside),
             line: line_of(flat, statement),
+            span,
         });
     }
     out
@@ -863,12 +911,14 @@ fn julia_external_root(flat: &FlatTree, source: &str, def: NodeId) -> bool {
 /// namespace, so a caller writes `Mod.name`. `access` is the node kind of a qualified
 /// access, `separator` what joins the namespace to the name. `macro_name`, where set, is the
 /// node kind wrapping a macro's name on the name side of an access: Julia's
-/// `macro_identifier` in `Mod.@name`.
+/// `macro_identifier` in `Mod.@name`. `whole_path` keeps every module a qualifier names, for
+/// a language whose module model reads a name's first component, Elixir's `__MODULE__.A.f`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModuleAccess {
     pub access: &'static str,
     pub separator: &'static str,
     pub macro_name: Option<&'static str>,
+    pub whole_path: bool,
 }
 
 /// The modules the qualifier before the name `node` names, outermost first: `[M, N]` for
@@ -915,7 +965,9 @@ fn push_components(
 /// The name `node` resolves under across the file boundary. A reference qualified by a
 /// namespace (`Mod.f`) resolves under the qualified form; a bare one under its own name.
 /// This also keeps a field read (`row.total`) from resolving as a bare `total`: the two are
-/// the same syntax, and a value's field matches no namespace.
+/// the same syntax, and a value's field matches no namespace. Only the innermost module is
+/// read unless the access keeps the [`ModuleAccess::whole_path`], since a definition's module
+/// path is per file and the outer modules can be declared in another.
 pub fn reference_name(
     view: &FileView<'_>,
     access: Option<&ModuleAccess>,
@@ -924,14 +976,19 @@ pub fn reference_name(
 ) -> String {
     let (flat, source) = (view.flat, view.source);
     let qualified = access.and_then(|access| {
-        // Only the innermost module is read, since a definition's module path is per file
-        // and the outer modules can be declared in another.
-        let ns = *qualifier_components(flat, node, access)?.last()?;
-        Some(format!(
-            "{}{}{name}",
-            name_text(flat, ns, source),
-            access.separator
-        ))
+        let components = qualifier_components(flat, node, access)?;
+        let kept = if access.whole_path {
+            &components[..]
+        } else {
+            &components[components.len() - 1..]
+        };
+        let mut qualified = String::new();
+        for &c in kept {
+            qualified.push_str(name_text(flat, c, source));
+            qualified.push_str(access.separator);
+        }
+        qualified.push_str(name);
+        Some(qualified)
     });
     qualified.unwrap_or_else(|| name.to_owned())
 }
@@ -1161,6 +1218,7 @@ pub static LINKAGES: [(&str, Linkage); 16] = {
                     access: "field_expression",
                     separator: ".",
                     macro_name: Some("macro_identifier"),
+                    whole_path: false,
                 }),
                 ..link(
                     Splice,
@@ -1229,6 +1287,7 @@ pub static LINKAGES: [(&str, Linkage); 16] = {
                     access: "dot_index_expression",
                     separator: ".",
                     macro_name: None,
+                    whole_path: false,
                 }),
                 ..link(
                     Import,
@@ -1339,6 +1398,7 @@ pub static LINKAGES: [(&str, Linkage); 16] = {
                     access: "field_expression",
                     separator: ".",
                     macro_name: None,
+                    whole_path: false,
                 }),
                 flags: &[LinkageFlag::DeclarationsRunOnUse],
                 ..link(
@@ -1357,6 +1417,7 @@ pub static LINKAGES: [(&str, Linkage); 16] = {
                     access: "dot",
                     separator: ".",
                     macro_name: None,
+                    whole_path: true,
                 }),
                 ..link(
                     Module,
@@ -2206,11 +2267,11 @@ impl<'a> VisibilityIndex<'a> {
             && here[splice.len()..] == *d.module_path
     }
 
-    /// The corpus definitions file `at` can reference across the boundary, by name, and for
-    /// a translation-unit file what it sees beyond the names it reads or declares.
-    pub fn file_visible(&self, at: usize) -> (Visible, Option<UnitSight<'a>>) {
+    /// The corpus definitions file `at` can reference across the boundary, and for a
+    /// translation-unit file what it sees beyond the names it reads or declares.
+    pub fn file_visible(&self, at: usize) -> (FileCandidates, Option<UnitSight<'a>>) {
         let Some(link) = linkage(self.files[at].language()) else {
-            return (Visible::new(), None);
+            return (FileCandidates::Flat(Visible::new()), None);
         };
         let dir = || {
             self.by_dir
@@ -2220,7 +2281,7 @@ impl<'a> VisibilityIndex<'a> {
         let names = match (link.model, link.external_linkage) {
             (LinkageModel::Splice, Some(linked)) => {
                 let (names, sight) = self.unit_visible(at, link, linked);
-                return (names, Some(sight));
+                return (FileCandidates::Flat(names), Some(sight));
             }
             (LinkageModel::Splice, None) => {
                 let members = self
@@ -2239,9 +2300,11 @@ impl<'a> VisibilityIndex<'a> {
                 self.namespaces
                     .visible(self.files, self.defs, &self.by_file[at], at)
             }
-            (LinkageModel::Module, _) => self.module_visible(at, link),
+            (LinkageModel::Module, _) => {
+                return (FileCandidates::Scoped(self.module_visible(at, link)), None);
+            }
         };
-        (names, None)
+        (FileCandidates::Flat(names), None)
     }
 
     /// The reach the translation-unit files of `sights` give each definition. The files of
@@ -2545,15 +2608,16 @@ impl<'a> VisibilityIndex<'a> {
         names
     }
 
-    /// The cross-file names a file linking by module sees: the exported definitions of each
-    /// module it aliases, under the name the alias binds, `B.f`, along with the modules nested
-    /// under it, `B.Inner.f`; those of each module it imports, bare; and those of each module a
-    /// reference names in full, `A.B.f`, which needs no statement. An alias or import may start
-    /// from an earlier alias, `alias B.Inner` after `alias A.B`. Only the full names the file
-    /// reads are listed, since every module is in reach of every file.
-    fn module_visible(&self, at: usize, link: &Linkage) -> Visible {
+    /// The cross-file names a file sees under Elixir's module model, each with the part of
+    /// the file it holds over: the exported definitions of each module it aliases, under the
+    /// name the alias binds, `B.f`, along with the modules nested under it, `B.Inner.f`; those
+    /// of each module it imports, bare; and those of each module a reference names in full,
+    /// `A.B.f`, which needs no statement and holds over the whole file. Only the full names
+    /// the file reads are listed, since every module is in reach of every file.
+    fn module_visible(&self, at: usize, link: &Linkage) -> ScopedVisible {
         let none = BTreeSet::new();
         let separator = link.access.map_or(".", |a| a.separator);
+        let file = &self.files[at];
         let exported = |module: &str| -> Vec<usize> {
             self.by_module
                 .get(module)
@@ -2566,39 +2630,50 @@ impl<'a> VisibilityIndex<'a> {
                 })
                 .collect()
         };
-        let mut bound_names = Visible::new();
-        let mut aliases: HashMap<String, String> = HashMap::new();
-        for statement in self.files[at].linkage().imports() {
-            for written in module_names(&statement.module_name) {
-                let module = expand_alias(&aliases, &written, separator);
-                let Some(alias) = statement.alias.as_deref() else {
+        let mut scoped = ScopedVisible {
+            separator,
+            ..ScopedVisible::default()
+        };
+        for directive in directives(file, separator) {
+            let module = directive.module(&scoped);
+            let bound = match directive.binds {
+                Binds::Import { only, except } => {
+                    let except = excepted(except);
                     for di in exported(&module) {
-                        see(&mut bound_names, self.defs[di].name.clone(), di);
+                        let name = &self.defs[di].name;
+                        if only.is_none_or(|only| lists(only, name))
+                            && !self.excepts(di, &module, &except)
+                        {
+                            scoped.see(name.clone(), di, directive.holds.clone(), None);
+                        }
                     }
                     continue;
-                };
-                let bound = alias_name(alias, &module).to_owned();
-                let nested = format!("{module}{separator}");
-                let under = self
-                    .by_module
-                    .range(module.clone()..)
-                    .take_while(|(m, _)| **m == module || m.starts_with(&nested));
-                for (m, _) in under {
-                    let path = &m[module.len()..];
-                    for di in exported(m) {
-                        let name = &self.defs[di].name;
-                        see(
-                            &mut bound_names,
-                            format!("{bound}{path}{separator}{name}"),
-                            di,
-                        );
-                    }
                 }
-                aliases.insert(bound, module);
+                Binds::Alias(Some(name)) => last_name(name, separator),
+                Binds::Alias(None) => last_name(&module, separator),
+            }
+            .to_owned();
+            scoped.bindings.push(Binding {
+                name: bound.clone(),
+                module: module.clone(),
+                holds: directive.holds.clone(),
+            });
+            let binding = Some(scoped.bindings.len() - 1);
+            let nested = format!("{module}{separator}");
+            let under = self
+                .by_module
+                .range(module.clone()..)
+                .take_while(|(m, _)| **m == module || m.starts_with(&nested));
+            for (m, _) in under {
+                let path = &m[module.len()..];
+                for di in exported(m) {
+                    let name = &self.defs[di].name;
+                    let seen = format!("{bound}{path}{separator}{name}");
+                    scoped.see(seen, di, directive.holds.clone(), binding);
+                }
             }
         }
-        let mut full_names = Visible::new();
-        let read: BTreeSet<String> = unbound_references(&self.files[at])
+        let read: BTreeSet<String> = unbound_references(file)
             .into_iter()
             .map(|r| r.name)
             .collect();
@@ -2610,10 +2685,22 @@ impl<'a> VisibilityIndex<'a> {
                 .into_iter()
                 .filter(|&di| self.defs[di].name == name)
             {
-                see(&mut full_names, full.clone(), di);
+                scoped.see(full.clone(), di, 0..file.source().len(), None);
             }
         }
-        merge_visible(bound_names, full_names)
+        scoped
+    }
+
+    /// Whether an `except:` list dropping the arities `except` by name drops definition `di`
+    /// of `module`: it drops every arity the definition answers to.
+    fn excepts(&self, di: usize, module: &str, except: &BTreeMap<&str, BTreeSet<usize>>) -> bool {
+        let d = &self.defs[di];
+        let Some(dropped) = except.get(d.name.as_str()) else {
+            return false;
+        };
+        let siblings = self.by_module.get(module).map_or(&[][..], Vec::as_slice);
+        arities(d, self.defs, siblings, self.files)
+            .is_some_and(|mut answers| answers.all(|a| dropped.contains(&a)))
     }
 
     /// The same-package type names a file sees: the top-level types its sibling files
@@ -2643,39 +2730,6 @@ fn merge_visible(a: Visible, b: Visible) -> Visible {
         dis.retain(|&di| seen.insert(di));
     }
     out
-}
-
-/// The modules an Elixir `alias` or `import` names, written `A.B`, or `A.{B, C}` for several
-/// under one prefix.
-fn module_names(written: &str) -> Vec<String> {
-    let written: String = written.split_whitespace().collect();
-    match written.split_once(".{") {
-        Some((prefix, rest)) => rest
-            .trim_end_matches('}')
-            .split(',')
-            .filter(|part| !part.is_empty())
-            .map(|part| format!("{prefix}.{part}"))
-            .collect(),
-        None => vec![written],
-    }
-}
-
-/// `written` with its first component replaced by the module an earlier alias bound it to,
-/// as Elixir reads `alias B.Inner` after `alias A.B`.
-fn expand_alias(aliases: &HashMap<String, String>, written: &str, separator: &str) -> String {
-    let (first, rest) = written.split_once(separator).unwrap_or((written, ""));
-    match aliases.get(first) {
-        Some(module) if rest.is_empty() => module.clone(),
-        Some(module) => format!("{module}{separator}{rest}"),
-        None => written.to_owned(),
-    }
-}
-
-/// The name an Elixir `alias` binds `module` to: the `as:` name the statement gives, else
-/// the module's last component, `B` for `A.B`.
-fn alias_name<'a>(alias: &'a str, module: &'a str) -> &'a str {
-    let written = if alias.contains('{') { module } else { alias };
-    written.rsplit('.').next().unwrap_or(written).trim()
 }
 
 #[cfg(test)]

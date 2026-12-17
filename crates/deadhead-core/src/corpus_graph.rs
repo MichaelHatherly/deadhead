@@ -9,10 +9,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rayon::prelude::*;
 
+use crate::candidates::FileCandidates;
 use crate::community::communities;
 use crate::digest::FileDigest;
 use crate::graph_edges::{COHESION_UBIQUITY, binding_groups};
-use crate::linkage::{CorpusDef, UnitReach, Visible};
+use crate::linkage::{CorpusDef, UnitReach};
 use crate::namespaces::{NamespaceIndex, links_by_namespace};
 use crate::resolution::{ResolvedLinkage, SymbolTable};
 
@@ -136,7 +137,7 @@ fn ubiquity_threshold(reach: usize) -> usize {
 /// read or declare.
 pub(crate) fn definition_reach(
     files: &[FileDigest],
-    visible: &[Visible],
+    visible: &[FileCandidates],
     units: &UnitReach,
     namespaces: &NamespaceIndex,
     defs: &[CorpusDef],
@@ -147,8 +148,7 @@ pub(crate) fn definition_reach(
         if count == 0 || counted || links_by_namespace(f) {
             continue;
         }
-        let distinct: BTreeSet<usize> = seen.values().flatten().copied().collect();
-        for di in distinct {
+        for di in seen.seen() {
             reach[di] += count;
         }
     }

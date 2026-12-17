@@ -226,7 +226,7 @@ fn bare_parameter_count(view: &FileView<'_>, unit: &Unit) -> usize {
 /// `None` for a unit that is no callable or declares no list. A list at or after the body
 /// start belongs to a callable nested in the body, as in a Ruby `def f` written without
 /// parentheses.
-fn signature_list(view: &FileView<'_>, unit: &Unit) -> Option<NodeId> {
+pub(crate) fn signature_list(view: &FileView<'_>, unit: &Unit) -> Option<NodeId> {
     let node = unit.node();
     if !view.index.is_function(node) {
         return None;

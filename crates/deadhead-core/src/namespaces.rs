@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
+use crate::candidates::FileCandidates;
 use crate::digest::FileDigest;
 use crate::linkage::{
     CorpusDef, LinkageFlag, LinkageModel, Visibility, Visible, is_type_kind, linkage, looked_up,
@@ -168,7 +169,7 @@ impl NamespaceIndex {
         &self,
         files: &[FileDigest],
         defs: &[CorpusDef],
-        visible: &[Visible],
+        visible: &[FileCandidates],
         reach: &mut [usize],
     ) {
         let mut by_namespace: HashMap<String, usize> = HashMap::new();
@@ -182,8 +183,7 @@ impl NamespaceIndex {
             let open = self.opened(f);
             let sealed = self.sealed(f);
             let parts = self.parts_of(f);
-            let distinct: BTreeSet<usize> = seen.values().flatten().copied().collect();
-            for di in distinct {
+            for di in seen.seen() {
                 let ruled = match &self.homes[&di] {
                     Home::TopLevel(namespace) => open.contains(namespace),
                     Home::Member(part) => parts.contains(part),

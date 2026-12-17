@@ -21,14 +21,15 @@ use std::sync::OnceLock;
 use rayon::prelude::*;
 
 use crate::bindings::Namespace;
+use crate::candidates::FileCandidates;
 use crate::corpus_graph::definition_reach;
 use crate::digest::FileDigest;
 use crate::flat_tree::NodeId;
 use crate::graph_edges::UnitLookup;
 use crate::linkage::{
     CorpusDef, CorpusPaths, LinkageFlag, LinkageModel, UnitReach, UnitSight, VisibilityIndex,
-    Visible, dir_parts, file_symbols, is_type_kind, linkage, links_by_module, module_path_of,
-    posix_dirname, reference_name,
+    dir_parts, file_symbols, is_type_kind, linkage, links_by_module, module_path_of, posix_dirname,
+    reference_name,
 };
 use crate::namespaces::NamespaceIndex;
 use crate::union_find;
@@ -275,7 +276,7 @@ pub fn visible_defs(
     table: &SymbolTable,
     corpus: &CorpusPaths,
     declared: &DeclaredLinkage,
-) -> Vec<Visible> {
+) -> Vec<FileCandidates> {
     let namespaces = NamespaceIndex::new(files, &table.defs);
     visible_through(files, table, corpus, declared, &namespaces).0
 }
@@ -288,7 +289,7 @@ fn visible_through(
     corpus: &CorpusPaths,
     declared: &DeclaredLinkage,
     namespaces: &NamespaceIndex,
-) -> (Vec<Visible>, UnitReach) {
+) -> (Vec<FileCandidates>, UnitReach) {
     let components = &declared.splices.components;
     let mut by_component: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut by_name: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
@@ -346,7 +347,7 @@ fn visible_through(
         namespaces,
         files,
     };
-    let (visible, sights): (Vec<Visible>, Vec<Option<UnitSight>>) = (0..files.len())
+    let (visible, sights): (Vec<FileCandidates>, Vec<Option<UnitSight>>) = (0..files.len())
         .into_par_iter()
         .map(|i| index.file_visible(i))
         .unzip();
@@ -361,7 +362,7 @@ pub fn corpus_visibility(
     files: &[FileDigest],
     table: &SymbolTable,
     roots: &[PathBuf],
-) -> Vec<Visible> {
+) -> Vec<FileCandidates> {
     let corpus = CorpusPaths::from_files(files, roots);
     visible_defs(files, table, &corpus, &DeclaredLinkage::new(files, &corpus))
 }
@@ -377,27 +378,28 @@ pub(crate) fn reaches(reference: Namespace, def: Namespace) -> bool {
 }
 
 /// Every cross-file reference in `files` its file's `visible` map admits, in file order,
-/// each with the candidates among `table`'s definitions its name reaches. As within a file,
-/// a type, such as a C struct tag, is reached only by a type or value-or-type reference, a
-/// member, such as a Go method, only by a member reference and a variable only by a variable
-/// reference. A reference in top-level code is kept: the reachability pass reads it as a
-/// root edge.
+/// each with the candidates among `table`'s definitions its name reaches where it sits. As
+/// within a file, a type, such as a C struct tag, is reached only by a type or value-or-type
+/// reference, a member, such as a Go method, only by a member reference and a variable only
+/// by a variable reference. A reference in top-level code is kept: the reachability pass
+/// reads it as a root edge.
 pub fn corpus_references(
     files: &[FileDigest],
-    visible: &[Visible],
+    visible: &[FileCandidates],
     table: &SymbolTable,
 ) -> Vec<CorpusReference> {
     let per_file: Vec<Vec<CorpusReference>> = files
         .par_iter()
         .enumerate()
         .map(|(i, f)| {
+            let view = f.view();
             unbound_references(f)
                 .into_iter()
                 .filter_map(|reference| {
+                    let at = view.flat.byte_range(reference.id).start;
                     let candidates: Vec<usize> = visible[i]
-                        .get(&reference.name)?
-                        .iter()
-                        .copied()
+                        .at(&reference.name, at)
+                        .into_iter()
                         .filter(|&di| reaches(reference.namespace, table.defs[di].namespace))
                         .collect();
                     if candidates.is_empty() {
@@ -477,7 +479,7 @@ pub fn public_surface(files: &[FileDigest], declared: &DeclaredLinkage) -> Vec<B
 #[derive(Clone, Debug)]
 pub struct ResolvedLinkage {
     pub corpus: CorpusPaths,
-    pub visible: Vec<Visible>,
+    pub visible: Vec<FileCandidates>,
     pub references: Vec<CorpusReference>,
     pub consumers: Vec<BTreeMap<usize, BTreeSet<usize>>>,
     pub surface: Vec<BTreeSet<String>>,
