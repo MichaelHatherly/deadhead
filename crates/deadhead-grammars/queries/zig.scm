@@ -107,6 +107,7 @@
 (switch_expression) @switch
 (switch_case) @case
 (if_expression "else") @ternary
+(if_expression (payload) @payload)
 [(if_expression condition: (_) . (_) @branch .)
  (if_expression condition: (_) . (payload) . (_) @branch .)] @conditional
 

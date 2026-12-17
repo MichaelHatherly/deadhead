@@ -109,6 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Ruby and Swift, so Lua's `if c then elseif d then g() end` was 2 and is 3. Bash counts
   its `then` arm, which has no node of its own, when an `elif` arm holds a loop. A Java
   `if` arm written as the empty statement `;` is a path too, so `if (c);` was 1 and is 2.
+- `npath` no longer counts a Zig `if` expression's payload as a path, so
+  `if (o) |v| v else 0` was 3 and is 2, and `if (e) |v| v else |err| g(err)` was 4 and
+  is 2. The Zig query marks a payload with the `@payload` capture.
 
 ## [0.4.0] - 2026-12-16
 

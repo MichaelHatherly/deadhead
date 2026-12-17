@@ -185,6 +185,31 @@ fn npath_counts_a_branch_or_loop_as_two_paths() {
     );
 }
 
+// A Zig payload binds the value an arm sees, so it is neither an arm nor the condition.
+#[test]
+fn npath_reads_a_zig_payload_as_neither_arm_nor_condition() {
+    assert_metric_in(
+        Indexed::only_metric,
+        npath,
+        "zig",
+        &[
+            ("fn f(o: ?i32) i32 { return if (o) |v| v else 0; }", 2),
+            (
+                "fn f(e: anyerror!i32) i32 { return if (e) 1 else |err| g(err); }",
+                2,
+            ),
+            (
+                "fn f(e: anyerror!i32) i32 { return if (e) |v| v else |err| g(err); }",
+                2,
+            ),
+            (
+                "fn f(e: anyerror!i32, c: bool) i32 { return if (e) |v| v else |_| if (c) 1 else 2; }",
+                3,
+            ),
+        ],
+    );
+}
+
 #[test]
 fn npath_counts_each_arm_of_a_switch() {
     assert_metric(
