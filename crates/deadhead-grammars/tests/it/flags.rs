@@ -1729,6 +1729,27 @@ fn shadowed_variables_go() {
     );
 }
 
+// A C struct tag lives apart from the variables, so `struct ctx ctx` hides nothing. A C++
+// variable hides a same-named class only from a bare name, which `struct ctx` still reaches.
+#[test]
+fn a_c_local_named_after_a_struct_tag_shadows_nothing() {
+    check(
+        shadowed_variables,
+        &[
+            (
+                "c",
+                "struct ctx { int v; };\nint f(void) {\n  struct ctx ctx = {0};\n  return ctx.v;\n}\n",
+                0,
+            ),
+            (
+                "cpp",
+                "struct ctx { int v; };\nint f() {\n  struct ctx ctx = {0};\n  return ctx.v;\n}\n",
+                0,
+            ),
+        ],
+    );
+}
+
 // A Rust `let` in a nested block hides an outer one bound before it, and nothing it sits in
 // the initializer of: the outer name binds only once its statement ends. A method or
 // associated const is no outer binding, since a bare name never reaches it; a nested `fn` is.

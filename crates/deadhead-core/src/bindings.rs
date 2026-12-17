@@ -119,7 +119,9 @@ pub(crate) fn deliberately_unused(name: &str) -> bool {
 /// marks such an access. `@definition.variable.<kind>` and `@reference.variable` name a
 /// variable a sigil sets apart from every other name, PHP's `$name` or Julia's `@name`
 /// macro. A type or member reference reads its own namespace, then falls back to the values;
-/// a variable reference reads only the variables.
+/// a variable reference reads only the variables. `@reference.value_or_type` reads the values
+/// and the types together, scope by scope outward, a value winning within one scope. It suits
+/// C++, where a variable or function hides a same-named class of the same or an outer scope.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Namespace {
     #[default]
@@ -127,7 +129,12 @@ pub enum Namespace {
     Types,
     Members,
     Variables,
+    /// Read by a reference only; nothing binds in it.
+    ValuesOrTypes,
 }
+
+/// Finds the byte ranges of the names in a node's text.
+type NameScan = fn(&str) -> Vec<Range<usize>>;
 
 /// How a scopes query capture is read.
 #[derive(Clone, Copy, Debug)]
@@ -142,9 +149,11 @@ pub(crate) enum Role {
     },
     /// A node whose text holds names the grammar leaves unparsed, which `scan` finds as byte
     /// ranges: a `@reference.braced` template naming references in braces, or
-    /// `@reference.tokens` code whose every identifier token is a reference.
+    /// `@reference.tokens` code whose every identifier token is a reference. Each reads
+    /// `namespace` first, as `@reference.type.tokens` reads the types.
     Names {
-        scan: fn(&str) -> Vec<Range<usize>>,
+        scan: NameScan,
+        namespace: Namespace,
     },
     Definition {
         kind: DefKind,
@@ -165,8 +174,6 @@ impl Role {
             "scope" => return Some(Self::Scope { block: false }),
             "scope.block" => return Some(Self::Scope { block: true }),
             "function_scoped" => return Some(Self::FunctionScoped),
-            "reference.braced" => return Some(Self::Names { scan: braced_names }),
-            "reference.tokens" => return Some(Self::Names { scan: token_names }),
             "binds_after" => return Some(Self::BindsAfter),
             _ if name.starts_with('_') => return Some(Self::Helper),
             _ => {}
@@ -177,16 +184,30 @@ impl Role {
         }
     }
 
-    /// The `@reference<rest>` role: a bare reference, or one in the types or members.
+    /// The `@reference<rest>` role: a bare reference, or one in the types or members, of a
+    /// node or of the names a `.braced` or `.tokens` suffix scans its text for.
     fn reference(rest: &str) -> Option<Self> {
-        let namespace = match rest {
+        let scans: [(&str, NameScan); 2] = [(".braced", braced_names), (".tokens", token_names)];
+        for (suffix, scan) in scans {
+            if let Some(rest) = rest.strip_suffix(suffix) {
+                let namespace = Self::reference_namespace(rest)?;
+                return Some(Self::Names { scan, namespace });
+            }
+        }
+        Some(Self::Reference {
+            namespace: Self::reference_namespace(rest)?,
+        })
+    }
+
+    fn reference_namespace(rest: &str) -> Option<Namespace> {
+        Some(match rest {
             "" => Namespace::Values,
             ".type" => Namespace::Types,
             ".member" => Namespace::Members,
             ".variable" => Namespace::Variables,
+            ".value_or_type" => Namespace::ValuesOrTypes,
             _ => return None,
-        };
-        Some(Self::Reference { namespace })
+        })
     }
 
     /// The `@definition.<rest>` role, its namespace read off a `type.` or `member.` prefix.
@@ -282,6 +303,7 @@ impl ScopeEntry {
             Namespace::Types => &self.types,
             Namespace::Members => &self.members,
             Namespace::Variables => &self.variables,
+            Namespace::ValuesOrTypes => unreachable!("a reference-only namespace has no table"),
         }
     }
 
@@ -291,6 +313,7 @@ impl ScopeEntry {
             Namespace::Types => &mut self.types,
             Namespace::Members => &mut self.members,
             Namespace::Variables => &mut self.variables,
+            Namespace::ValuesOrTypes => unreachable!("a reference-only namespace has no table"),
         }
     }
 
@@ -414,12 +437,12 @@ impl ScopeCollector {
                     let span = flat.byte_range(node);
                     self.references.push(Reference::at(node, span, namespace));
                 }
-                Role::Names { scan } => {
+                Role::Names { scan, namespace } => {
                     let start = flat.byte_range(node).start;
                     let names = scan(&source[flat.byte_range(node)]).into_iter();
                     self.references.extend(names.map(|name| {
                         let span = start + name.start..start + name.end;
-                        Reference::at(node, span, Namespace::Values)
+                        Reference::at(node, span, namespace)
                     }));
                 }
                 Role::Definition { kind, namespace } => self.definitions.push(Definition {
@@ -570,7 +593,8 @@ impl ScopeCaptures {
     /// binding `name` where the reference sits, the latest binding there when several
     /// shadow one another, or `None` for a free name (an import from elsewhere, a builtin). A
     /// type or member reference tries its namespace first and falls back to the values, where
-    /// a class declares its type and a path names a free function.
+    /// a class declares its type and a path names a free function. A value-or-type reference
+    /// reads both in each scope, the values first.
     pub fn lookup_definition(
         &self,
         range: Range<usize>,
@@ -578,26 +602,27 @@ impl ScopeCaptures {
         namespace: Namespace,
     ) -> Option<NodeId> {
         let inner = self.innermost(&range)?;
-        let nearest = |namespace: Namespace| {
+        let nearest = |namespaces: &[Namespace]| {
             let mut s = Some(inner);
             while let Some(i) = s {
                 let scope = &self.scopes[i];
-                if let Some(d) = scope
-                    .table(namespace)
-                    .get(name)
-                    .and_then(|e| bound_at(e, range.start))
-                {
-                    return Some(d);
+                let bound = namespaces.iter().find_map(|&namespace| {
+                    let entries = scope.table(namespace).get(name)?;
+                    bound_at(entries, range.start)
+                });
+                if bound.is_some() {
+                    return bound;
                 }
                 s = scope.parent;
             }
             None
         };
         match namespace {
-            Namespace::Values | Namespace::Variables => nearest(namespace),
+            Namespace::Values | Namespace::Variables => nearest(&[namespace]),
             Namespace::Types | Namespace::Members => {
-                nearest(namespace).or_else(|| nearest(Namespace::Values))
+                nearest(&[namespace]).or_else(|| nearest(&[Namespace::Values]))
             }
+            Namespace::ValuesOrTypes => nearest(&[Namespace::Values, Namespace::Types]),
         }
     }
 

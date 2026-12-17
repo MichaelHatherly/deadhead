@@ -429,6 +429,96 @@ fn a_c_struct_without_a_body_defines_nothing() {
     assert_eq!(names, ["Body", "node"]);
 }
 
+// A bare name never reaches a struct tag in another file; `struct ctx` does.
+#[test]
+fn a_c_variable_never_reaches_a_struct_tag_in_another_file() {
+    let files = digest_in(
+        "c",
+        &[
+            ("ctx.h", "struct ctx { int v; };\n"),
+            (
+                "a.c",
+                "#include \"ctx.h\"\nint f(int ctx) { return ctx; }\nint g(struct ctx *p) { return p->v; }\n",
+            ),
+        ],
+    );
+    let table = corpus_symbols(&files);
+    let linkage = resolve_linkage(&files, &table);
+    let reaching_ctx: Vec<_> = linkage
+        .references
+        .iter()
+        .filter(|r| r.reference.name == "ctx")
+        .map(|r| (r.file, r.reference.namespace))
+        .collect();
+    assert_eq!(reaching_ctx, [(1, Namespace::Types)]);
+}
+
+// An import specifier names a value or a type, so an import without `type` still reaches an
+// interface in another file.
+#[test]
+fn a_typescript_value_import_reaches_an_interface() {
+    let files = digest(&[
+        ("typescript", "a.ts", "export interface Row { a: number }\n"),
+        (
+            "typescript",
+            "b.ts",
+            "import { Row } from './a';\nexport { Row };\n",
+        ),
+    ]);
+    let table = corpus_symbols(&files);
+    let linkage = resolve_linkage(&files, &table);
+    let reaching_row: Vec<_> = linkage
+        .references
+        .iter()
+        .filter(|r| r.reference.name == "Row")
+        .map(|r| (r.file, r.candidates.len()))
+        .collect();
+    assert_eq!(reaching_row, [(1, 1), (1, 1)]);
+}
+
+// A C++ constructor's name reaches its class in another file, as a bare name there would.
+#[test]
+fn a_cpp_constructor_reaches_its_class_in_another_file() {
+    let files = digest_in(
+        "cpp",
+        &[
+            ("bar.h", "class Bar { public: Bar(); };\n"),
+            ("bar.cpp", "#include \"bar.h\"\nBar::Bar() {}\n"),
+        ],
+    );
+    let table = corpus_symbols(&files);
+    let linkage = resolve_linkage(&files, &table);
+    let reaching_bar: Vec<_> = linkage
+        .references
+        .iter()
+        .filter(|r| r.reference.name == "Bar")
+        .map(|r| (r.file, r.candidates.len()))
+        .collect();
+    assert_eq!(reaching_bar, [(1, 1)]);
+}
+
+// `export default Row` names a value or a type, so it reaches an imported interface.
+#[test]
+fn a_typescript_default_export_reaches_an_interface() {
+    let files = digest(&[
+        ("typescript", "a.ts", "export interface Row { a: number }\n"),
+        (
+            "typescript",
+            "b.ts",
+            "import { Row } from './a';\nexport default Row;\n",
+        ),
+    ]);
+    let table = corpus_symbols(&files);
+    let linkage = resolve_linkage(&files, &table);
+    let reaching_row: Vec<_> = linkage
+        .references
+        .iter()
+        .filter(|r| r.reference.name == "Row")
+        .map(|r| (r.file, r.candidates.len()))
+        .collect();
+    assert_eq!(reaching_row, [(1, 1), (1, 1)]);
+}
+
 #[test]
 fn a_ruby_module_body_stays_invisible_across_a_require() {
     assert_sees(

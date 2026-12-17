@@ -364,6 +364,43 @@ function `unreferenced`, and `let cmd = self.cmd.clone()` read as shadowing. Ove
 removed 154 of 199 `shadowed_variable` findings and five `low_cohesion` ones, and added one
 where a parameter had linked a constructor to the field it named.
 
+## A C struct tag is reached only as a type
+
+C keeps struct tags apart from variables and functions, so `struct ctx *ctx;` names two
+things. Dendro.jl reads a tag among the values, so a variable `ctx` bound to `struct ctx`.
+Within a file `struct ctx ctx = ...;` read as shadowing, and a later `sizeof(struct ctx)`
+bound to the variable. Across files a parameter's uses reached a header's struct.
+
+The port's C scopes query puts a struct tag with a body in the second namespace, the one a
+TypeScript interface lives in. A name in a type position reads it first, then the values. A
+bare name or call reads only the values. A macro body may name a tag after `struct`, so its
+names read the types first.
+
+C++ puts a class there too, but a C++ name finds a variable, function or class alike. A
+variable or function hides a same-named class of its own or an outer scope, and a class
+hides a variable of an outer scope. The C++ query reads each bare name, call and
+`sizeof(Foo)` as `@reference.value_or_type`: it walks outward scope by scope, checking the
+values and then the types in each, so a value wins within one scope. A local lambda `cb`
+binds `cb(1)` over a file-level `struct cb`, and an out-of-line `Foo::Foo() {}` reaches the
+class `Foo`. A destructor's `~Foo` and a type position read the types first.
+
+A reference reaches a definition in another file under the rule it follows within one: a
+bare name never reaches a type, while a C++ name or a type position does. A TypeScript
+import or export, `export default Row` included, names a value or a type, so its name reads
+the types, then the values. A value use of a name zod declares as both a type and a const,
+such as `INVALID`, now weighs only the const.
+
+On libuv `back_edge` drops from 41 to 40: `#define _TCP_INITIAL_RTO_PARAMETERS ...` in
+`include/uv/win.h` had reached the struct of that tag in `src/win/winapi.h`. zod's
+`divisible_package` goes from 1 to 2 as its communities shift. Catch2's `low_cohesion` count
+holds at 92, though its group counts shift. Dendro.jl binds a class name in a type position
+inside the class to the nearest value, a constructor the class body defines. The port binds
+it to the class. So `ChronometerConcept(ChronometerConcept const&) = default;` no longer
+links to the defaulted `ChronometerConcept()` beside it and stands apart, and ten files
+gain groups this way. Two lose one: in `catch_decomposer.hpp`, `streamFn`'s
+`static_cast<BinaryExpr const*>` had bound `BinaryExpr`'s constructor and now shares the
+class with `operator&&` outside it.
+
 ## A Rust method is reached only through `self.` or a path
 
 A bare name in Rust never reaches a method or an associated const: a method is called as

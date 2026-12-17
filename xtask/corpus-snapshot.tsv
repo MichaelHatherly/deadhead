@@ -268,7 +268,7 @@ jackson-core	unreferenced	5
 jackson-core	unused_local	2
 jackson-core	unused_parameter	295
 libuv	commit	38a2ba80088ef38d968cfbf05455adcedd35919f
-libuv	back_edge	41
+libuv	back_edge	40
 libuv	boolean_complexity	220
 libuv	cognitive_complexity	186
 libuv	cyclomatic	195
@@ -438,7 +438,7 @@ zod	boolean_complexity	11
 zod	cognitive_complexity	596
 zod	cyclomatic	527
 zod	distant_definition	53
-zod	divisible_package	1
+zod	divisible_package	2
 zod	duplicate	507
 zod	empty_body	33
 zod	empty_catch	33

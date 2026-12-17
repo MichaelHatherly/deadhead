@@ -333,16 +333,19 @@ pub fn corpus_visibility(files: &[FileDigest], table: &SymbolTable) -> Vec<Visib
 /// Whether a reference reading `reference` can reach a definition bound in `def`.
 pub(crate) fn reaches(reference: Namespace, def: Namespace) -> bool {
     match def {
+        Namespace::Values => reference != Namespace::Variables,
+        Namespace::Types => matches!(reference, Namespace::Types | Namespace::ValuesOrTypes),
         Namespace::Members | Namespace::Variables => reference == def,
-        Namespace::Values | Namespace::Types => reference != Namespace::Variables,
+        Namespace::ValuesOrTypes => unreachable!("nothing binds in a reference-only namespace"),
     }
 }
 
 /// Every cross-file reference in `files` its file's `visible` map admits, in file order,
-/// each with the candidates among `table`'s definitions its name reaches. A member, such as
-/// a Go method, is reached only by a member reference and a variable only by a variable
-/// reference, as within a file. A reference in
-/// top-level code is kept: the reachability pass reads it as a root edge.
+/// each with the candidates among `table`'s definitions its name reaches. As within a file,
+/// a type, such as a C struct tag, is reached only by a type or value-or-type reference, a
+/// member, such as a Go method, only by a member reference and a variable only by a variable
+/// reference. A reference in top-level code is kept: the reachability pass reads it as a
+/// root edge.
 pub fn corpus_references(
     files: &[FileDigest],
     visible: &[Visible],
