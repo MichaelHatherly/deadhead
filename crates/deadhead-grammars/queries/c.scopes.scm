@@ -15,7 +15,35 @@
 (enum_specifier) @scope
 
 ; --- Function names (hoisted) ---
-(function_definition declarator: (function_declarator declarator: (identifier) @definition.function))
+; A macro with no semicolon before a definition parses as its head: `weak_alias (a, b)` or
+; `attribute_hidden` read as the name, leaving a parse error between the name and the
+; parameters or after them, or the real head's tokens trailing the parameters, where a
+; definition allows only attributes. Such a head defines nothing, nor does a keyword:
+; `else if (f (x)) {` under `#ifdef` parses as a function named `if`. An error inside the
+; parameters, from `double _Complex x` or a macro there, leaves the name defined.
+((function_definition
+   declarator: [
+     (function_declarator
+       declarator: (identifier) @definition.function
+       parameters: (_) @_params .)
+     (function_declarator
+       declarator: (identifier) @definition.function
+       parameters: (_) @_params . (attribute_specifier) .)
+     (function_declarator
+       declarator: (identifier) @definition.function
+       parameters: (_) @_params . (attribute_specifier) . (attribute_specifier) .)
+   ]
+   body: (_) @_body)
+ (#not-has-between? @definition.function @_params "ERROR")
+ (#not-has-between? @_params @_body "ERROR")
+ (#not-any-of? @definition.function
+   "auto" "break" "case" "char" "const" "continue" "default" "do" "double" "else" "enum"
+   "extern" "float" "for" "goto" "if" "inline" "int" "long" "register" "restrict" "return"
+   "short" "signed" "sizeof" "static" "struct" "switch" "typedef" "union" "unsigned" "void"
+   "volatile" "while" "_Alignas" "_Alignof" "_Atomic" "_Bool" "_Complex" "_Generic"
+   "_Imaginary" "_Noreturn" "_Static_assert" "_Thread_local" "alignas" "alignof" "bool"
+   "constexpr" "false" "nullptr" "static_assert" "thread_local" "true" "typeof"
+   "typeof_unqual"))
 
 ; --- Type names (hoisted) ---
 ; Only a body defines a type; a forward declaration names one defined elsewhere. A tag binds

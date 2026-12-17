@@ -17,11 +17,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   language or dialect that reads a file, or a corpus metric, is an error.
 - `.jsx` files read as JavaScript's `jsx` dialect, so a `[bands.jsx]` table can name them.
   They still report as `javascript`.
+- Pattern and scopes queries can call `#has-between? @a @b kind...` and its negation: some
+  node lying after one capture and before the other is one of the kinds.
 - A Lua script reads a unit's byte range with `t:unit_range(i)`. For a C or C++ function
   that the parser runs past its end, the range stops where the function's own code does.
 
 ### Fixed
 
+- A C macro without a semicolon before a function, glibc's `weak_alias (a, b)` or
+  `attribute_hidden`, no longer defines a function of its own name. tree-sitter recovers it as
+  the function's head, and every macro body naming it reached that definition. A function
+  defines its name only when no parse error sits between the name and its parameters or
+  between the parameters and the body, and nothing but attributes follows the parameter list.
+  An error inside the parameters, from `double _Complex x` or a macro there, leaves the name
+  defined. No C keyword names a function: `else if (f (x)) {` under `#ifdef` no longer
+  defines `if`.
+- A C call to a function defined in several files reaches the definitions one build of
+  the calling file could link. One in a file it compiles with wins, as a test's `do_test` for
+  the driver the test includes; otherwise the closest by directory, ties kept. libuv's startup
+  code no longer calls every example's `main`, and `src/unix` no longer reaches `src/win`'s
+  definitions, while `src/uv-common.c` still reaches every platform's.
 - A C or C++ function whose `#if` branches each open a brace that one shared brace closes no
   longer swallows the rest of its file. The parser runs such a function to the end of the
   file and nests every later function inside it, though neither language defines a function

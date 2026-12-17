@@ -169,6 +169,7 @@ static BUILTIN: LazyLock<Arc<PredicateRegistry>> = LazyLock::new(|| {
             HasPreviousSibling { negate },
         );
         r.register(format!("{not}has-descendant?"), HasDescendant { negate });
+        r.register(format!("{not}has-between?"), HasBetween { negate });
         r.register(format!("{not}ancestor-match?"), AncestorMatch { negate });
         r.register(format!("{not}structure-eq?"), StructureEq { negate });
         r.register(
@@ -356,6 +357,43 @@ impl Predicate for HasDescendant {
                 let mut below = flat.descendants(node).skip(1);
                 below.any(|d| is_one_of(&kinds, flat.kind_name(d))) != negate
             }))
+        }))
+    }
+}
+
+/// `#has-between? @first @second kind...`: some node lying after the first captured one
+/// ends and before the second starts, below the nearest node holding both, is one of the
+/// named kinds, or with `negate` none is.
+struct HasBetween {
+    negate: bool,
+}
+
+impl Predicate for HasBetween {
+    fn compile(&self, args: &[PredicateArg]) -> Result<MatchTest, String> {
+        let expected = || "expected two captures and at least 1 node kind".to_owned();
+        let [PredicateArg::Capture(first), ref rest @ ..] = *args else {
+            return Err(expected());
+        };
+        let (second, kinds) = capture_and_kinds(rest, 1).map_err(|_| expected())?;
+        let negate = self.negate;
+        Ok(Box::new(move |cx| {
+            let (Some(first), Some(second)) = (cx.node(first), cx.node(second)) else {
+                return Ok(false);
+            };
+            let flat = cx.flat();
+            let gap = flat.byte_range(first).end..flat.byte_range(second).start;
+            let holder = flat
+                .ancestors(first)
+                .find(|&a| flat.byte_range(a).end >= gap.end);
+            let found = holder.is_some_and(|h| {
+                flat.descendants(h).any(|d| {
+                    let span = flat.byte_range(d);
+                    gap.start <= span.start
+                        && span.end <= gap.end
+                        && is_one_of(&kinds, flat.kind_name(d))
+                })
+            });
+            Ok(found != negate)
         }))
     }
 }

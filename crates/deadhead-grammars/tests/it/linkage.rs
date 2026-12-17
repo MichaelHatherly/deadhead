@@ -380,6 +380,178 @@ fn a_c_header_sees_what_its_includers_reach() {
     assert!(types.contains("two"), "{types:?}");
 }
 
+// A program links one `main`. Examples sharing a header with the tests are other programs,
+// so a call from the tests' startup code reaches the closest `main` by directory.
+#[test]
+fn a_c_name_defined_by_several_programs_reaches_the_closest() {
+    let files = digest_in(
+        "c",
+        &[
+            ("include/uv.h", "int uv_run(void);\n"),
+            (
+                "test/freertos/startup.c",
+                "#include \"uv.h\"\nvoid reset(void) { main(); }\n",
+            ),
+            (
+                "test/run-tests.c",
+                "#include \"uv.h\"\nint main(void) { return uv_run(); }\n",
+            ),
+            (
+                "docs/code/idle/main.c",
+                "#include \"uv.h\"\nint main(void) { return uv_run(); }\n",
+            ),
+            (
+                "docs/code/timer/main.c",
+                "#include \"uv.h\"\nint main(void) { return uv_run(); }\n",
+            ),
+        ],
+    );
+    assert_eq!(homes(&files, 1, "main"), [2]);
+}
+
+// A driver file each test includes calls the `do_test` of the test it compiles in, never
+// that of a test elsewhere sharing only a header with it.
+#[test]
+fn a_c_file_included_into_its_callers_reaches_their_definitions() {
+    let files = digest_in(
+        "c",
+        &[
+            ("support/check.h", "void check(int ok);\n"),
+            (
+                "support/test-driver.c",
+                "#include \"check.h\"\nint do_test(void);\nint main(void) { check(1); return do_test(); }\n",
+            ),
+            (
+                "string/tst-copy.c",
+                "int do_test(void) { return 0; }\n#include \"support/test-driver.c\"\n",
+            ),
+            (
+                "stdio/tst-print.c",
+                "int do_test(void) { return 0; }\n#include \"support/test-driver.c\"\n",
+            ),
+            (
+                "elf/sprof.c",
+                "#include \"support/check.h\"\nint do_test(void) { check(0); return 1; }\n",
+            ),
+        ],
+    );
+    assert_eq!(homes(&files, 1, "do_test"), [2, 3]);
+}
+
+// A header compiles inside each file including it. One includer defining a name leaves the
+// header's other units linking the library's definition, so the header reaches both.
+#[test]
+fn a_c_header_reaches_past_the_one_includer_defining_a_name() {
+    let files = digest_in(
+        "c",
+        &[
+            ("include/uv.h", "void uv_close(void);\n"),
+            (
+                "test/task.h",
+                "#include \"uv.h\"\nstatic inline void done(void) { uv_close(); }\n",
+            ),
+            ("test/test-idle.c", "#include \"task.h\"\n"),
+            (
+                "src/rtos/port.c",
+                "#include \"task.h\"\nvoid uv_close(void) {}\n",
+            ),
+            (
+                "src/unix/core.c",
+                "#include \"uv.h\"\nvoid uv_close(void) {}\n",
+            ),
+        ],
+    );
+    assert_eq!(homes(&files, 1, "uv_close"), [3, 4]);
+}
+
+// Platform variants are builds of one library: a portable file reaches every platform's
+// definition, and a platform file the definitions beside it, never another platform's.
+#[test]
+fn a_c_name_defined_per_platform_reaches_the_variants_a_build_could_link() {
+    let files = digest_in(
+        "c",
+        &[
+            ("include/uv.h", "int uv_run(void);\n"),
+            (
+                "src/uv-common.c",
+                "#include \"uv.h\"\nint uv_loop_close(void) { return uv__loop_close(); }\n",
+            ),
+            (
+                "src/unix/core.c",
+                "#include \"uv.h\"\nint uv_run(void) { return uv__io_poll() + uv__loop_close(); }\n",
+            ),
+            (
+                "src/unix/loop.c",
+                "#include \"uv.h\"\nint uv__loop_close(void) { return 0; }\n",
+            ),
+            (
+                "src/unix/linux.c",
+                "#include \"uv.h\"\nint uv__io_poll(void) { return 0; }\n",
+            ),
+            (
+                "src/unix/kqueue.c",
+                "#include \"uv.h\"\nint uv__io_poll(void) { return 0; }\n",
+            ),
+            (
+                "src/win/core.c",
+                "#include \"uv.h\"\nint uv__loop_close(void) { return 0; }\nint uv__io_poll(void) { return 0; }\n",
+            ),
+        ],
+    );
+    assert_eq!(homes(&files, 1, "uv__loop_close"), [3, 6]);
+    assert_eq!(homes(&files, 2, "uv__io_poll"), [4, 5]);
+    assert_eq!(homes(&files, 2, "uv__loop_close"), [3]);
+}
+
+// Same-named C++ functions in different files are overloads or namespace members, not rival
+// builds, so a call reaches every one of them, however far away.
+#[test]
+fn a_cpp_overload_in_another_directory_stays_visible() {
+    let files = digest_in(
+        "cpp",
+        &[
+            (
+                "src/emit.h",
+                "void emit(int n);\nvoid emit(const char *s);\n",
+            ),
+            (
+                "src/app/main.cpp",
+                "#include \"emit.h\"\nint main() { emit(1); emit(\"x\"); return 0; }\n",
+            ),
+            (
+                "src/app/emit_int.cpp",
+                "#include \"emit.h\"\nvoid emit(int n) {}\n",
+            ),
+            (
+                "src/fmt/text/emit_str.cpp",
+                "#include \"emit.h\"\nvoid emit(const char *s) {}\n",
+            ),
+        ],
+    );
+    assert_eq!(homes(&files, 1, "emit"), [2, 3]);
+}
+
+// A struct tag in the file's own unit leaves a function of the same name elsewhere visible:
+// `struct stat` and `stat()` live in different namespaces.
+#[test]
+fn a_c_type_in_the_unit_leaves_a_same_named_function_elsewhere_visible() {
+    let files = digest_in(
+        "c",
+        &[
+            ("stat.h", "struct stat { int size; };\n"),
+            (
+                "io/stat.c",
+                "#include \"stat.h\"\nint stat(struct stat *s) { return s->size; }\n",
+            ),
+            (
+                "io/fstat.c",
+                "#include \"stat.h\"\nint fstat(struct stat *s) { return stat(s); }\n",
+            ),
+        ],
+    );
+    assert_eq!(homes(&files, 2, "stat"), [0, 1]);
+}
+
 // A compiler finds `"common.h"` on an include path deadhead never sees, so a quoted include
 // absent beside its file resolves to any corpus file ending in that path, as libuv's
 // `src/unix/internal.h` reaches `src/uv-common.h` under `-Isrc`.
@@ -427,6 +599,82 @@ fn a_c_struct_without_a_body_defines_nothing() {
         .collect();
     names.sort();
     assert_eq!(names, ["Body", "node"]);
+}
+
+// glibc's symbol macros end without a semicolon, so tree-sitter-c recovers each as the head
+// of a function: `weak_alias (a, b)` before a definition, `attribute_hidden` before the real
+// name, `__typeof (x)` after `extern`. Each leaves a parse error between the name it reads and
+// the body, or the real head's tokens after the parameters, and defines nothing. Neither does
+// `else if (f (x))`, which error recovery can leave at the top level. An error before the
+// name, an `#endif` splitting an attribute from its function, or inside a body leaves the
+// name defined.
+#[test]
+fn a_c_definition_with_an_error_in_its_head_defines_nothing() {
+    let files = digest_in(
+        "c",
+        &[
+            (
+                "alias.c",
+                "libc_hidden_def (set_mode)\nweak_alias (set_mode, mode_set)\n\nvoid\nstart (u_long low, u_long high)\n{\n  long int min, max;\n  min = TUNABLE_GET (min, int32_t, NULL);\n  if (max < min)\n    {\n      max = min;\n    }\n}\n",
+            ),
+            (
+                "hidden.c",
+                "void\nattribute_hidden\ncheck (bool *seen)\n{\n  *seen = false;\n}\n",
+            ),
+            (
+                "proto.h",
+                "int set_affinity (pthread_attr_t *, size_t, const cpu_set_t *);\nlibc_hidden_proto (set_affinity)\nextern __typeof (get_default) __get_default;\nlibc_hidden_proto (__get_default)\nextern int __rwlock_init (pthread_rwlock_t *__restrict __rwlock,\n\t\t\t  const pthread_rwlockattr_t *__restrict\n\t\t\t  __attr);\nextern int __rwlock_destroy (pthread_rwlock_t *__rwlock);\nstatic inline int\nhelper (void)\n{\n  return 0;\n}\n",
+            ),
+            (
+                "trailing.c",
+                "int\nset_up (void)\n{\n\treturn (0);\n}\nlibc_hidden_def (set_up)\nweak_alias (set_up, setup)\n\nint\ntear_down (void)\n{\n\treturn (1);\n}\n",
+            ),
+            (
+                "branch.c",
+                "#ifdef FE_UNDERFLOW\nelse if (fetestexcept (FE_UNDERFLOW))\n  {\n    puts (\"raises underflow\");\n  }\n#endif\n",
+            ),
+            (
+                "guarded.c",
+                "static void init(void) {\n}\n\n#ifdef __MVS__\n__attribute__((destructor))\n#endif\nvoid cleanup(void) {\n  unsigned int i;\n}\n#endif\n",
+            ),
+            (
+                "complex.c",
+                "int\nis_real (double _Complex x)\n{\n  return 1;\n}\n",
+            ),
+            (
+                "options.c",
+                "int\nlong_opts (int argc, char *__getopt_argv_const *argv)\n{\n  return argc;\n}\n",
+            ),
+            (
+                "attribute.c",
+                "void\nstop (void) __attribute__ ((noreturn))\n{\n  for (;;);\n}\n",
+            ),
+            (
+                "kept.c",
+                "int\nold (a)\n     int a;\n{\n  return a;\n}\nint\nbroken (void)\n{\n  FOO ( ;\n  return 0;\n}\n",
+            ),
+        ],
+    );
+    let mut names: Vec<_> = corpus_symbols(&files)
+        .defs
+        .iter()
+        .filter(|d| d.kind == DefKind::Function)
+        .map(|d| d.name.clone())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "broken",
+            "cleanup",
+            "init",
+            "is_real",
+            "long_opts",
+            "old",
+            "set_up",
+            "stop"
+        ]
+    );
 }
 
 // A bare name never reaches a struct tag in another file; `struct ctx` does.

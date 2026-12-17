@@ -1839,6 +1839,57 @@ statics reached through `POST` and `BENCHMARK_IMPL`, and seven more such as
 38 to 41: the field macros of `include/uv/unix.h`, `win.h` and `freertos.h` name
 `struct uv__queue` from `include/uv.h`.
 
+## A C function head that error recovery built defines nothing
+
+glibc ends symbol macros without a semicolon: `weak_alias (a, b)` and `libc_hidden_def (a)`
+after a definition, `attribute_hidden` between a return type and a name. tree-sitter-c recovers
+each as the head of a function, so `weak_alias`, `attribute_hidden`, `__typeof` and
+`attribute_compat_text_section` became function names that every macro body naming them
+reached. Each such head holds a parse error between the name and the parameters, or between
+the parameters and the body, or the next function's head trailing the parameter list, where a
+definition allows only attributes. The port's C scopes query defines a function name only
+without any of these, and never a C keyword: `else if (f (x)) {` under an `#ifdef` parses as a
+function named `if`. An error inside the parameters, from `double _Complex x` or a macro such
+as `__getopt_argv_const`, leaves the name defined, as does one before the name, an `#endif`
+between an attribute and its function. The block stays a unit and is still measured. A
+signature an `#ifdef` and `#else` choose between leaves its `#endif` as an error before the
+body, so `__vfscanf_internal` still defines nothing.
+
+## A C name defined in several files reaches one build's definition
+
+A linked C program holds one definition per external name, so a name with non-static definitions
+in several files of a component names several programs, as each example's `main`, or several
+builds, as each platform's port of one function. Joining them all let libuv's
+`test/freertos/mps2/startup.c` call every `main` in the corpus. The port keeps, per namespace,
+the definitions a build of the referencing file could link:
+
+- a definition in a file the referencing file compiles with, the files it includes and those
+  including it, wins, as glibc's `support/test-driver.c`, included into each test, calls each
+  includer's `do_test` and no other test's;
+- when those leave some translation unit holding the file without a definition, as a header's
+  includers mostly do, the candidates closest to the file by directory join them: the most
+  leading directories shared, then the most trailing.
+
+Ties stay, unlike a quoted include's: a portable file links whichever platform's port a build
+picks. libuv's `src/uv-common.c` reaches `uv__loop_close` in `src/unix/loop.c`, `src/win/core.c`
+and `src/rtos/freertos.c`, while `src/unix/core.c` reaches only the `uv__io_poll` beside it in
+`src/unix`, of every platform there, and no `src/win` definition. `startup.c` reaches
+`test/freertos/main.c`. C++ keeps every same-named function, since overloads and namespaces
+let them coexist in one program.
+
+Over the seventeen snapshot corpora only libuv moves, as `src/unix` and `src/win` stop reaching
+each other: `hub` 10 to 7 (`src/unix/fs.c`, `src/unix/stream.c` and `src/win/handle.c` lose
+the other platform's callers) and `split_audience` 14 to 15 (`src/unix/stream.c`, its
+`uv__stream_init` now used by `src/unix` alone). `misplaced` 12 to 10: four proposals toward
+`src/queue.h` go (`uv__inotify_read` in `src/unix/linux.c`, `src/unix/stream.c` lines 439 and
+715, `uv_walk` in `src/uv-common.c`), and two arrive, `src/unix/stream.c:145` toward
+`src/unix/thread.c` and `src/win/core.c:121` toward `src/win/thread.c`, now that `uv_sem_wait`
+and `uv_mutex_lock` resolve to the caller's platform alone. On glibc `back_edge` 59 to 30,
+`hub` 30 to 22, and `dependency_cycle` 8 to 11 as two tangles of 123 and 60 cuts fall into
+smaller ones. The removed sites sampled are macro bodies naming `__typeof` or `if`, `#define
+free _hurd_free`, and calls such as `__fmodf` whose sysdeps variants now resolve to the closest
+port.
+
 ## A Ruby class reaches its ancestors' methods across files
 
 Dendro.jl makes only a Ruby file's top-level names visible across a `require_relative`, so a

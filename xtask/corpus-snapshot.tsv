@@ -278,11 +278,11 @@ libuv	duplicate	219
 libuv	empty_body	30
 libuv	fan_out	350
 libuv	function_length	396
-libuv	hub	10
+libuv	hub	7
 libuv	incoherent_package	2
 libuv	local_count	1
 libuv	low_cohesion	51
-libuv	misplaced	12
+libuv	misplaced	10
 libuv	near_duplicate	91
 libuv	nesting_depth	561
 libuv	npath	193
@@ -291,7 +291,7 @@ libuv	reimplementation	644
 libuv	return_count	292
 libuv	scattered	27
 libuv	shadowed_variable	5
-libuv	split_audience	14
+libuv	split_audience	15
 libuv	stub_marker	133
 libuv	trivial_wrapper	263
 libuv	unnatural	141

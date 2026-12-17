@@ -11,6 +11,7 @@
 //! Name-based and lexical, never typed: a reference matches the definition it lexically
 //! names, gated by declared visibility. A name matching several visible definitions keeps
 //! all of them, since picking one would need the dispatch resolution deadhead does not do.
+//! C first narrows them to those one build of the file could link.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
@@ -23,8 +24,9 @@ use crate::digest::FileDigest;
 use crate::flat_tree::NodeId;
 use crate::graph_edges::UnitLookup;
 use crate::linkage::{
-    CorpusDef, CorpusPaths, LinkageFlag, LinkageModel, VisibilityIndex, Visible, file_symbols,
-    is_type_kind, linkage, links_by_module, module_path_of, posix_dirname, reference_name,
+    CorpusDef, CorpusPaths, LinkageFlag, LinkageModel, VisibilityIndex, Visible, dir_parts,
+    file_symbols, is_type_kind, linkage, links_by_module, module_path_of, posix_dirname,
+    reference_name,
 };
 use crate::namespaces::NamespaceIndex;
 use crate::union_find;
@@ -312,6 +314,9 @@ fn visible_through(
         by_component,
         by_file,
         by_dir,
+        dirs: (0..files.len())
+            .map(|i| dir_parts(corpus.path(i)))
+            .collect(),
         by_module,
         namespaces,
         files,
