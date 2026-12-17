@@ -17,9 +17,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   language or dialect that reads a file, or a corpus metric, is an error.
 - `.jsx` files read as JavaScript's `jsx` dialect, so a `[bands.jsx]` table can name them.
   They still report as `javascript`.
+- A Lua script reads a unit's byte range with `t:unit_range(i)`. For a C or C++ function
+  that the parser runs past its end, the range stops where the function's own code does.
 
 ### Fixed
 
+- A C or C++ function whose `#if` branches each open a brace that one shared brace closes no
+  longer swallows the rest of its file. The parser runs such a function to the end of the
+  file and nests every later function inside it, though neither language defines a function
+  in a block. The function now ends before the first definition nested in it, a function
+  alone or in a preprocessor conditional, or a template, namespace or linkage specification,
+  so its length, complexity and clone shape cover its own code. Code after that point other
+  than a function belongs to no unit. The later functions read at the top level: their
+  locals hide nothing in the function before them, their names are no use of its parameters
+  and locals, and calls from elsewhere in the file reach them, so a static function called
+  only from one of them is no longer reported `unreferenced`. Its own parameter list, when
+  it declares a name, is left unjudged by `unused_parameter`, and listed, since its real
+  body may run on past that end, as when two branches open `wmain` and `main` over one
+  shared body. A file-level declaration between the function's real end and the first
+  definition nested in it still reads as part of the function, since the parse marks no
+  other end.
 - A C struct tag lives apart from variables and functions. A variable `ctx` no longer binds
   to `struct ctx`, so `struct ctx ctx = ...;` no longer reads as shadowing,
   `sizeof(struct ctx)` after it reaches the struct, and a bare name in another file no longer

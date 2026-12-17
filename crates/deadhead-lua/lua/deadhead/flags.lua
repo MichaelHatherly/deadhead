@@ -353,25 +353,42 @@ end
 local callables_tree, callables_spans = nil, nil
 local positions_tree, positions = nil, nil
 
--- The callable units: their nodes and the spans they cover, with the lookup above. Top-level
--- code is left out, since a binding there is visible across files, not local to a unit.
+-- The callable units: their nodes, the spans they cover and each node's position, with the
+-- lookup above. Top-level code is left out, since a binding there is visible across files,
+-- not local to a unit.
 function M.callables(t)
   if t == callables_tree then
     return callables_spans
   end
-  local nodes, from, to = {}, {}, {}
+  local nodes, from, to, at = {}, {}, {}, {}
   for u = 0, t:unit_count() - 1 do
     if M.is_callable(t, u) then
       local node = t:unit_node(u)
       local k = #nodes + 1
-      nodes[k] = node
-      from[k], to[k] = t:range(node)
+      nodes[k], at[node] = node, k
+      from[k], to[k] = t:unit_range(u)
     end
   end
   local spans = M.nested_spans(from, to)
-  spans.nodes = nodes
+  spans.nodes, spans.at = nodes, at
   callables_tree, callables_spans = t, spans
   return spans
+end
+
+-- The nearest callable around node n whose span holds it, or nil at the top level. Error
+-- recovery can nest code in a callable past the end of its span.
+function M.enclosing_function(t, n)
+  local units = M.callables(t)
+  local from, to = t:range(n)
+  local p = t:parent(n)
+  while p ~= nil do
+    local k = units.at[p]
+    if k ~= nil and units.from[k] <= from and to <= units.to[k] then
+      return p
+    end
+    p = t:parent(p)
+  end
+  return nil
 end
 
 -- The byte ranges of the references to each name, by name id. A definition site or a

@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use crate::flat_tree::{FlatTree, NodeId};
 use crate::graph_edges::NestedSpans;
-use crate::query_index::{ConceptName, QueryIndex, Unit};
+use crate::query_index::{ConceptName, QueryIndex, Unit, last_before};
 
 /// One file's flat tree, concept index and source text, borrowed together: every reading
 /// of a unit needs all three.
@@ -33,10 +33,11 @@ impl<'a> FileView<'a> {
         self.index.units()
     }
 
-    /// The byte range a unit covers, the start of its first node to the end of its last.
+    /// The byte range a unit covers, the start of its first node to the end of its last, or
+    /// for a callable to the end of its own code.
     pub fn unit_span(&self, unit: &Unit) -> Range<usize> {
         let nodes = unit.nodes();
-        let last = nodes[nodes.len() - 1];
+        let last = unit.cut().map_or(nodes[nodes.len() - 1], last_before);
         self.flat.byte_range(nodes[0]).start..self.flat.byte_range(last).end
     }
 
@@ -155,14 +156,18 @@ impl<'a> FileView<'a> {
     }
 
     /// `node`'s subtree in pre-order without the subtrees of callables nested in it, the
-    /// nodes a unit-scoped reading counts. `node` itself is always yielded.
+    /// nodes a unit-scoped reading counts, up to the end of a callable's own code. `node`
+    /// itself is always yielded.
     pub fn own_nodes(&self, node: NodeId) -> OwnNodes<'a> {
         OwnNodes {
             flat: self.flat,
             index: self.index,
             root: node,
             at: node.get(),
-            end: self.flat.subtree_end(node),
+            end: self
+                .index
+                .cut_below(self.flat, node)
+                .map_or_else(|| self.flat.subtree_end(node), NodeId::get),
         }
     }
 

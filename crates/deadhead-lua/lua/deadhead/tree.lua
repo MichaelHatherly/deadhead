@@ -51,6 +51,8 @@ typedef struct {
   uint32_t binding_count;
   const uint32_t *unit_offsets;
   const uint32_t *unit_nodes;
+  const uint32_t *unit_from;
+  const uint32_t *unit_to;
   const uint32_t *binding_ref;
   const uint32_t *binding_def;
   uint32_t scope_count;
@@ -414,6 +416,14 @@ function Tree:unit_nodes(i)
   live(self)
   bounds("unit", i, P.unit_count, 3)
   return next_unit_node, { tree = self, unit = i, i = P.unit_offsets[i] }, nil
+end
+
+-- A unit's byte range, 0-based with an exclusive end: its run's, or a callable's own code
+-- where error recovery ran its node past its end.
+function Tree:unit_range(i)
+  live(self)
+  bounds("unit", i, P.unit_count, 3)
+  return P.unit_from[i], P.unit_to[i]
 end
 
 -- The scopes query's captures: definitions in capture order, references with the byte range

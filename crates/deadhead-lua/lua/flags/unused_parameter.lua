@@ -1,15 +1,16 @@
 -- unused_parameter: parameter names nothing in their callable references. A same-named
 -- reference anywhere in the unit is a use, inside a nested callable too. Underscore-prefixed
 -- names opt out, and so does a method's receiver, which the call binds. A callable holding a
--- call that forwards every argument (`forwards_parameters`, Ruby's bare `super`) uses them all. Only the unit's own signature holds its parameters, so a name in a function
--- type or in a closure that is not a unit is never reported. A parameter whose declaration
--- initializes a field is used by existing. A bodyless or empty callable keeps its
--- parameters: they are its signature, or empty_body already reports it. A name two parameters
--- of one callable share is used: Elixir's `f(x, x)` matches only equal arguments, and other
--- languages reject the repeat. A list holding a
--- parse error is not judged, since a macro standing in for a qualifier parses as the name;
--- the report lists those lists. Empty for a language without `parameter_name` or without a
--- scopes query, whose references are the uses.
+-- call that forwards every argument (`forwards_parameters`, Ruby's bare `super`) uses them
+-- all. Only the unit's own signature holds its parameters, so a name in a function type or in
+-- a closure that is not a unit is never reported. A parameter whose declaration initializes a
+-- field is used by existing. A bodyless or empty callable keeps its parameters: they are its
+-- signature, or empty_body already reports it. A name two parameters of one callable share is
+-- used: Elixir's `f(x, x)` matches only equal arguments, and other languages reject the
+-- repeat. A list holding a parse error is not judged, since a macro standing in for a
+-- qualifier parses as the name, nor is the list of a callable error recovery cut short; the
+-- report lists those lists. Empty for a language without `parameter_name` or without a scopes
+-- query, whose references are the uses.
 
 local flags = require("deadhead.flags")
 local callables, innermost = flags.callables, flags.innermost
@@ -34,8 +35,14 @@ local function nested_in(t, n, list)
 end
 
 -- Whether the parameter list around `p` holds an ERROR node of its own, outside any nested
--- parameter list or callable.
-local function in_broken_list(t, p)
+-- parameter list or callable, or belongs to callable `ui` of `units` that error recovery cut
+-- short: preprocessor branches split its source, so its body may run on past the cut. A cut
+-- list is unjudged only when it declares a name, which the list around `p` always does.
+local function in_broken_list(t, p, units, ui)
+  local _, node_to = t:range(units.nodes[ui])
+  if units.to[ui] < node_to then
+    return true
+  end
   local at = t:parent(p)
   while at ~= nil and not t:is(at, "parameter") do
     at = t:parent(at)
@@ -114,7 +121,7 @@ function M.measure(t)
         and not (parent ~= nil and t:is(parent, "init"))
         and function_body(t, node) ~= nil
         and not empty_body(t, node)
-        and not in_broken_list(t, p)
+        and not in_broken_list(t, p, units, ui)
       then
         local name = t:node_name(p)
         if not deliberately_unused(t, name) and named[ui][name] == 1

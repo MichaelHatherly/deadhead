@@ -17,7 +17,7 @@ use tree_sitter::{Language, Query, QueryCapture, QueryCursor, StreamingIterator}
 
 use crate::flat_tree::{FlatTree, NodeId, ParsedFile};
 use crate::predicates::{TreePredicates, compile_roles};
-use crate::query_index::QueryIndexError;
+use crate::query_index::{QueryIndexError, Recovery};
 
 /// References each paired with what they resolve to, sorted by reference.
 type ReferencePairs = Vec<(NodeId, NodeId)>;
@@ -465,7 +465,11 @@ pub(crate) fn name_text<'s>(flat: &FlatTree, n: NodeId, source: &'s str) -> &'s 
 
 impl ScopeCaptures {
     /// Runs `query` over `file` once and assigns each definition to its owning scope.
-    pub(crate) fn collect(file: ParsedFile<'_>, query: &ScopesQuery) -> Self {
+    pub(crate) fn collect(
+        file: ParsedFile<'_>,
+        query: &ScopesQuery,
+        recoveries: &[Recovery],
+    ) -> Self {
         let ParsedFile { tree, flat, source } = file;
         let mut collector = ScopeCollector::default();
         let mut cursor = QueryCursor::new();
@@ -475,16 +479,30 @@ impl ScopeCaptures {
                 collector.add(m.captures(), &query.roles, flat, source);
             }
         }
-        Self::gathered(collector, flat, source)
+        Self::gathered(collector, recoveries, flat, source)
     }
 
-    /// What `collector` gathered, each definition assigned to its owning scope.
-    pub(crate) fn gathered(collector: ScopeCollector, flat: &FlatTree, source: &str) -> Self {
+    /// What `collector` gathered, each definition assigned to its owning scope. A scope inside
+    /// a callable of `recoveries` that runs past the callable's own end stops there, so the
+    /// code after it reads at the scope around the callable.
+    pub(crate) fn gathered(
+        collector: ScopeCollector,
+        recoveries: &[Recovery],
+        flat: &FlatTree,
+        source: &str,
+    ) -> Self {
         let ScopeCollector {
-            spans,
+            mut spans,
             definitions,
             references,
         } = collector;
+        for r in recoveries {
+            for (span, _) in &mut spans {
+                if (r.start..r.cut).contains(&span.start) && span.end > r.cut {
+                    span.end = r.end;
+                }
+            }
+        }
         if spans.is_empty() {
             return Self::default();
         }

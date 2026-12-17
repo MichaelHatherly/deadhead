@@ -1,6 +1,8 @@
 //! The struct a script's tree reads through LuaJIT's FFI, and the buffers it points into.
-//! `lua/deadhead/tree.lua` declares the same layout in `ffi.cdef`; the two change together,
-//! and [`LAYOUT_VERSION`] with them.
+//! `lua/deadhead/tree.lua` declares the same layout in `ffi.cdef`, and the two change
+//! together. [`LAYOUT_VERSION`] tracks the readers scripts call, not this struct: scripts
+//! reach the struct only through `tree.lua`, so a column added for a new reader leaves every
+//! script working, while a reader whose meaning changes moves the version.
 
 use std::collections::HashMap;
 use std::ptr;
@@ -10,8 +12,8 @@ use tree_sitter::Language;
 
 use crate::runtime::FileRun;
 
-/// The version of [`TreeAbi`]'s layout. A script declares the version it targets, and a
-/// script targeting another is refused rather than left to misread the columns.
+/// The version of the tree readers scripts call. A script declares the version it targets,
+/// and a script targeting another is refused rather than left to misread what they return.
 pub const LAYOUT_VERSION: u32 = 3;
 
 /// What a script declaring `declared` must change to read [`LAYOUT_VERSION`], appended to
@@ -77,6 +79,9 @@ pub(crate) struct TreeAbi {
     binding_count: u32,
     unit_offsets: *const u32,
     unit_nodes: *const u32,
+    /// Each unit's byte range, [`FileView::unit_span`].
+    unit_from: *const u32,
+    unit_to: *const u32,
     binding_ref: *const u32,
     binding_def: *const u32,
     /// The scopes query's regions in pre-order, each with its parent (`u32::MAX` for none)
@@ -146,6 +151,8 @@ impl TreeAbi {
             binding_count: 0,
             unit_offsets: ptr::null(),
             unit_nodes: ptr::null(),
+            unit_from: ptr::null(),
+            unit_to: ptr::null(),
             binding_ref: ptr::null(),
             binding_def: ptr::null(),
             scope_count: 0,
@@ -232,6 +239,8 @@ pub(crate) struct Marshal {
     concepts: Vec<ConceptAbi>,
     unit_offsets: Vec<u32>,
     unit_nodes: Vec<u32>,
+    unit_from: Vec<u32>,
+    unit_to: Vec<u32>,
     binding_ref: Vec<u32>,
     binding_def: Vec<u32>,
     scopes: ScopeColumns,
@@ -314,6 +323,8 @@ impl Marshal {
             binding_count: narrow(self.binding_ref.len()),
             unit_offsets: self.unit_offsets.as_ptr(),
             unit_nodes: self.unit_nodes.as_ptr(),
+            unit_from: self.unit_from.as_ptr(),
+            unit_to: self.unit_to.as_ptr(),
             binding_ref: self.binding_ref.as_ptr(),
             binding_def: self.binding_def.as_ptr(),
             scope_count: narrow(self.scopes.from.len()),
@@ -361,10 +372,15 @@ impl Marshal {
         }
         self.unit_offsets.clear();
         self.unit_nodes.clear();
+        self.unit_from.clear();
+        self.unit_to.clear();
         self.unit_offsets.push(0);
         for unit in view.units() {
             self.unit_nodes.extend(unit.nodes().iter().map(|n| n.get()));
             self.unit_offsets.push(narrow(self.unit_nodes.len()));
+            let span = view.unit_span(unit);
+            self.unit_from.push(narrow(span.start));
+            self.unit_to.push(narrow(span.end));
         }
         self.binding_ref.clear();
         self.binding_def.clear();

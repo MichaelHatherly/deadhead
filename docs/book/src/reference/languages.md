@@ -223,6 +223,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@toplevel` | a container whose direct children are top-level code, such as a module body | only julia |
 | `@declaration` | a top-level form that declares and does not execute | only julia |
 | `@binder` | a declaration binding a name to a value, such as `const schema = {...}` | only javascript, typescript |
+| `@recovered` | a definition the parse nested in a block, where the language defines none: a function with a type and a function declarator, alone or in a preprocessor conditional nested up to three deep, or a template, namespace or linkage specification; the callable holding it ends just before it, and it reads at the top level | only c, cpp |
 
 A capture missing from a language either has no construct there to tag, such as `finally` in
 C or Rust, or reads the language another way. The limitations below list the second kind.
@@ -349,6 +350,15 @@ tests = ["*-spec-support.*", "test-utils/"]
   defined as `__attribute__((unused))`, is still judged by `unused_parameter`. The macro's
   expansion lives in another file, often behind a preprocessor condition, and the grammar
   parses its name as an identifier or an error. Only the attribute written out opts it out.
+- A C or C++ function whose `#if` branches leave its braces unbalanced ends before the first
+  definition the parse nests in it: a function, alone or in a preprocessor conditional, or
+  a template, namespace or linkage specification. A file-level declaration between
+  the function's real end and that definition still reads as part of the function, since
+  the parse marks no other end. Code after the cut other than a function, such as a
+  file-level variable, belongs to no unit. `unused_parameter` leaves such a function's
+  parameters unjudged, since its real body may run on past that point. A GNU C nested
+  function reads as such a definition too: the function holding it ends before it, and the
+  nested function reads at the top level.
 - C# binds `this.count` like a bare `count`, so a local of the field's name takes the
   reference, as in Java. A `using` local binds nothing, since disposal at its scope's end uses
   it, so `unused_local` never reports one. A lambda is part of the member holding it, as in Java, and

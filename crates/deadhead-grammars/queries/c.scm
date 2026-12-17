@@ -2,6 +2,37 @@
 
 (function_definition) @function
 
+; The standard defines no function inside a block, nor a linkage specification. One there,
+; alone or in a preprocessor conditional up to three deep, is the parse's recovery from
+; braces a preprocessor branch leaves unbalanced, which runs the function before it to the
+; file's end. A definition counts only with a type and a function declarator: a statement
+; macro before a block, `FOREACH(x) {`, parses as a definition without them. A conditional
+; or its branch is the node whose text starts with `#`.
+(compound_statement
+  [(function_definition type: (_) declarator: [(function_declarator) (pointer_declarator)])
+   (linkage_specification)] @recovered)
+(compound_statement
+  (_
+    [(function_definition type: (_) declarator: [(function_declarator) (pointer_declarator)])
+     (linkage_specification)] @recovered) @_conditional
+  (#match? @_conditional "^#"))
+(compound_statement
+  (_
+    (_
+      [(function_definition type: (_) declarator: [(function_declarator) (pointer_declarator)])
+       (linkage_specification)] @recovered) @_branch) @_conditional
+  (#match? @_conditional "^#")
+  (#match? @_branch "^#"))
+(compound_statement
+  (_
+    (_
+      (_
+        [(function_definition type: (_) declarator: [(function_declarator) (pointer_declarator)])
+         (linkage_specification)] @recovered) @_inner) @_branch) @_conditional
+  (#match? @_conditional "^#")
+  (#match? @_branch "^#")
+  (#match? @_inner "^#"))
+
 [(if_statement) (for_statement) (while_statement) (do_statement)
  (conditional_expression)] @decision
 
