@@ -20,6 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A C struct tag lives apart from variables and functions. A variable `ctx` no longer binds
+  to `struct ctx`, so `struct ctx ctx = ...;` no longer reads as shadowing,
+  `sizeof(struct ctx)` after it reaches the struct, and a bare name in another file no longer
+  reaches a header's struct. A macro body still reaches a tag.
+- A C++ class lives apart from variables and functions too. A name finds the nearest
+  variable, function or class, scope by scope, so a local `cb` hides a class `cb` from
+  `cb(1)` and a function beats a same-named class declared beside it. A class name in a type
+  position inside the class, such as a copy constructor's parameter, binds the class rather
+  than a sibling constructor.
+- Across files, a bare name no longer reaches a type, except in C++. A TypeScript import or
+  export, `export default Row` included, still reaches an interface.
 - The MCP server's `graph` draws only the files the root's scan reads under a named path, so
   a file the root's `ignore` patterns or `.gitattributes` leave out of `check` is no longer
   drawn. The `change` graph reads the base revision the same way, so such a file is not drawn

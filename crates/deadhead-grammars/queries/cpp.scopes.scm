@@ -25,15 +25,22 @@
 ]))
 
 ; --- Type names (hoisted) ---
-; Only a body defines a type; a forward declaration names one defined elsewhere.
-(struct_specifier name: (type_identifier) @definition.struct body: (field_declaration_list))
-(class_specifier name: (type_identifier) @definition.class body: (field_declaration_list))
+; Only a body defines a type; a forward declaration names one defined elsewhere. A class
+; binds in the types, apart from the variables: a variable or function of its name hides it
+; from a bare name in the same or an inner scope, and `struct ctx` still reaches it.
+(struct_specifier name: (type_identifier) @definition.type.struct body: (field_declaration_list))
+(class_specifier name: (type_identifier) @definition.type.class body: (field_declaration_list))
 
 ; --- Local bindings ---
 (init_declarator declarator: (identifier) @definition.local @binds_after)
 
 ; --- References ---
-[(identifier) (type_identifier) (field_identifier)] @reference
+; A bare name, a call `Foo(x)` or `sizeof(Foo)` among them, finds the nearest value or class.
+; `~Foo` names only a class.
+((identifier) @reference.value_or_type (#not-has-parent? @reference.value_or_type destructor_name))
+(destructor_name (identifier) @reference.type)
+(field_identifier) @reference
+(type_identifier) @reference.type
 
 ; --- Fields ---
 ; A data member binds in the class body, where `this->name` and a bare `name` find it.
@@ -44,6 +51,7 @@
 
 ; --- Macro bodies ---
 ; The grammar leaves a macro body as unparsed text, and a macro's uses cannot be traced, so
-; every name in the body is a reference from where the macro is defined.
-([(preproc_def value: (preproc_arg) @reference.tokens)
-  (preproc_function_def value: (preproc_arg) @reference.tokens)])
+; every name in the body is a reference from where the macro is defined. A name there may
+; follow `struct`, so it reads the types, then the values.
+([(preproc_def value: (preproc_arg) @reference.type.tokens)
+  (preproc_function_def value: (preproc_arg) @reference.type.tokens)])

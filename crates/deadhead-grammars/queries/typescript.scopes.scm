@@ -82,7 +82,14 @@
 ; --- References ---
 ; A property name, `this.name` or any receiver's, reads the members first; a bare name
 ; reads only the values, so it never reaches a method or field.
-(identifier) @reference
+((identifier) @reference
+  (#not-has-parent? @reference import_clause import_specifier export_specifier export_statement))
+; An import or export, `export default Row` among them, names a value or a type, so it reads
+; the types, then the values.
+[(import_clause (identifier) @reference.type)
+ (import_specifier (identifier) @reference.type)
+ (export_specifier (identifier) @reference.type)
+ (export_statement (identifier) @reference.type)]
 ; An object literal's key and a JSX attribute's name each name the property they set, so
 ; they read nothing.
 ((property_identifier) @reference.member

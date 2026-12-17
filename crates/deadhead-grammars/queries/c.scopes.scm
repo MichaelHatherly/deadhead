@@ -18,17 +18,20 @@
 (function_definition declarator: (function_declarator declarator: (identifier) @definition.function))
 
 ; --- Type names (hoisted) ---
-; Only a body defines a type; a forward declaration names one defined elsewhere.
-(struct_specifier name: (type_identifier) @definition.struct body: (field_declaration_list))
+; Only a body defines a type; a forward declaration names one defined elsewhere. A tag binds
+; in the types, apart from the variables: `struct ctx *ctx` names two things.
+(struct_specifier name: (type_identifier) @definition.type.struct body: (field_declaration_list))
 
 ; --- Local bindings ---
 (init_declarator declarator: (identifier) @definition.local @binds_after)
 
 ; --- References ---
-[(identifier) (type_identifier)] @reference
+(identifier) @reference
+(type_identifier) @reference.type
 
 ; --- Macro bodies ---
 ; The grammar leaves a macro body as unparsed text, and a macro's uses cannot be traced, so
-; every name in the body is a reference from where the macro is defined.
-([(preproc_def value: (preproc_arg) @reference.tokens)
-  (preproc_function_def value: (preproc_arg) @reference.tokens)])
+; every name in the body is a reference from where the macro is defined. A name there may
+; follow `struct`, so it reads the types, then the values.
+([(preproc_def value: (preproc_arg) @reference.type.tokens)
+  (preproc_function_def value: (preproc_arg) @reference.type.tokens)])

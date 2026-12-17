@@ -201,6 +201,86 @@ fn a_type_position_reads_the_type_namespace_first_typescript() {
     assert!(found.contains(&(point(3), point(2))), "{found:?}");
 }
 
+// A struct tag lives apart from the variables: `struct ctx` binds the struct even where a
+// local `ctx` is in scope, and a bare `ctx` binds the local.
+#[test]
+fn a_struct_tag_and_a_same_named_local_bind_apart_c() {
+    let src = "struct ctx { int v; };\nint f(void) {\n  struct ctx ctx = {0};\n\
+               \x20 return sizeof(struct ctx) + ctx.v;\n}\n";
+    for lang in ["c", "cpp"] {
+        let found: Vec<_> = bindings(lang, src)
+            .into_iter()
+            .filter(|((name, _), _)| name == "ctx")
+            .collect();
+        assert_eq!(
+            found,
+            [bind("ctx", 3, 1), bind("ctx", 4, 1), bind("ctx", 4, 3)],
+            "{lang}"
+        );
+    }
+}
+
+// A macro body may name a tag after `struct`, a C++ call may construct a class and `~Foo`
+// names one, so each still reaches the type.
+#[test]
+fn a_macro_body_and_a_cpp_call_reach_a_struct_type() {
+    let found = bindings("c", "struct q { int v; };\n#define SZ sizeof(struct q)\n");
+    assert_eq!(
+        found,
+        [(("sizeof(struct q)".to_owned(), 2), ("q".to_owned(), 1))]
+    );
+    assert_binds(
+        "cpp",
+        "class Foo { public: int v; ~Foo(); };\nint g() { return Foo().v; }\nFoo::~Foo() {}\n",
+        &[("Foo", 2, 1), ("Foo", 3, 1)],
+        &[],
+    );
+}
+
+// A C++ name reads the values and the types together, scope by scope outward, so a local
+// hides a same-named class, a value beats a type in one scope, and a bare name or a
+// constructor's name reaches a class.
+#[test]
+fn a_cpp_name_finds_the_nearest_value_or_type() {
+    assert_binds(
+        "cpp",
+        "struct cb { int v; };\nint g() {\n  auto cb = [](int x) { return x; };\n  return cb(1);\n}\n",
+        &[("cb", 4, 3)],
+        &[("cb", 4, 1)],
+    );
+    for (src, def) in [
+        (
+            "int stat(int x) { return x; }\nstruct stat { int v; };\nint g() { return stat(1); }\n",
+            1,
+        ),
+        (
+            "struct stat { int v; };\nint stat(int x) { return x; }\nint g() { return stat(1); }\n",
+            2,
+        ),
+    ] {
+        assert_eq!(bindings("cpp", src), [bind("stat", 3, def)], "{src}");
+    }
+    assert_binds(
+        "cpp",
+        "class Foo { public: Foo(int); Foo(); };\nFoo::Foo(int) {}\nFoo::Foo() = default;\n\
+         int n = sizeof(Foo) + alignof(Foo);\n",
+        &[("Foo", 2, 1), ("Foo", 3, 1), ("Foo", 4, 1)],
+        &[],
+    );
+}
+
+// A C bare name or call reads only the values, so it never reaches a struct tag.
+#[test]
+fn a_c_call_never_reaches_a_struct_tag() {
+    assert_eq!(
+        bindings(
+            "c",
+            "struct cb { int v; };\nint g(void) { return cb(1); }\n"
+        ),
+        []
+    );
+}
+
 // Every function form is a scope: a local function it declares binds the calls inside it,
 // and a file-level function of the same name binds the calls outside.
 #[test]
