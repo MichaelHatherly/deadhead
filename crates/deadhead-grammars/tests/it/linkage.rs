@@ -10,23 +10,31 @@ use std::path::PathBuf;
 
 use Visibility::{File, Private, Public, Unknown};
 use deadhead_core::{
-    CorpusPaths, DefKind, FileDigest, Namespace, Visibility, corpus_symbols, corpus_visibility,
-    resolve_linkage, unbound_references,
+    CorpusPaths, DefKind, FileCandidates, FileDigest, Namespace, Visibility, corpus_symbols,
+    corpus_visibility, resolve_linkage, unbound_references,
 };
 use digests::{digest, digest_in};
 
+/// The names `candidates` lists.
+fn names_of(candidates: &FileCandidates) -> BTreeSet<String> {
+    match candidates {
+        FileCandidates::Flat(names) => names.keys().cloned().collect(),
+        FileCandidates::Scoped(scoped) => scoped.names.keys().cloned().collect(),
+    }
+}
+
 /// The names `files[at]` sees across the file boundary.
 fn visible_names(files: &[FileDigest], at: usize) -> BTreeSet<String> {
-    let visible = corpus_visibility(files, &corpus_symbols(files), &[]);
-    visible[at].keys().cloned().collect()
+    names_of(&corpus_visibility(files, &corpus_symbols(files), &[])[at])
 }
 
 /// The files holding each definition of `name` that file `at` sees.
 fn homes(files: &[FileDigest], at: usize, name: &str) -> Vec<usize> {
     let table = corpus_symbols(files);
-    corpus_visibility(files, &table, &[])[at][name]
-        .iter()
-        .map(|&di| table.defs[di].file)
+    corpus_visibility(files, &table, &[])[at]
+        .anywhere(name)
+        .into_iter()
+        .map(|di| table.defs[di].file)
         .collect()
 }
 
@@ -810,10 +818,7 @@ fn a_c_angle_include_reaches_a_header_at_a_scan_root() {
     let visible = |roots: &[&str]| {
         let roots: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
         let table = corpus_symbols(&files);
-        corpus_visibility(&files, &table, &roots)[1]
-            .keys()
-            .cloned()
-            .collect::<BTreeSet<_>>()
+        names_of(&corpus_visibility(&files, &table, &roots)[1])
     };
     assert!(visible(&["p1", "p2"]).contains("cfg"));
     assert!(visible(&["p1"]).contains("cfg"));
@@ -1506,6 +1511,453 @@ fn an_elixir_nested_module_is_named_by_its_enclosing_modules() {
         ],
     );
     assert_sees(&files, 1, &["A.C.f"], &["C.f"]);
+}
+
+/// The cross-file references of `files[at]` that reach a definition, as (line, name).
+fn resolved_at(files: &[FileDigest], at: usize) -> Vec<(usize, String)> {
+    let table = corpus_symbols(files);
+    let file = &files[at];
+    resolve_linkage(files, &table, &[])
+        .references
+        .into_iter()
+        .filter(|r| r.file == at)
+        .map(|r| {
+            let start = file.view().flat.byte_range(r.reference.id).start;
+            let line = file.source()[..start].matches('\n').count() + 1;
+            (line, r.reference.name)
+        })
+        .collect()
+}
+
+const ELIXIR_NESTED: &str = "defmodule A.B do\n  def f(x), do: x\n  defmodule Inner do\n    def deep(x), do: x\n  end\nend\n";
+
+// An alias or import holds in the module that declares it, so in a file defining several
+// modules it reaches neither the others' calls nor their aliases.
+#[test]
+fn an_elixir_alias_or_import_holds_only_in_its_own_module() {
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/a/b.ex", ELIXIR_NESTED),
+            (
+                "lib/c.ex",
+                "defmodule X do\n  alias A.B\n  import A.B\n  def p(x), do: B.f(x) + f(x)\nend\n\
+                 defmodule Y do\n  alias B.Inner\n  def r(x), do: B.f(x) + f(x) + Inner.deep(x)\nend\n",
+            ),
+        ],
+    );
+    assert_sees(&files, 1, &["B.f", "f"], &["Inner.deep"]);
+    assert_eq!(
+        resolved_at(&files, 1),
+        [(4, "B.f".to_owned()), (4, "f".to_owned())]
+    );
+}
+
+// A module nested in another inherits the aliases in force where it starts.
+#[test]
+fn an_elixir_nested_module_inherits_the_enclosing_alias() {
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/a/b.ex", ELIXIR_NESTED),
+            (
+                "lib/c.ex",
+                "defmodule X do\n  alias A.B\n  defmodule Z do\n    def r(x), do: B.f(x)\n  end\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(resolved_at(&files, 1), [(4, "B.f".to_owned())]);
+}
+
+// An alias holds from where it is written, so a call before it reaches nothing.
+#[test]
+fn an_elixir_alias_holds_only_after_it() {
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/a/b.ex", ELIXIR_NESTED),
+            (
+                "lib/c.ex",
+                "defmodule X do\n  def p(x), do: B.f(x)\n  alias A.B\n  def r(x), do: B.f(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(resolved_at(&files, 1), [(4, "B.f".to_owned())]);
+}
+
+// An alias inside a function holds to the end of that function.
+#[test]
+fn an_elixir_alias_in_a_function_holds_only_there() {
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/a/b.ex", ELIXIR_NESTED),
+            (
+                "lib/c.ex",
+                "defmodule X do\n  def p(x) do\n    alias A.B\n    B.f(x)\n  end\n  def r(x), do: B.f(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(resolved_at(&files, 1), [(4, "B.f".to_owned())]);
+}
+
+/// The files holding the candidates of each cross-file reference on `line` of `files[at]`.
+fn reached_from(files: &[FileDigest], at: usize, line: usize) -> Vec<Vec<usize>> {
+    let table = corpus_symbols(files);
+    let file = &files[at];
+    resolve_linkage(files, &table, &[])
+        .references
+        .into_iter()
+        .filter(|r| {
+            let start = file.view().flat.byte_range(r.reference.id).start;
+            r.file == at && file.source()[..start].matches('\n').count() + 1 == line
+        })
+        .map(|r| r.candidates.iter().map(|&di| table.defs[di].file).collect())
+        .collect()
+}
+
+/// [`resolved_at`] for `lib/c.ex` written after [`ELIXIR_NESTED`].
+fn resolved_in(source: &str) -> Vec<(usize, String)> {
+    let files = digest_in(
+        "elixir",
+        &[("lib/a/b.ex", ELIXIR_NESTED), ("lib/c.ex", source)],
+    );
+    resolved_at(&files, 1)
+}
+
+// Each part of a call starts from the aliases in force before the call, so one written in
+// the `do` part holds in none of `else`, `rescue`, `catch` or `after`.
+#[test]
+fn an_elixir_alias_in_a_do_part_stays_out_of_the_else_part() {
+    assert_eq!(
+        resolved_in(
+            "defmodule X do\n  def p(x) do\n    if x do\n      alias A.B\n      B.f(x)\n    else\n      B.f(x)\n    end\n  end\nend\n"
+        ),
+        [(5, "B.f".to_owned())]
+    );
+}
+
+#[test]
+fn an_elixir_alias_in_a_try_stays_out_of_its_rescue() {
+    assert_eq!(
+        resolved_in(
+            "defmodule X do\n  def p(x) do\n    try do\n      alias A.B\n      B.f(x)\n    rescue\n      e -> B.f(e)\n    after\n      B.f(x)\n    end\n  end\nend\n"
+        ),
+        [(5, "B.f".to_owned())]
+    );
+}
+
+#[test]
+fn an_elixir_alias_in_a_with_stays_out_of_its_else() {
+    assert_eq!(
+        resolved_in(
+            "defmodule X do\n  def p(x) do\n    with {:ok, y} <- x do\n      alias A.B\n      B.f(y)\n    else\n      _ -> B.f(x)\n    end\n  end\nend\n"
+        ),
+        [(5, "B.f".to_owned())]
+    );
+}
+
+#[test]
+fn an_elixir_alias_in_a_case_arm_holds_only_in_that_arm() {
+    assert_eq!(
+        resolved_in(
+            "defmodule X do\n  def p(x) do\n    case x do\n      1 ->\n        alias A.B\n        B.f(x)\n      _ ->\n        B.f(x)\n    end\n  end\nend\n"
+        ),
+        [(6, "B.f".to_owned())]
+    );
+}
+
+#[test]
+fn an_elixir_alias_in_a_fn_holds_only_in_that_fn() {
+    assert_eq!(
+        resolved_in(
+            "defmodule X do\n  def p(x) do\n    g = fn y ->\n      alias A.B\n      B.f(y)\n    end\n    B.f(g)\n  end\nend\n"
+        ),
+        [(5, "B.f".to_owned())]
+    );
+}
+
+#[test]
+fn an_elixir_alias_in_an_if_holds_to_the_end_of_its_do_part() {
+    assert_eq!(
+        resolved_in(
+            "defmodule X do\n  def p(x) do\n    if x do\n      alias A.B\n      B.f(x)\n    end\n    B.f(x)\n  end\nend\n"
+        ),
+        [(5, "B.f".to_owned())]
+    );
+}
+
+#[test]
+fn an_elixir_alias_with_as_or_braces_in_a_function_holds_only_there() {
+    let other = "defmodule A.E do\n  def h(x), do: x\nend\n";
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/a/b.ex", ELIXIR_NESTED),
+            ("lib/a/e.ex", other),
+            (
+                "lib/c.ex",
+                "defmodule X do\n  def p(x) do\n    alias A.B, as: Q\n    alias A.{B, E}\n    Q.f(x) + B.f(x) + E.h(x)\n  end\n  def r(x), do: Q.f(x) + B.f(x) + E.h(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        resolved_at(&files, 2),
+        [
+            (5, "Q.f".to_owned()),
+            (5, "B.f".to_owned()),
+            (5, "E.h".to_owned())
+        ]
+    );
+}
+
+// A later alias of the same name hides the earlier one where both hold.
+#[test]
+fn an_elixir_alias_rebinding_a_name_hides_the_earlier_one() {
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/foo.ex", "defmodule Foo.B do\n  def f(x), do: x\nend\n"),
+            ("lib/bar.ex", "defmodule Bar.B do\n  def f(x), do: x\nend\n"),
+            (
+                "lib/c.ex",
+                "defmodule X do\n  alias Foo.B\n  def p(x) do\n    alias Bar.B\n    B.f(x)\n  end\n  def q(x), do: B.f(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(reached_from(&files, 2, 5), [vec![1]]);
+    assert_eq!(reached_from(&files, 2, 7), [vec![0]]);
+}
+
+// `require A.B, as: Q` binds `Q` as an alias would.
+#[test]
+fn an_elixir_require_with_as_binds_an_alias() {
+    assert_eq!(
+        resolved_in("defmodule X do\n  require A.B, as: Q\n  def p(x), do: Q.f(x)\nend\n"),
+        [(3, "Q.f".to_owned())]
+    );
+}
+
+// A module defined inside `M` as `A.C` binds `A` to `M.A` from where it starts, for calls
+// and for a later alias alike.
+#[test]
+fn an_elixir_nested_module_binds_its_first_name_in_the_enclosing_module() {
+    let files = digest_in(
+        "elixir",
+        &[
+            (
+                "lib/m/a/b.ex",
+                "defmodule M.A.B do\n  def f(x), do: x\nend\n",
+            ),
+            ("lib/a/b.ex", "defmodule A.B do\n  def f(x), do: x\nend\n"),
+            (
+                "lib/m.ex",
+                "defmodule M do\n  def p(x), do: A.B.f(x)\n  defmodule A.C do\n    def g(x), do: A.B.f(x)\n  end\n  alias A.B\n  def r(x), do: A.B.f(x) + B.f(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(reached_from(&files, 2, 2), [vec![1]]);
+    assert_eq!(reached_from(&files, 2, 4), [vec![0]]);
+    assert_eq!(reached_from(&files, 2, 7), [vec![0], vec![0]]);
+}
+
+// `only:` keeps the listed functions of an import and `except:` drops them.
+#[test]
+fn an_elixir_import_reads_its_only_and_except_lists() {
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/a/b.ex", ELIXIR_MODULE),
+            (
+                "lib/c.ex",
+                "defmodule X do\n  import A.B, only: [f: 1]\n  def p(x), do: f(x) + m(x)\nend\n\
+                 defmodule Y do\n  import A.B, except: [f: 1]\n  def p(x), do: f(x) + m(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        resolved_at(&files, 1),
+        [(3, "f".to_owned()), (7, "m".to_owned())]
+    );
+}
+
+// `only: []` lists no function, so the import brings in none.
+#[test]
+fn an_elixir_import_with_an_empty_only_list_brings_in_nothing() {
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/a/b.ex", ELIXIR_MODULE),
+            (
+                "lib/c.ex",
+                "defmodule X do\n  import A.B, only: []\n  def p(x), do: f(x) + m(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(resolved_at(&files, 1), []);
+}
+
+// `__MODULE__` in an alias or import names the module holding it.
+#[test]
+fn an_elixir_directive_reads_module_as_the_enclosing_module() {
+    let files = digest_in(
+        "elixir",
+        &[
+            (
+                "lib/x/inner.ex",
+                "defmodule X.Inner do\n  def deep(x), do: x\nend\n",
+            ),
+            (
+                "lib/y/inner.ex",
+                "defmodule Y.Inner do\n  def low(x), do: x\nend\n",
+            ),
+            (
+                "lib/x.ex",
+                "defmodule X do\n  alias __MODULE__.Inner\n  def p(x), do: Inner.deep(x)\nend\n\
+                 defmodule Y do\n  import __MODULE__.Inner\n  def q(x), do: low(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        resolved_at(&files, 2),
+        [(3, "Inner.deep".to_owned()), (7, "low".to_owned())]
+    );
+}
+
+// An alias replaces a name's first component wherever it holds, so an alias to a module
+// outside the corpus hides an earlier alias of that name and the module the name spells.
+#[test]
+fn an_elixir_alias_to_an_outside_module_still_hides_the_name() {
+    let files = digest_in(
+        "elixir",
+        &[
+            (
+                "lib/foo_b.ex",
+                "defmodule Foo.B do\n  def f(x), do: x\nend\n",
+            ),
+            ("lib/a_b.ex", "defmodule A.B do\n  def g(x), do: x\nend\n"),
+            (
+                "lib/x.ex",
+                "defmodule X do\n  alias Foo.B\n  def p(x) do\n    alias Ext.B\n    B.f(x)\n  end\nend\n\
+                 defmodule Y do\n  alias Ext.A\n  def q(x), do: A.B.g(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(resolved_at(&files, 2), []);
+}
+
+// The alias a nested `defmodule A.C` binds hides `A.B` even where `M.A.B` defines nothing.
+#[test]
+fn an_elixir_nested_module_alias_hides_the_full_name() {
+    let files = digest_in(
+        "elixir",
+        &[
+            ("lib/a_b.ex", "defmodule A.B do\n  def g(x), do: x\nend\n"),
+            (
+                "lib/m.ex",
+                "defmodule M do\n  defmodule A.C do\n    def z(y), do: y\n  end\n  def r(x), do: A.B.g(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(resolved_at(&files, 1), []);
+}
+
+// The alias a `defmodule` in a `do` part binds stays out of the `else` part.
+#[test]
+fn an_elixir_nested_module_alias_stays_out_of_the_else_part() {
+    let files = digest_in(
+        "elixir",
+        &[
+            (
+                "lib/m_a_b.ex",
+                "defmodule M.A.B do\n  def k(x), do: x\nend\n",
+            ),
+            (
+                "lib/m.ex",
+                "defmodule M do\n  def p(x) do\n    if x do\n      defmodule A.C do\n        def z(y), do: y\n      end\n    else\n      A.B.k(x)\n    end\n  end\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(resolved_at(&files, 1), []);
+}
+
+// `except:` drops only the arity it lists, so `two/2` stays imported past `except: [two: 1]`.
+#[test]
+fn an_elixir_import_except_drops_only_the_listed_arity() {
+    let files = digest_in(
+        "elixir",
+        &[
+            (
+                "lib/m_q.ex",
+                "defmodule M.Q do\n  def two(x, y), do: x + y\n  def two(x), do: x\n  def spawn(f), do: f\n  def spawn(m, f, a), do: {m, f, a}\nend\n",
+            ),
+            (
+                "lib/n.ex",
+                "defmodule N do\n  import M.Q, except: [two: 1, spawn: 3]\n  def r(x), do: two(x, x) + spawn(fn -> x end)\nend\n",
+            ),
+        ],
+    );
+    let table = corpus_symbols(&files);
+    let lines: Vec<usize> = resolve_linkage(&files, &table, &[])
+        .references
+        .iter()
+        .filter(|r| r.file == 1)
+        .flat_map(|r| r.candidates.iter().map(|&di| table.defs[di].line))
+        .collect();
+    assert_eq!(lines, [2, 4]);
+}
+
+// `alias __MODULE__.Inner, as: I` binds `I` to the module's own `Inner`.
+#[test]
+fn an_elixir_alias_of_a_module_path_takes_an_as_name() {
+    let files = digest_in(
+        "elixir",
+        &[
+            (
+                "lib/m_inner.ex",
+                "defmodule M.Inner do\n  def f(x), do: x\nend\n",
+            ),
+            (
+                "lib/m.ex",
+                "defmodule M do\n  alias __MODULE__.Inner, as: I\n  def p(x), do: I.f(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(resolved_at(&files, 1), [(3, "I.f".to_owned())]);
+}
+
+// A call through `__MODULE__` names the module holding it, not a module named in full.
+#[test]
+fn an_elixir_call_through_module_reaches_the_enclosing_modules_child() {
+    let files = digest_in(
+        "elixir",
+        &[
+            (
+                "lib/m_inner.ex",
+                "defmodule M.Inner do\n  def f(x), do: x\nend\n",
+            ),
+            (
+                "lib/inner.ex",
+                "defmodule Inner do\n  def f(x), do: x\nend\n",
+            ),
+            (
+                "lib/m.ex",
+                "defmodule M do\n  def p(x), do: __MODULE__.Inner.f(x)\nend\n",
+            ),
+        ],
+    );
+    assert_eq!(reached_from(&files, 2, 2), [vec![0]]);
+}
+
+// An import quoted for `use` belongs to the module using it, not the file defining it.
+#[test]
+fn an_elixir_import_inside_a_quote_holds_not_in_its_own_file() {
+    assert_eq!(
+        resolved_in(
+            "defmodule X do\n  defmacro __using__(_) do\n    quote do\n      import A.B\n    end\n  end\n  def p(x), do: f(x)\nend\n"
+        ),
+        []
+    );
 }
 
 #[test]

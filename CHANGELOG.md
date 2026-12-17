@@ -24,6 +24,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An Elixir `alias` or `import` holds from where it is written to the end of the module,
+  function, block or clause holding it, as Elixir scopes it. In a file defining several
+  modules, one module's alias no longer reaches another's calls or expands another's
+  `alias B.Inner`. A call written before an alias no longer resolves through it, and one in
+  an `else` or `rescue` part no longer resolves through an alias in the `do` part. Where an
+  alias of a name's first component holds, the name means only what the latest such alias
+  binds, so `A.B.f()` under `alias Ext.A` no longer reaches a corpus module `A.B`.
+- Elixir's `import A.{B, C}` and `import __MODULE__.B` now bring their modules' functions
+  in, and `require A.B, as: Q` binds `Q`. `__MODULE__` names the module holding it in an
+  alias, an import or a call such as `__MODULE__.Inner.f()`. A module nested in `M` as
+  `defmodule A.C` binds `A` to `M.A`. An import's `only:` list limits what it brings in, none
+  for `only: []`, and its `except:` list drops each name only at the arity it gives.
 - A C macro without a semicolon before a function, glibc's `weak_alias (a, b)` or
   `attribute_hidden`, no longer defines a function of its own name. tree-sitter recovers it as
   the function's head, and every macro body naming it reached that definition. A function

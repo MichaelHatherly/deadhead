@@ -154,10 +154,14 @@ reports it.
 An Elixir module is named by its `defmodule`, wherever its file sits, and a module nested
 in another is named by both, `A.C` for `C` inside `A`. Any file reaches a module's public
 functions by its full name, `A.B.f()`. `alias A.B` binds `B`, so the file reaches them as
-`B.f()`, and `alias A.B, as: Q` binds `Q` instead. `alias A.{B, C}` binds each of `B` and
-`C`. An alias reaches the modules nested under the one it names, `B.Inner.f()`, and a later
-alias or import may start from it, `alias B.Inner`. `import A.B` brings them in bare, `f()`,
-and its `only:` and `except:` lists are not read. A function defined by `defp`, `defmacrop` or `defguardp` is private to its module, so
+`B.f()`, and `alias A.B, as: Q` or `require A.B, as: Q` binds `Q` instead. `alias A.{B, C}`
+binds each of `B` and `C`. An alias reaches the modules nested under the one it names,
+`B.Inner.f()`, and a later alias or import may start from it, `alias B.Inner`, or from
+`__MODULE__`, the module holding it. A module nested in `M` as `defmodule A.C` binds `A` to
+`M.A` from where it starts. `import A.B` brings them in bare, `f()`, and `import A.{B, C}`
+or `import __MODULE__.B` works the same way. An import brings in those its `only:` list
+names if it has one, none for `only: []`, less each name and arity its `except:` list
+names. A function defined by `defp`, `defmacrop` or `defguardp` is private to its module, so
 `unreferenced` reports an unused one. Each clause of a function is a unit, and a call
 reaches every clause of its name.
 
@@ -301,11 +305,16 @@ path such as `m.S.init()` resolves nothing across files. A struct's methods are 
 leaves them alone, as it leaves a Rust `impl`'s.
 
 Elixir resolves a call to a module's public function by the module's full name, an alias or
-an import. A module named through `__MODULE__`, a nested module's short name used from
-another file, and the functions a `use` injects resolve nothing. A qualified call, `B.f()`,
-also reaches a same-named function in its own file, as a Lua `m.f()` does. An `alias` or
-`import` holds for the whole file, so in a file defining several modules, one module's alias
-reaches the others, though Elixir scopes it to its own module.
+an import. A call through `__MODULE__`, `__MODULE__.Inner.f()`, names the module holding
+it. A nested module's short name used from another file and the functions a `use` injects
+resolve nothing, and an import quoted in `__using__` holds only inside its quote. A qualified call,
+`B.f()`, also reaches a same-named function in its own file, as a Lua `m.f()` does. An alias
+or import holds from where it is written to the end of the module, function, block or clause
+holding it. In a call's `do` part it stops at the call's `else`, `rescue`, `catch` or `after`
+part, and a module nested inside takes the aliases in force where it starts. Where an alias
+of a name's first component holds, the name means only what the latest such alias binds,
+even a module outside the corpus, so neither an earlier alias nor the module the name
+spells in full answers it.
 
 ## Test files
 

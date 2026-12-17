@@ -4,6 +4,7 @@ mod analyze;
 mod back_edge;
 mod baseline;
 mod bindings;
+mod candidates;
 mod clones;
 mod cohesion;
 mod community;
@@ -18,6 +19,7 @@ mod digest;
 mod digest_cache;
 mod distant_definition;
 mod divisible_package;
+mod elixir_directives;
 mod file_graph;
 mod file_query;
 mod first_seen;
@@ -74,6 +76,7 @@ pub use bindings::{
     DefKind, Definition, HOISTED_KINDS, Namespace, Reference, ScopeCaptures, ScopeEntry,
     ScopesQuery,
 };
+pub use candidates::{Binding, FileCandidates, ScopedVisible, Seen};
 pub use clones::{
     BandedScan, BandedSide, CloneUnit, DEFAULT_MIN_SIZE, DEFAULT_RADIUS_FACTOR, DEFAULT_THRESHOLD,
     ExactClones, Histogram, LCS_CAP, ModulePlacement, NearClones, NearSettings, PairCache,

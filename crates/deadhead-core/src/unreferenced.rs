@@ -176,9 +176,7 @@ impl<'t> NameClasses<'t> {
         // also holds the same-name definitions its file sees across the boundary.
         for (file, names) in &mut classes {
             for (name, class) in names {
-                if let Some(seen) = linkage_of.visible[*file].get(*name) {
-                    class.extend(seen);
-                }
+                class.extend(linkage_of.visible[*file].anywhere(name));
             }
         }
         Self {
