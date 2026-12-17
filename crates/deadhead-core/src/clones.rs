@@ -80,8 +80,9 @@ impl SubtreeHashes {
                 .copied()
                 .unwrap_or_else(|| name_hash(tree.kind_name(node)));
             let mut s = 1u32;
+            let cut = index.cut_below(tree, node);
             for c in tree.named_children(node) {
-                if outside_clone(index, c) {
+                if outside_clone(index, c) || cut.is_some_and(|cut| c >= cut) {
                     continue;
                 }
                 h = fold(h, hash[c.index()]);
@@ -106,7 +107,8 @@ impl SubtreeHashes {
 
 /// Whether a clone leaves `node` and its subtree out of its hash, size and sequence: a
 /// nested callable, its own unit; a string's literal text, so the literal's value drops
-/// out; or a comment, which is no code.
+/// out; or a comment, which is no code. A node's children past the [`Unit::cut`] below it
+/// are left out too.
 fn outside_clone(index: &QueryIndex, node: NodeId) -> bool {
     index.is_function(node)
         || index[ConceptName::LiteralText].contains(node)
@@ -164,10 +166,11 @@ pub fn subtree_nodes(view: &FileView<'_>, roots: &[NodeId]) -> Vec<NodeId> {
         while let Some(n) = stack.pop() {
             out.push(n);
             let first = stack.len();
+            let cut = view.index.cut_below(view.flat, n);
             stack.extend(
                 view.flat
                     .named_children(n)
-                    .filter(|&c| !outside_clone(view.index, c)),
+                    .filter(|&c| !outside_clone(view.index, c) && cut.is_none_or(|cut| c < cut)),
             );
             stack[first..].reverse();
         }

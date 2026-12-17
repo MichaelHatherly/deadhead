@@ -130,11 +130,12 @@ impl FileQuery {
                 Part::Imports => linkage.add(captures, &self.import_roles, flat, source),
             }
         }
+        let scopes = self
+            .has_scopes
+            .then(|| ScopeCaptures::gathered(scopes, &concepts.recoveries(flat), flat, source));
         FileCaptures {
             concepts,
-            scopes: self
-                .has_scopes
-                .then(|| ScopeCaptures::gathered(scopes, flat, source)),
+            scopes,
             linkage: if self.has_imports {
                 linkage.finish(flat, source)
             } else {

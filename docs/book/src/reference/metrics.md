@@ -366,9 +366,13 @@ qualifier, C's `xxh_u64 *XXH_RESTRICT acc`, parses with the macro as the paramet
 and the real name in an `ERROR` node, so every name the list yields is suspect. A macro
 after the name, `T const& lhs ATTR`, does the same with the `ERROR` node inside the
 parameter. An `ERROR` node inside a nested parameter list, such as a function pointer's or
-a default lambda's, leaves the outer list judged. The report lists each such list after the
-findings, in the text output's closing notes and in the JSON's `unjudged_parameters`, so the
-count stays visible.
+a default lambda's, leaves the outer list judged. Nor is the list of a C or C++ function
+the parser ran past its end judged: when `#if` branches leave its braces unbalanced, the
+function ends before the first function nested in it, but its real body may run on past
+that point, as when two branches open `wmain` and `main` over one shared body. Only a list
+declaring a name counts there. The report lists each such list after the findings, in the
+text output's closing notes and in the JSON's `unjudged_parameters`, so the count stays
+visible.
 
 deadhead runs this rule from Lua it bundles: [`crates/deadhead-lua/lua/flags/unused_parameter.lua`](https://github.com/MichaelHatherly/deadhead/blob/main/crates/deadhead-lua/lua/flags/unused_parameter.lua).
 

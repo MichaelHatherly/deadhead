@@ -166,6 +166,9 @@ concept_names! {
     Binder => "binder",
     // A write to a variable or place, including a compound or increment form.
     Assignment => "assignment",
+    // A callable the parse nested in a body where the language defines none: error recovery
+    // ran the callable holding it past its own end, which falls just before it.
+    Recovered => "recovered",
 }
 
 const FUNCTION_CAPTURE: &str = "function";
@@ -288,6 +291,15 @@ pub(crate) fn unsupported_concept_predicate(
         .map(|p| p.operator.to_string())
 }
 
+/// A callable error recovery ran past its own end: it starts at `start`, holds a
+/// `@recovered` definition from `cut`, and its own code ends at `end`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Recovery {
+    pub(crate) start: usize,
+    pub(crate) cut: usize,
+    pub(crate) end: usize,
+}
+
 /// What a concept query's matches tagged, gathered match by match: per [`ConceptName`] the
 /// nodes it tagged, and the `@function` nodes, each in match order.
 #[derive(Clone, Debug)]
@@ -306,6 +318,26 @@ impl Default for ConceptTags {
 }
 
 impl ConceptTags {
+    /// The byte extents of the callables a `@recovered` definition cuts short.
+    pub(crate) fn recoveries(&self, flat: &FlatTree) -> Vec<Recovery> {
+        let mut recovered = self.tagged[ConceptName::Recovered as usize].clone();
+        if recovered.is_empty() {
+            return Vec::new();
+        }
+        recovered.sort_unstable();
+        self.functions
+            .iter()
+            .filter_map(|&f| {
+                let cut = recovery_cut(flat, &recovered, f)?;
+                Some(Recovery {
+                    start: flat.byte_range(f).start,
+                    cut: flat.byte_range(cut).start,
+                    end: flat.byte_range(last_before(cut)).end,
+                })
+            })
+            .collect()
+    }
+
     /// Files each of a match's `captures` under the concept `slots` gives its capture index.
     pub(crate) fn add(&mut self, captures: &[QueryCapture<'_>], slots: &[Slot], flat: &FlatTree) {
         for cap in captures {
@@ -322,11 +354,14 @@ impl ConceptTags {
 /// One measured unit: a run of sibling nodes and its 1-based first and last source line. A
 /// callable definition is a run of one node; a run of several is top-level code, where no
 /// single node spans the region. Never empty, and its nodes share a parent in source order.
+/// A callable error recovery ran past its own end holds its `cut`, the `@recovered`
+/// definition its own code ends before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unit {
     nodes: Vec<NodeId>,
     firstline: usize,
     lastline: usize,
+    cut: Option<NodeId>,
 }
 
 impl Unit {
@@ -347,6 +382,25 @@ impl Unit {
         self.lastline
     }
 
+    /// The `@recovered` definition a callable's own code ends before, if error recovery ran
+    /// it past its end.
+    pub fn cut(&self) -> Option<NodeId> {
+        self.cut
+    }
+
+    /// The unit of the callable `f`, ending before the first of the pre-order sorted
+    /// `recovered` definitions inside it.
+    fn callable(f: NodeId, tree: &FlatTree, recovered: &[NodeId]) -> Self {
+        let mut unit = Self::spanning(vec![f], tree);
+        unit.cut = recovery_cut(tree, recovered, f);
+        if let Some(cut) = unit.cut {
+            // A preprocessor line's node ends with its newline, at the start of the next line.
+            let end = tree.end_point(last_before(cut));
+            unit.lastline = end.row + usize::from(end.column > 0);
+        }
+        unit
+    }
+
     fn spanning(nodes: Vec<NodeId>, tree: &FlatTree) -> Self {
         let first = *nodes.first().expect("a unit has a node");
         let last = *nodes.last().expect("a unit has a node");
@@ -354,6 +408,7 @@ impl Unit {
             firstline: tree.start_point(first).row + 1,
             lastline: tree.end_point(last).row + 1,
             nodes,
+            cut: None,
         }
     }
 }
@@ -363,6 +418,8 @@ impl Unit {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryIndex {
     units: Vec<Unit>,
+    /// Each callable with a [`Unit::cut`] paired with the cut, sorted by callable.
+    cuts: Vec<(NodeId, NodeId)>,
     function_ids: FixedBitSet,
     concepts: Vec<Concept>,
     /// The `@def_name` capture each node holds as a direct child, earliest first, so a
@@ -413,7 +470,7 @@ impl QueryIndex {
         while let Some(m) = matches.next() {
             tags.add(m.captures(), &query.slots, file.flat);
         }
-        let scopes = scopes.map(|q| ScopeCaptures::collect(file, q));
+        let scopes = scopes.map(|q| ScopeCaptures::collect(file, q, &tags.recoveries(file.flat)));
         Self::from_captures(file, tags, scopes, bindings)
     }
 
@@ -433,21 +490,28 @@ impl QueryIndex {
             tagged,
             mut functions,
         } = tags;
-        let concepts = tagged
+        let concepts: Vec<Concept> = tagged
             .into_iter()
             .map(|nodes| Concept::from_nodes(nodes, n))
             .collect();
+        let recovered = concepts[ConceptName::Recovered as usize].nodes();
         functions.sort_unstable();
         functions.dedup();
         let mut function_ids = FixedBitSet::with_capacity(n);
         for f in &functions {
             function_ids.insert(f.index());
         }
+        let units: Vec<Unit> = functions
+            .into_iter()
+            .map(|f| Unit::callable(f, flat, recovered))
+            .collect();
+        let cuts = units
+            .iter()
+            .filter_map(|u| Some((u.node(), u.cut?)))
+            .collect();
         let mut index = Self {
-            units: functions
-                .into_iter()
-                .map(|f| Unit::spanning(vec![f], flat))
-                .collect(),
+            units,
+            cuts,
             function_ids,
             concepts,
             def_name_parents: HashMap::new(),
@@ -513,6 +577,16 @@ impl QueryIndex {
     /// Whether `n` is a callable definition, the boundary unit-scoped metrics stop at.
     pub fn is_function(&self, n: NodeId) -> bool {
         self.function_ids.contains(n.index())
+    }
+
+    /// The [`Unit::cut`] in `n`'s subtree when `n` is the callable it cuts or an ancestor of
+    /// the cut inside that callable, where `n`'s own code ends.
+    pub(crate) fn cut_below(&self, flat: &FlatTree, n: NodeId) -> Option<NodeId> {
+        let from = self.cuts.partition_point(|&(f, _)| f <= n);
+        self.cuts[..from]
+            .iter()
+            .map(|&(_, c)| c)
+            .find(|&c| n < c && c.get() < flat.subtree_end(n))
     }
 
     /// The earliest `@def_name` capture among `n`'s children.
@@ -594,6 +668,19 @@ impl QueryIndex {
             }
         }
     }
+}
+
+/// The first of the pre-order sorted `recovered` definitions inside `node`'s subtree, where
+/// the code of a callable `node` ends.
+fn recovery_cut(flat: &FlatTree, recovered: &[NodeId], node: NodeId) -> Option<NodeId> {
+    let first = *recovered.get(recovered.partition_point(|&r| r <= node))?;
+    (first.get() < flat.subtree_end(node)).then_some(first)
+}
+
+/// The last node before `cut` in pre-order, which ends where the code before `cut` does: a
+/// node ends with its last child.
+pub(crate) fn last_before(cut: NodeId) -> NodeId {
+    NodeId::new(cut.get() - 1)
 }
 
 fn lookup(pairs: &[(NodeId, NodeId)], n: NodeId) -> Option<NodeId> {

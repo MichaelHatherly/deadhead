@@ -15,17 +15,9 @@
 local flags = require("deadhead.flags")
 local deliberately_unused, own_parameter = flags.deliberately_unused, flags.own_parameter
 local callables, innermost, function_body = flags.callables, flags.innermost, flags.function_body
+local enclosing_function = flags.enclosing_function
 
 local M = { layout = 3 }
-
--- The nearest function around node n, or nil at the top level.
-local function enclosing_function(t, n)
-  local p = t:parent(n)
-  while p ~= nil and not t:is_function(p) do
-    p = t:parent(p)
-  end
-  return p
-end
 
 -- The parameter name ids of each callable node, as a set per node.
 local function parameters(t)
@@ -62,10 +54,12 @@ local function outer_names(t)
 end
 
 -- Whether scope owner lies inside callable fn deeper than its body: neither fn's own scope
--- nor its body block, nor a scope around fn when fn has none.
+-- nor its body block, nor a scope around fn when fn has none. Spans stop where fn's does.
 local function below_body(t, fn, owner)
   local from, to = t:scope_range(owner)
-  local fn_from, fn_to = t:range(fn)
+  local units = callables(t)
+  local k = units.at[fn]
+  local fn_from, fn_to = units.from[k], units.to[k]
   if from < fn_from or to > fn_to or (from == fn_from and to == fn_to) then
     return false
   end
@@ -74,7 +68,7 @@ local function below_body(t, fn, owner)
     return true
   end
   local body_from, body_to = t:range(body)
-  return from ~= body_from or to ~= body_to
+  return from ~= body_from or to ~= math.min(body_to, fn_to)
 end
 
 -- Whether local d, named id and held by scope owner, hides a parameter of a callable around

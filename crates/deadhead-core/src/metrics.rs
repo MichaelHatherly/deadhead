@@ -246,13 +246,18 @@ pub(crate) const UNUSED_PARAMETER: &str = "unused_parameter";
 /// `unused_parameter` leaves unjudged: a macro standing in for a qualifier, C's
 /// `int *RESTRICT p`, parses as the parameter's name and pushes the real one into an
 /// `ERROR` node. A macro after the name, `int x ATTR`, leaves that node inside the parameter.
-/// An `ERROR` node inside a nested parameter list or callable belongs to that one.
+/// An `ERROR` node inside a nested parameter list or callable belongs to that one. A list
+/// declaring a name in a callable with a [`Unit::cut`] is unjudged too: preprocessor
+/// branches split its source, so its body may run on past the cut.
 pub(crate) fn unjudged_parameter_list(view: &FileView<'_>, unit: &Unit) -> bool {
+    let names = view.index[ConceptName::ParameterName].nodes();
     view.function_body(unit.node()).is_some()
         && signature_list(view, unit).is_some_and(|list| {
-            view.flat
-                .descendants(list)
-                .any(|c| view.flat.kind_name(c) == "ERROR" && !nested_in(view, c, list))
+            (unit.cut().is_some() && !within(view, list, names).is_empty())
+                || view
+                    .flat
+                    .descendants(list)
+                    .any(|c| view.flat.kind_name(c) == "ERROR" && !nested_in(view, c, list))
         })
 }
 

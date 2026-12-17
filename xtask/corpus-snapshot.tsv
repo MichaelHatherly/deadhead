@@ -34,12 +34,12 @@ Catch2	boolean_complexity	14
 Catch2	broad_catch	4
 Catch2	cognitive_complexity	254
 Catch2	cyclomatic	245
-Catch2	distant_definition	7
+Catch2	distant_definition	8
 Catch2	duplicate	644
 Catch2	empty_body	133
 Catch2	empty_catch	3
 Catch2	fan_out	254
-Catch2	function_length	231
+Catch2	function_length	230
 Catch2	identical_operands	44
 Catch2	local_count	281
 Catch2	low_cohesion	92
@@ -273,7 +273,7 @@ libuv	boolean_complexity	220
 libuv	cognitive_complexity	186
 libuv	cyclomatic	195
 libuv	dependency_cycle	1
-libuv	distant_definition	94
+libuv	distant_definition	87
 libuv	duplicate	219
 libuv	empty_body	30
 libuv	fan_out	350
@@ -281,7 +281,7 @@ libuv	function_length	396
 libuv	hub	10
 libuv	incoherent_package	2
 libuv	local_count	1
-libuv	low_cohesion	49
+libuv	low_cohesion	51
 libuv	misplaced	12
 libuv	near_duplicate	91
 libuv	nesting_depth	561
@@ -296,7 +296,7 @@ libuv	stub_marker	133
 libuv	trivial_wrapper	263
 libuv	unnatural	141
 libuv	unreachable_after_jump	1
-libuv	unreferenced	52
+libuv	unreferenced	41
 libuv	unused_local	2
 libuv	unused_parameter	1234
 monolog	commit	6d4cf3a1199b8fa9e38fdb540569579354242fc7

@@ -249,10 +249,10 @@ The concepts are:
 | Group | Concepts |
 | --- | --- |
 | control flow | `decision`, `continuation`, `arm`, `multiway`, `nesting`, `short_circuit`, `conditional`, `loop`, `switch`, `ternary`, `case`, `terminal`, `jump_target`, `label`, `goto`, `conditional_block`, `conditional_attribute`, `return`, `branch` |
-| exceptions | `try`, `catch`, `broad_catch`, `finally` |
-| callables | `short_function`, `parameter`, `parameter_name`, `keyword_boundary`, `parameter_marker`, `receiver`, `body`, `statements`, `trivial_body`, `def_name`, `init`, `requires_body`, `stub_body`, `outer_name`, `forwards_parameters` |
+| exceptions | `try`, `catch`, `broad_catch`, `finally`, `catch_name` |
+| callables | `short_function`, `parameter`, `parameter_name`, `bare_parameter`, `keyword_boundary`, `parameter_marker`, `receiver`, `body`, `statements`, `trivial_body`, `def_name`, `name_attribute`, `init`, `requires_body`, `stub_body`, `outer_name`, `forwards_parameters` |
 | expressions | `call`, `callee`, `binary_expr`, `operator`, `name`, `literal_text`, `assignment` |
-| file layout | `comment`, `toplevel`, `declaration`, `binder` |
+| file layout | `comment`, `toplevel`, `declaration`, `binder`, `recovered` |
 
 ### Units and bindings
 
@@ -265,6 +265,7 @@ units in file order.
 | `t:unit_node(i)` | the unit's first node, the callable itself for a definition |
 | `t:unit_len(i)` | how many sibling nodes the unit's run holds, 1 for a callable |
 | `t:unit_nodes(i)` | an iterator over the unit's run of sibling nodes |
+| `t:unit_range(i)` | the unit's start and end byte; for a callable the parse ran past its end, such as a C function with unbalanced `#if` braces, the end of its own code |
 | `t:binding(n)` | the node of the in-file definition reference `n` binds to, or `nil` |
 
 ### Scopes, definitions and references

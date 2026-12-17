@@ -30,6 +30,7 @@ mod pattern_tests;
 mod patterns;
 mod placement;
 mod query_index;
+mod recovered;
 mod reference_cache;
 mod registry;
 mod reimplementation;
