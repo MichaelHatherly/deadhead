@@ -8,9 +8,9 @@
 //! where a declared target points, not what a call dispatches to.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tree_sitter::QueryCapture;
@@ -1110,6 +1110,9 @@ pub enum LinkageFlag {
     /// several files names rival programs or builds, and a reference reaches those one build
     /// of its file links. C++ overloads and namespaces let same-named functions coexist.
     OneDefinitionPerName,
+    /// An angle-bracket include searches only the include paths a build passes, which the
+    /// corpus's own includes imply.
+    IncludePaths,
 }
 
 impl std::fmt::Debug for Linkage {
@@ -1171,7 +1174,7 @@ pub static LINKAGES: [(&str, Linkage); 16] = {
             "c",
             Linkage {
                 external_linkage: Some(links_function),
-                flags: &[LinkageFlag::OneDefinitionPerName],
+                flags: &[LinkageFlag::IncludePaths, LinkageFlag::OneDefinitionPerName],
                 ..link(
                     Splice,
                     include_resolve,
@@ -1185,6 +1188,7 @@ pub static LINKAGES: [(&str, Linkage); 16] = {
             "cpp",
             Linkage {
                 external_linkage: Some(links_function),
+                flags: &[LinkageFlag::IncludePaths],
                 ..link(
                     Splice,
                     include_resolve,
@@ -1437,6 +1441,7 @@ pub struct CorpusPaths {
     index: HashMap<String, usize>,
     by_basename: HashMap<String, Vec<usize>>,
     js_aliases: JsAliases,
+    include_roots: HashSet<String>,
 }
 
 impl CorpusPaths {
@@ -1459,11 +1464,87 @@ impl CorpusPaths {
     }
 
     /// The corpus `files` form, indexed as `files`, with the module aliases the
-    /// TypeScript and JavaScript project configs above them declare.
-    pub fn from_files(files: &[FileDigest]) -> Self {
+    /// TypeScript and JavaScript project configs above them declare and the include paths
+    /// the scan's `roots` and its C and C++ includes imply.
+    pub fn from_files(files: &[FileDigest], roots: &[PathBuf]) -> Self {
         let mut out = Self::new(files.iter().map(|f| f.path().to_string_lossy()));
         out.js_aliases = JsAliases::load(out.paths.iter().map(String::as_str));
+        let includes = files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| {
+                linkage(f.language()).is_some_and(|l| l.has(LinkageFlag::IncludePaths))
+            })
+            .flat_map(|(i, f)| {
+                f.linkage()
+                    .includes()
+                    .iter()
+                    .map(move |t| (i, t.path.as_str()))
+            });
+        out.add_include_roots(roots, includes);
         out
+    }
+
+    /// Records the include paths a build passes, which deadhead never sees, as the corpus
+    /// implies them. Each scan root is one, as a build's `-I.` names its project's top: a
+    /// directory named, or a named file's parent. So is `D` for every include, the `i`-th
+    /// file's `target`, whose path of two or more components resolves to the corpus file
+    /// `D/path`.
+    fn add_include_roots<'a>(
+        &mut self,
+        scan_roots: &[PathBuf],
+        includes: impl IntoIterator<Item = (usize, &'a str)>,
+    ) {
+        let mut roots: HashSet<String> = includes
+            .into_iter()
+            .filter_map(|(i, target)| self.implied_root(target, self.path(i)))
+            .collect();
+        roots.extend(scan_roots.iter().map(|r| self.scan_root_dir(r)));
+        self.include_roots = roots;
+    }
+
+    /// The directory the scan root `root` names, `/`-separated as corpus paths are: the root
+    /// itself, or its parent when it is a corpus file.
+    fn scan_root_dir(&self, root: &Path) -> String {
+        let root = normpath(&to_posix(&root.to_string_lossy()));
+        let dir = if self.index_of(&root).is_some() {
+            posix_dirname(&root)
+        } else {
+            &root
+        };
+        if dir == "." {
+            String::new()
+        } else {
+            dir.to_owned()
+        }
+    }
+
+    /// The include path `D` the build must pass for `target`, included from `from`, to reach
+    /// the one file it resolves to as `D/path`: beside the includer or by path suffix for a
+    /// quoted include, the one file ending in the path for an angle-bracket one. A
+    /// one-component path implies nothing, since any directory holding a same-named file
+    /// would do.
+    fn implied_root(&self, target: &str, from: &str) -> Option<String> {
+        let (rel, angled) = include_path(target);
+        let parts: Vec<&str> = rel.split('/').collect();
+        if parts.len() < 2 || parts.iter().any(|p| matches!(*p, "" | "." | "..")) {
+            return None;
+        }
+        let found = if angled {
+            self.suffix_match(&[rel.to_owned()])
+        } else {
+            include_resolve(target, from, self)
+        };
+        let [only] = found[..] else {
+            return None;
+        };
+        Some(include_dir(self.path(only), rel).to_owned())
+    }
+
+    /// Whether `dir`, `/`-separated with no trailing `/`, is an include path the corpus
+    /// implies.
+    fn is_include_root(&self, dir: &str) -> bool {
+        self.include_roots.contains(dir)
     }
 
     /// The `/`-separated path of the `i`-th file.
@@ -1606,18 +1687,51 @@ fn julia_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
     splice_resolve(&rel.join("/"), from, corpus)
 }
 
-/// A quoted C or C++ `#include`: beside the including file first, as a compiler searches,
-/// else the corpus file whose path ends in the target, since the include path (`-I`) the
-/// build passes is outside what deadhead reads. A build picks one header where several end in
-/// the target, so the one closest to the includer wins: the most leading directories
-/// shared, then the most trailing ones. A tie resolves to nothing, since joining two
-/// unrelated translation units costs more than one missing edge.
+/// A C or C++ `#include`. A quoted one looks beside the including file first, as a compiler
+/// searches, else takes the corpus file whose path ends in the target, since the include
+/// path (`-I`) the build passes is outside what deadhead reads. An angle-bracket one searches
+/// the include path alone, so it takes only a file `D/target` for a directory `D` the corpus
+/// implies is on it, and a system header no such file shadows names nothing. The includer's
+/// place says nothing about an angle include, and the order of the include path is unknown,
+/// so one found under two such directories names nothing either.
 fn include_resolve(target: &str, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
+    let (rel, angled) = include_path(target);
+    let candidates = corpus.suffix_match(&[rel.to_owned()]);
+    if angled {
+        let mut on_path = candidates
+            .into_iter()
+            .filter(|&i| corpus.is_include_root(include_dir(corpus.path(i), rel)));
+        return match (on_path.next(), on_path.next()) {
+            (Some(only), None) => vec![only],
+            _ => Vec::new(),
+        };
+    }
     let found = splice_resolve(target, from, corpus);
     if !found.is_empty() {
         return found;
     }
-    let candidates = corpus.suffix_match(&[strip_quotes(target, &['"']).to_owned()]);
+    closest_include(candidates, from, corpus)
+}
+
+/// The directory `D` of `path`, a corpus path ending in the include path `rel` as `D/rel`,
+/// empty for `rel` itself.
+fn include_dir<'p>(path: &'p str, rel: &str) -> &'p str {
+    let dir = &path[..path.len() - rel.len()];
+    dir.strip_suffix('/').unwrap_or(dir)
+}
+
+/// An include's path without its delimiters, and whether the delimiters were angle brackets.
+fn include_path(target: &str) -> (&str, bool) {
+    match target.strip_prefix('<') {
+        Some(angled) => (angled.trim_end_matches('>'), true),
+        None => (strip_quotes(target, &['"']), false),
+    }
+}
+
+/// The one of `candidates` a build picks: the closest to the includer, with the most leading
+/// directories shared, then the most trailing ones. A tie resolves to nothing, since joining
+/// two unrelated translation units costs more than one missing edge.
+fn closest_include(candidates: Vec<usize>, from: &str, corpus: &CorpusPaths) -> Vec<usize> {
     let here: Vec<&str> = dir_parts(from);
     let closeness = |i: &usize| closeness(&here, &dir_parts(corpus.path(*i)));
     let best = candidates.iter().map(closeness).max();
@@ -2356,6 +2470,85 @@ mod tests {
         assert_eq!(
             resolved(include_resolve, "\"util.h\"", "tools/x.c", &c),
             [] as [std::string::String; 0]
+        );
+    }
+
+    #[test]
+    fn an_angle_include_searches_the_include_roots_the_corpus_implies() {
+        let mut c = corpus(&[
+            "include/uv.h",
+            "include/uv/errno.h",
+            "src/catch2/catch_all.hpp",
+            "src/c.h",
+            "a/catch2/tie.hpp",
+            "b/catch2/tie.hpp",
+            "top.h",
+            "tests/t.cpp",
+            "a/x.cpp",
+            "b/y.cpp",
+        ]);
+        c.add_include_roots(
+            &[PathBuf::from(".")],
+            [
+                (0, "\"uv/errno.h\""),
+                (7, "<catch2/catch_all.hpp>"),
+                (8, "\"catch2/tie.hpp\""),
+                (9, "\"catch2/tie.hpp\""),
+            ],
+        );
+        let none = [] as [std::string::String; 0];
+        assert_eq!(
+            resolved(include_resolve, "<uv.h>", "src/core.c", &c),
+            ["include/uv.h"]
+        );
+        assert_eq!(
+            resolved(include_resolve, "<errno.h>", "src/core.c", &c),
+            none
+        );
+        assert_eq!(
+            resolved(include_resolve, "<catch2/catch_all.hpp>", "tests/t.cpp", &c),
+            ["src/catch2/catch_all.hpp"]
+        );
+        assert_eq!(
+            resolved(include_resolve, "<top.h>", "src/core.c", &c),
+            ["top.h"]
+        );
+        assert_eq!(
+            resolved(include_resolve, "<vector>", "tests/t.cpp", &c),
+            none
+        );
+        assert_eq!(
+            resolved(include_resolve, "<stdio.h>", "tests/t.cpp", &c),
+            none
+        );
+        assert_eq!(
+            resolved(include_resolve, "<catch2/tie.hpp>", "tests/t.cpp", &c),
+            none
+        );
+        assert_eq!(
+            resolved(include_resolve, "<catch2/tie.hpp>", "a/z.cpp", &c),
+            none
+        );
+        assert_eq!(c.implied_root("\"../../src/c.h\"", "a/b/x.c"), None);
+        assert_eq!(c.implied_root("\"./catch2/tie.hpp\"", "a/x.cpp"), None);
+        assert_eq!(
+            resolved(include_resolve, "\"../c.h\"", "src/a/x.c", &c),
+            ["src/c.h"]
+        );
+        assert_eq!(resolved(include_resolve, "<../c.h>", "src/a/x.c", &c), none);
+    }
+
+    #[test]
+    fn a_scan_root_is_an_include_path_even_where_only_the_filesystem_root_is_shared() {
+        let mut c = corpus(&["/tmp/a/cfg.h", "/home/x/b.c"]);
+        c.add_include_roots(&[PathBuf::from("/tmp/a"), PathBuf::from("/home/x/b.c")], []);
+        assert_eq!(
+            resolved(include_resolve, "<cfg.h>", "/home/x/b.c", &c),
+            ["/tmp/a/cfg.h"]
+        );
+        assert_eq!(
+            resolved(include_resolve, "<b.c>", "/tmp/a/cfg.h", &c),
+            ["/home/x/b.c"]
         );
     }
 

@@ -184,7 +184,7 @@ impl<'a> CorpusCx<'a> {
         self.linkage.get_or_init(|| {
             let symbols = self.symbols();
             let _span = info_span!("linkage").entered();
-            resolve_linkage(self.files, symbols)
+            resolve_linkage(self.files, symbols, self.roots)
         })
     }
 

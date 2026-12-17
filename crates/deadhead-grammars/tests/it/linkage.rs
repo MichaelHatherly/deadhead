@@ -6,6 +6,7 @@ use crate::support::digests;
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::path::PathBuf;
 
 use Visibility::{File, Private, Public, Unknown};
 use deadhead_core::{
@@ -16,14 +17,14 @@ use digests::{digest, digest_in};
 
 /// The names `files[at]` sees across the file boundary.
 fn visible_names(files: &[FileDigest], at: usize) -> BTreeSet<String> {
-    let visible = corpus_visibility(files, &corpus_symbols(files));
+    let visible = corpus_visibility(files, &corpus_symbols(files), &[]);
     visible[at].keys().cloned().collect()
 }
 
 /// The files holding each definition of `name` that file `at` sees.
 fn homes(files: &[FileDigest], at: usize, name: &str) -> Vec<usize> {
     let table = corpus_symbols(files);
-    corpus_visibility(files, &table)[at][name]
+    corpus_visibility(files, &table, &[])[at][name]
         .iter()
         .map(|&di| table.defs[di].file)
         .collect()
@@ -575,6 +576,100 @@ fn a_c_include_off_the_relative_path_resolves_by_suffix() {
     );
 }
 
+// Catch2 includes its own headers as `<catch2/...>`, off its `-I` paths.
+#[test]
+fn a_cpp_angle_include_of_a_corpus_header_links() {
+    assert_sees(
+        &digest_in(
+            "cpp",
+            &[
+                (
+                    "src/catch2/catch_tostring.hpp",
+                    "static inline int stringify(void) { return 0; }\n",
+                ),
+                (
+                    "tests/t.cpp",
+                    "#include <vector>\n#include <catch2/catch_tostring.hpp>\n",
+                ),
+            ],
+        ),
+        1,
+        &["stringify"],
+        &[],
+    );
+}
+
+// `<errno.h>` names the system header: no include implies `include/uv` as an include path,
+// so libuv's `include/uv/errno.h` is reached only as `"uv/errno.h"`.
+#[test]
+fn a_c_angle_include_reaches_no_header_off_the_implied_include_paths() {
+    let files = digest_in(
+        "c",
+        &[
+            ("include/uv.h", "#include \"uv/errno.h\"\n"),
+            (
+                "include/uv/errno.h",
+                "#include <errno.h>\nstatic inline int uv_err(void) { return 0; }\n",
+            ),
+            ("src/core.c", "#include <uv.h>\n"),
+            ("test/t.c", "#include <errno.h>\n"),
+        ],
+    );
+    assert_sees(&files, 2, &["uv_err"], &[]);
+    assert_sees(&files, 3, &[], &["uv_err"]);
+}
+
+// A build names its project's top as an include path, `-I.`, so `<config.h>` from `src/` reaches
+// the scan root's `config.h`, also beside an unrelated second root.
+#[test]
+fn a_c_angle_include_reaches_a_header_at_a_scan_root() {
+    let files = digest_in(
+        "c",
+        &[
+            ("p1/config.h", "static inline int cfg(void) { return 0; }\n"),
+            ("p1/src/main.c", "#include <config.h>\n"),
+            ("p2/other.c", "int other(void) { return 1; }\n"),
+        ],
+    );
+    let visible = |roots: &[&str]| {
+        let roots: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
+        let table = corpus_symbols(&files);
+        corpus_visibility(&files, &table, &roots)[1]
+            .keys()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    };
+    assert!(visible(&["p1", "p2"]).contains("cfg"));
+    assert!(visible(&["p1"]).contains("cfg"));
+    assert!(!visible(&["."]).contains("cfg"));
+}
+
+// `TEST_CASE() { ... }` parses as a function with no type, which C++ allows only for a
+// class's constructor, so it is a macro invocation and defines no `TEST_CASE`.
+#[test]
+fn a_cpp_typeless_function_outside_a_class_defines_no_name() {
+    let files = digest(&[
+        (
+            "cpp",
+            "a.cpp",
+            "TEST_CASE() {\n}\nint helper() { return 0; }\n",
+        ),
+        (
+            "cpp",
+            "b.cpp",
+            "struct Foo { Foo() {} int v; };\nFoo::Foo(int) {}\n",
+        ),
+    ]);
+    let mut names: Vec<_> = corpus_symbols(&files)
+        .defs
+        .iter()
+        .filter(|d| d.kind == DefKind::Function)
+        .map(|d| d.name.clone())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["helper"]);
+}
+
 // `struct loop *l` names a struct and `struct loop;` declares one; only a body defines it,
 // so a file mentioning a type never competes with the file defining it.
 #[test]
@@ -691,7 +786,7 @@ fn a_c_variable_never_reaches_a_struct_tag_in_another_file() {
         ],
     );
     let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
+    let linkage = resolve_linkage(&files, &table, &[]);
     let reaching_ctx: Vec<_> = linkage
         .references
         .iter()
@@ -714,7 +809,7 @@ fn a_typescript_value_import_reaches_an_interface() {
         ),
     ]);
     let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
+    let linkage = resolve_linkage(&files, &table, &[]);
     let reaching_row: Vec<_> = linkage
         .references
         .iter()
@@ -735,7 +830,7 @@ fn a_cpp_constructor_reaches_its_class_in_another_file() {
         ],
     );
     let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
+    let linkage = resolve_linkage(&files, &table, &[]);
     let reaching_bar: Vec<_> = linkage
         .references
         .iter()
@@ -757,7 +852,7 @@ fn a_typescript_default_export_reaches_an_interface() {
         ),
     ]);
     let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
+    let linkage = resolve_linkage(&files, &table, &[]);
     let reaching_row: Vec<_> = linkage
         .references
         .iter()
@@ -1320,7 +1415,7 @@ fn references_carry_every_candidate_a_name_reaches() {
         ("julia", "c.jl", "use() = helper(1)\n"),
     ]);
     let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
+    let linkage = resolve_linkage(&files, &table, &[]);
     let r = linkage
         .references
         .iter()
@@ -1354,7 +1449,7 @@ fn a_bare_name_never_reaches_a_method_in_another_file() {
         ),
     ]);
     let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
+    let linkage = resolve_linkage(&files, &table, &[]);
     let files_reaching_run: Vec<_> = linkage
         .references
         .iter()
@@ -1382,7 +1477,7 @@ fn a_php_variable_never_reaches_a_class_in_another_file() {
         ),
     ]);
     let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
+    let linkage = resolve_linkage(&files, &table, &[]);
     let reaching_fmt: Vec<_> = linkage
         .references
         .iter()
@@ -1408,7 +1503,7 @@ fn consumers_name_the_files_referencing_each_definition() {
         ("julia", "y.jl", "y1() = fa()\n"),
     ]);
     let table = corpus_symbols(&files);
-    let consumers = &resolve_linkage(&files, &table).consumers[1];
+    let consumers = &resolve_linkage(&files, &table, &[]).consumers[1];
     let by_name: Vec<_> = consumers
         .iter()
         .map(|(&di, users)| {
@@ -1433,7 +1528,7 @@ fn the_public_surface_of_a_splice_is_its_components_exports() {
         ("typescript", "t.ts", "export function t() { return 1; }\n"),
         ("julia", "lone.jl", "z() = 1\n"),
     ]);
-    let surface = resolve_linkage(&files, &corpus_symbols(&files)).surface;
+    let surface = resolve_linkage(&files, &corpus_symbols(&files), &[]).surface;
     let names = |i: usize| surface[i].iter().cloned().collect::<Vec<_>>();
     assert_eq!(names(0), ["fa"]);
     assert_eq!(names(1), ["fa"]);
@@ -1451,7 +1546,7 @@ fn resolved_targets_map_each_declared_statement_to_corpus_paths() {
             "import os\nfrom .a import helper\nfrom missing import x\n",
         ),
     ]);
-    let corpus = CorpusPaths::from_files(&files);
+    let corpus = CorpusPaths::from_files(&files, &[]);
     let targets: Vec<_> = deadhead_core::resolved_targets(&files[1], &corpus)
         .into_iter()
         .map(|(i, line)| (corpus.path(i).to_owned(), line))
@@ -1485,7 +1580,7 @@ fn resolution_is_identical_at_any_thread_count() {
             .unwrap();
         pool.install(|| {
             let table = corpus_symbols(&files);
-            let l = resolve_linkage(&files, &table);
+            let l = resolve_linkage(&files, &table, &[]);
             format!(
                 "{:?}|{:?}|{:?}|{:?}",
                 l.visible, l.references, l.consumers, l.surface
@@ -1782,7 +1877,7 @@ fn a_csharp_definition_reaches_every_file_opening_its_namespace() {
         ],
     );
     let table = corpus_symbols(&files);
-    let reach = resolve_linkage(&files, &table).reach;
+    let reach = resolve_linkage(&files, &table, &[]).reach;
     let units = |f: usize| files[f].index().units().len();
     let def = |name: &str| table.defs.iter().position(|d| d.name == name).unwrap();
     assert_eq!(reach[def("T")], units(1) + units(2) + units(3));

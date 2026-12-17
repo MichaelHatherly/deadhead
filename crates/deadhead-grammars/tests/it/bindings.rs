@@ -269,6 +269,24 @@ fn a_cpp_name_finds_the_nearest_value_or_type() {
     );
 }
 
+// C++ lets only a class's constructor go without a type, so a typeless `TEST_CASE() {` outside
+// a class is a macro invocation and binds no later `TEST_CASE("name")`.
+#[test]
+fn a_cpp_typeless_function_defines_a_name_only_as_a_constructor() {
+    assert_binds(
+        "cpp",
+        "struct Foo {\n  Foo() {}\n  Foo make() { return Foo(); }\n};\n",
+        &[("Foo", 3, 2)],
+        &[],
+    );
+    assert_binds(
+        "cpp",
+        "TEST_CASE() {\n}\nint g() {\n  return TEST_CASE(1);\n}\n",
+        &[],
+        &[("TEST_CASE", 4, 1)],
+    );
+}
+
 // A C bare name or call reads only the values, so it never reaches a struct tag.
 #[test]
 fn a_c_call_never_reaches_a_struct_tag() {

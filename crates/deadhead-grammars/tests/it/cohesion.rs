@@ -121,7 +121,7 @@ fn low_cohesion_passes_a_cohesive_file() {
 fn concerns_at(src: &str, ubiquity: f64) -> usize {
     let files = digest(&[("julia", "c.jl", src)]);
     let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
+    let linkage = resolve_linkage(&files, &table, &[]);
     let graph = build_corpus_graph_within(&files, &table, &linkage, ubiquity);
     let nodes: Vec<usize> = (0..graph.units.len()).collect();
     components(&graph.adjacency(true), &nodes).len()

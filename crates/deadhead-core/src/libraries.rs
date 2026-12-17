@@ -534,7 +534,7 @@ fn build_reference_index(
     files: &[FileDigest],
     options: &IndexOptions<'_>,
 ) -> ReferenceIndex {
-    let publicness = Publicness::read(files);
+    let publicness = Publicness::read(files, &library.roots);
     let anchors: Vec<Vec<RefAnchor>> = files
         .par_iter()
         .enumerate()
@@ -559,11 +559,11 @@ struct Publicness {
 }
 
 impl Publicness {
-    fn read(files: &[FileDigest]) -> Self {
+    fn read(files: &[FileDigest], roots: &[PathBuf]) -> Self {
         let table = corpus_symbols(files);
         let surface = public_surface(
             files,
-            &DeclaredLinkage::new(files, &CorpusPaths::from_files(files)),
+            &DeclaredLinkage::new(files, &CorpusPaths::from_files(files, roots)),
         );
         let ranges = table.unit_spans(files);
         let public = table

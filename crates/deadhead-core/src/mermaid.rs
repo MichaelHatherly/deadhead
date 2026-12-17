@@ -926,10 +926,11 @@ fn relative_to(path: &Path, root: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-/// The file graph over `files`, its edges keyed by paths relative to `root`.
-pub fn edges_by_path(files: &[FileDigest], root: &Path) -> PathEdges {
+/// The file graph over `files`, scanned from `roots`, its edges keyed by paths relative to
+/// `root`.
+pub fn edges_by_path(files: &[FileDigest], roots: &[PathBuf], root: &Path) -> PathEdges {
     let table = corpus_symbols(files);
-    let graph = build_file_graph(files, &table, &resolve_linkage(files, &table));
+    let graph = build_file_graph(files, &table, &resolve_linkage(files, &table, roots));
     let rels: Vec<String> = files.iter().map(|f| relative_to(f.path(), root)).collect();
     graph
         .edges
@@ -1048,12 +1049,15 @@ pub fn change_file(deltas: &[EdgeDelta], was: &BTreeMap<String, String>) -> Stri
 }
 
 /// The base side of the change view: the scan's roots checked out at the base revision,
-/// their digests, none when the checkout holds no file, and the repository root the head's
-/// paths are keyed against.
+/// the roots walked there, their digests, none when the checkout holds no file, the
+/// repository root the head's paths are keyed against, and the head's drawn scopes, the
+/// roots its corpus context reads.
 struct ChangeBase<'r> {
     root: &'r Path,
     checkout: BaseCorpus,
+    base_roots: Vec<PathBuf>,
     prior: Option<Digested>,
+    head_roots: Vec<PathBuf>,
 }
 
 impl ChangeBase<'_> {
@@ -1061,7 +1065,12 @@ impl ChangeBase<'_> {
     fn draw(&self, granularity: Granularity, head: &[FileDigest]) -> String {
         let prior = self.prior.as_ref().map_or(&[][..], |d| d.files.as_slice());
         match granularity {
-            Granularity::File => file_change(prior, &self.checkout, head, self.root),
+            Granularity::File => file_change(
+                (prior, &self.base_roots),
+                &self.checkout,
+                (head, &self.head_roots),
+                self.root,
+            ),
             Granularity::Unit => unit_change(prior, &self.checkout, head, self.root),
         }
     }
@@ -1079,11 +1088,16 @@ fn change_base<'r>(
 ) -> Result<ChangeBase<'r>, AnalyzeError> {
     let repo = scan.repository.ok_or(AnalyzeError::NoRepository("base"))?;
     let checkout = repo.base_corpus(base, scopes, "base")?;
+    let walked = if checkout.paths().is_empty() {
+        Vec::new()
+    } else {
+        base_roots(&checkout, &scan.roots, repo.toplevel())?
+    };
     let prior = if checkout.paths().is_empty() {
         None
     } else {
         let at_base = AnalyzeRequest {
-            roots: base_roots(&checkout, &scan.roots, repo.toplevel())?,
+            roots: walked.clone(),
             config: ConfigChoice::Given(head.scan.config.clone()),
             overrides: Overrides::default(),
             pattern_dirs: Some(resolve_pattern_dirs(scan, &head.scan.config)),
@@ -1096,7 +1110,9 @@ fn change_base<'r>(
     Ok(ChangeBase {
         root: repo.toplevel(),
         checkout,
+        base_roots: walked,
         prior,
+        head_roots: scopes.to_vec(),
     })
 }
 
@@ -1132,11 +1148,12 @@ fn base_roots(
 }
 
 /// The file-level change view of `head` against `prior`, the base corpus's files, each
-/// renamed file's prior edges keyed by the path it has now.
+/// renamed file's prior edges keyed by the path it has now. Each side carries the roots its
+/// scan walked.
 fn file_change(
-    prior: &[FileDigest],
+    (prior, prior_roots): (&[FileDigest], &[PathBuf]),
     checkout: &BaseCorpus,
-    head: &[FileDigest],
+    (head, head_roots): (&[FileDigest], &[PathBuf]),
     root: &Path,
 ) -> String {
     let renames = checkout.renames();
@@ -1145,8 +1162,8 @@ fn file_change(
         .map(|(from, to)| (to.clone(), from.clone()))
         .collect();
     let deltas = change_deltas(
-        &rename_paths(edges_by_path(prior, checkout.root()), renames),
-        &edges_by_path(head, root),
+        &rename_paths(edges_by_path(prior, prior_roots, checkout.root()), renames),
+        &edges_by_path(head, head_roots, root),
     );
     change_file(&deltas, &was)
 }

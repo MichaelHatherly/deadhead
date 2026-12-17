@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
+use std::path::PathBuf;
 
 use rayon::prelude::*;
 
@@ -328,10 +329,14 @@ fn visible_through(
 }
 
 /// Each file's cross-file candidates by name: [`visible_defs`] over the corpus `files`
-/// themselves form. A caller wanting the references or surface too resolves once through
-/// [`resolve_linkage`].
-pub fn corpus_visibility(files: &[FileDigest], table: &SymbolTable) -> Vec<Visible> {
-    let corpus = CorpusPaths::from_files(files);
+/// themselves form under the scan's `roots`. A caller wanting the references or surface too
+/// resolves once through [`resolve_linkage`].
+pub fn corpus_visibility(
+    files: &[FileDigest],
+    table: &SymbolTable,
+    roots: &[PathBuf],
+) -> Vec<Visible> {
+    let corpus = CorpusPaths::from_files(files, roots);
     visible_defs(files, table, &corpus, &DeclaredLinkage::new(files, &corpus))
 }
 
@@ -454,9 +459,14 @@ pub struct ResolvedLinkage {
 
 /// Resolves `files` against `table` once: the path set, the visibility map, the
 /// references it admits, the consumer index and the public surface, all from one splice
-/// walk and one visibility pass.
-pub fn resolve_linkage(files: &[FileDigest], table: &SymbolTable) -> ResolvedLinkage {
-    let corpus = CorpusPaths::from_files(files);
+/// walk and one visibility pass. The scan's `roots` are include paths a C or C++ build
+/// passes.
+pub fn resolve_linkage(
+    files: &[FileDigest],
+    table: &SymbolTable,
+    roots: &[PathBuf],
+) -> ResolvedLinkage {
+    let corpus = CorpusPaths::from_files(files, roots);
     let declared = DeclaredLinkage::new(files, &corpus);
     let namespaces = NamespaceIndex::new(files, &table.defs);
     let visible = visible_through(files, table, &corpus, &declared, &namespaces);

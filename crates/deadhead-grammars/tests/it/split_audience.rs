@@ -25,7 +25,7 @@ fn split_audience(spec: &[(&str, &str, &str)], band: (usize, usize), cut: f64) -
 fn groups(spec: &[(&str, &str, &str)], path: &str) -> Vec<Vec<String>> {
     let files = digest(spec);
     let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
+    let linkage = resolve_linkage(&files, &table, &[]);
     let fi = files
         .iter()
         .position(|f| f.path().to_str() == Some(path))

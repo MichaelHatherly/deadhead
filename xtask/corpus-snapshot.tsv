@@ -34,7 +34,7 @@ Catch2	boolean_complexity	14
 Catch2	broad_catch	4
 Catch2	cognitive_complexity	254
 Catch2	cyclomatic	245
-Catch2	distant_definition	8
+Catch2	distant_definition	7
 Catch2	duplicate	644
 Catch2	empty_body	133
 Catch2	empty_catch	3
@@ -279,10 +279,10 @@ libuv	empty_body	30
 libuv	fan_out	350
 libuv	function_length	396
 libuv	hub	7
-libuv	incoherent_package	2
+libuv	incoherent_package	12
 libuv	local_count	1
 libuv	low_cohesion	51
-libuv	misplaced	10
+libuv	misplaced	11
 libuv	near_duplicate	91
 libuv	nesting_depth	561
 libuv	npath	193
