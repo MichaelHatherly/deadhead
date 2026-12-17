@@ -325,7 +325,7 @@ monolog	unused_parameter	37
 plug	commit	c59b76075a0c5e43ab54216d0eef27d21cb5b4f5
 plug	broad_catch	6
 plug	cognitive_complexity	78
-plug	cyclomatic	68
+plug	cyclomatic	70
 plug	distant_definition	19
 plug	divisible_package	1
 plug	duplicate	12
