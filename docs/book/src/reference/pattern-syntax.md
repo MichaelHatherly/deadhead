@@ -112,6 +112,8 @@ an error when the query loads, naming the ones it does.
 | `#not-ancestor-match?` | capture, node kind, regex | no ancestor of that kind has |
 | `#has-descendant?` | capture, node kinds | some node below the capture, named or anonymous, is one of the kinds |
 | `#not-has-descendant?` | capture, node kinds | no node below it is |
+| `#has-between?` | two captures, node kinds | some node after the first capture and before the second is one of the kinds |
+| `#not-has-between?` | two captures, node kinds | no node between them is |
 | `#structure-eq?` | two captures | the two subtrees are the same code |
 | `#not-structure-eq?` | two captures | they differ |
 | `#is?` | optional capture, property | the node is `named`, `missing` or `extra` |

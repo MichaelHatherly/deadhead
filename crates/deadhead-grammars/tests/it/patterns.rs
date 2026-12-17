@@ -264,6 +264,22 @@ fn has_descendant_and_its_negation() {
     );
 }
 
+// Only what lies between the two captures counts: a literal in the body after them does not.
+#[test]
+fn has_between_and_its_negation() {
+    assert_predicate_and_negation(
+        "int f(int a[1]) { return 1; }\nint g(void) { return 2; }\n",
+        (
+            "((function_definition declarator: (function_declarator declarator: (_) @_name) body: (_) @_body) @hit (#has-between? @_name @_body \"number_literal\"))",
+            &["int f(int a[1]) { return 1; }"],
+        ),
+        (
+            "((function_definition declarator: (function_declarator declarator: (_) @_name) body: (_) @_body) @hit (#not-has-between? @_name @_body \"number_literal\"))",
+            &["int g(void) { return 2; }"],
+        ),
+    );
+}
+
 // The parent alone is read: an identifier nested deeper inside a call is not its child.
 #[test]
 fn has_parent_and_its_negation() {
@@ -459,6 +475,10 @@ fn a_malformed_tree_predicate_is_rejected_at_load() {
             "((identifier) @x (#ancestor-match? @x \"translation_unit\" \"[\"))",
         ),
         ("has-descendant?", "((identifier) @x (#has-descendant? @x))"),
+        (
+            "has-between?",
+            "((identifier) @x (#has-between? @x \"identifier\"))",
+        ),
         ("has-parent?", "((identifier) @x (#has-parent? @x))"),
         (
             "has-previous-sibling?",

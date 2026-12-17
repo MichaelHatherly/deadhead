@@ -63,6 +63,13 @@ corpus file whose path ends in it, since deadhead never sees the `-I` paths a bu
 several files end in it, the one sharing the most leading directories with the includer wins,
 then the one sharing the most trailing directories. A tie resolves to nothing.
 
+A C build links one definition per name, so a C function defined in several files reaches
+only those a build of the calling file could link. C++ keeps them all, as overloads and
+namespaces let same-named functions coexist. A definition in a file it compiles with wins.
+When some translation unit holding the file has none, the definitions closest to it by
+directory, ranked as includes are, join them, ties kept, since each platform's port of a
+function is one a build may pick.
+
 Julia reads a splice per root, a file nothing includes. A file sees the files including it,
 directly or through another include, and everything those files and it include. Two scripts
 that include one setup file see the setup file, not each other.
