@@ -178,6 +178,7 @@
 (binary_expression (operator) @operator)
 
 (if_statement) @conditional
+(if_statement (else_clause) @default_arm)
 
 ; NPath dispatches on construct family. Julia has no switch.
 [(for_statement) (while_statement)] @loop

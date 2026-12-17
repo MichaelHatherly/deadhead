@@ -57,6 +57,7 @@
 (binary_expression) @binary_expr
 
 (if_statement) @conditional
+(if_statement (else_statement) @default_arm)
 
 ; NPath construct families.
 [(for_statement) (while_statement) (repeat_statement)] @loop

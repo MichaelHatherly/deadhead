@@ -129,6 +129,182 @@ fn duplicate_branches_across_languages() {
     );
 }
 
+// A chain or `case` with no default arm runs nothing for a value no arm takes, and an arm
+// with no statements runs nothing, so the conditional still decides whether its code runs.
+#[test]
+fn duplicate_branches_need_a_closing_else_and_every_arm_filled() {
+    check(
+        duplicate_branches,
+        &[
+            (
+                "ruby",
+                "def f(x)\n  case x\n  when 1\n    g\n  when 2\n    g\n  end\nend\n",
+                0,
+            ),
+            (
+                "ruby",
+                "def f(x)\n  case x\n  when 1\n    g\n  when 2\n    g\n  else\n    g\n  end\nend\n",
+                1,
+            ),
+            (
+                "ruby",
+                "def f(x)\n  case x\n  when 1\n    g\n  when 2\n    g\n  when 3\n  else\n    g\n  end\nend\n",
+                0,
+            ),
+            (
+                "ruby",
+                "def f(x)\n  case x\n  when 1\n    g\n  when 2\n    g\n  else\n  end\nend\n",
+                0,
+            ),
+            (
+                "python",
+                "def f(c, d):\n    if c:\n        g()\n    elif d:\n        g()\n",
+                0,
+            ),
+            (
+                "python",
+                "def f(c, d):\n    if c:\n        g()\n    elif d:\n        g()\n    else:\n        g()\n",
+                1,
+            ),
+            (
+                "julia",
+                "function f(c, d)\n    if c\n        g()\n    elseif d\n        g()\n    end\nend\n",
+                0,
+            ),
+            (
+                "julia",
+                "function f(c, d)\n    if c\n        g()\n    elseif d\n    else\n        g()\n    end\nend\n",
+                0,
+            ),
+            (
+                "julia",
+                "function f(c, d)\n    if c\n        g()\n    elseif d\n        g()\n    else\n        g()\n    end\nend\n",
+                1,
+            ),
+            (
+                "lua",
+                "function f(c, d)\n  if c then\n    g()\n  elseif d then\n    g()\n  end\nend\n",
+                0,
+            ),
+            (
+                "lua",
+                "function f(c, d)\n  if c then\n    g()\n  elseif d then\n  else\n    g()\n  end\nend\n",
+                0,
+            ),
+            (
+                "lua",
+                "function f(c, d)\n  if c then\n    g()\n  elseif d then\n    g()\n  else\n    g()\n  end\nend\n",
+                1,
+            ),
+            (
+                "julia",
+                "function f(c, d)\n    if c\n    elseif d\n        g()\n    else\n        g()\n    end\nend\n",
+                0,
+            ),
+            (
+                "lua",
+                "function f(c, d)\n  if c then\n  elseif d then\n    g()\n  else\n    g()\n  end\nend\n",
+                0,
+            ),
+            (
+                "bash",
+                "f() {\n  if c; then { g; }; elif d; then { g; }; else { g; }; fi\n}\n",
+                1,
+            ),
+            (
+                "bash",
+                "f() {\n  if c; then { g; }; elif d; then { g; }; fi\n}\n",
+                0,
+            ),
+        ],
+    );
+}
+
+// PHP chains `elseif` flat. An arm may be a bare statement or a `:` block, and compares with
+// a braced one. An `else if` is an `if` of its own: only it is reported, never the chain
+// around it.
+#[test]
+fn php_duplicate_branches() {
+    check_in(
+        duplicate_branches,
+        "php",
+        &[
+            (
+                "<?php function f($c, $d) { if ($c) { g(); } elseif ($d) { g(); } }",
+                0,
+            ),
+            (
+                "<?php function f($c, $d) { if ($c) { g(); } elseif ($d) { g(); } else { g(); } }",
+                1,
+            ),
+            (
+                "<?php function f($c, $d, $e) { if ($c) { g(); } elseif ($d) { g(); } else if ($e) { g(); } }",
+                0,
+            ),
+            (
+                "<?php function f($c, $d, $e) { if ($c) { g(); } elseif ($d) { g(); } else if ($e) { g(); } else { g(); } }",
+                1,
+            ),
+            (
+                "<?php function f($c, $d) { if ($c) g(); elseif ($d) g(); else g(); }",
+                1,
+            ),
+            (
+                "<?php function f($c, $d) { if ($c) { g(); } elseif ($d) { g(); } else g(); }",
+                1,
+            ),
+            (
+                "<?php function f($c, $d) { if ($c) g(); elseif ($d) g(); else h(); }",
+                0,
+            ),
+            (
+                "<?php function f($c, $d) { if ($c) { g(); } elseif ($d) { g(); } else h(); }",
+                0,
+            ),
+            (
+                "<?php function f($c) { if ($c): g(); else: g(); endif; }",
+                1,
+            ),
+        ],
+    );
+}
+
+// A `match` compares its `case` arms, and only with a default: `case _:` or a bare capture.
+// A guard or a dotted value matches only some values.
+#[test]
+fn python_duplicate_branches_read_match_arms() {
+    check_in(
+        duplicate_branches,
+        "python",
+        &[
+            (
+                "def f(x):\n    match x:\n        case 1:\n            g()\n        case _:\n            g()\n",
+                1,
+            ),
+            (
+                "def f(x):\n    match x:\n        case 1:\n            g()\n        case y:\n            g()\n",
+                1,
+            ),
+            (
+                "def f(x):\n    match x:\n        case 1:\n            g()\n        case 2:\n            g()\n",
+                0,
+            ),
+            (
+                "def f(x):\n    match x:\n        case 1:\n            g()\n        case _ if x:\n            g()\n",
+                0,
+            ),
+            (
+                "def f(x):\n    match x:\n        case 1:\n            g()\n        case Color.RED:\n            g()\n",
+                0,
+            ),
+            (
+                "def f(x):\n    match x:\n        case 1:\n            g()\n        case _:\n            h()\n",
+                0,
+            ),
+        ],
+    );
+}
+
 #[test]
 fn unreachable_statements_across_languages() {
     check(
@@ -2543,8 +2719,10 @@ fn elixir_code_after_a_raise_is_unreachable_until_a_handler() {
     );
 }
 
-// The arms of a keyword `if` and of a `case` are compared. A block `if` holds its `else`
-// inside its `do`, so its arms never are, and a `fn` body is no arm.
+// The arms of a keyword `if` and of a `case` or `cond` are compared, the last two only with
+// an arm matching anything. A `receive` takes the message its arm matches, so its arms are
+// never compared. A block `if` holds its `else` inside its `do`, so its arms never are, and a
+// `fn` body is no arm.
 #[test]
 fn elixir_duplicate_branches() {
     check_in(
@@ -2554,11 +2732,55 @@ fn elixir_duplicate_branches() {
             ("def f(c), do: if(c, do: g(), else: g())\n", 1),
             ("def f(c), do: if(c, do: g(), else: h())\n", 0),
             (
-                "def f(x) do\n  case x do\n    1 -> g()\n    2 -> g()\n  end\nend\n",
+                "def f(x) do\n  case x do\n    1 -> g()\n    _ -> g()\n  end\nend\n",
                 1,
             ),
             (
-                "def f(x) do\n  case x do\n    1 -> g()\n    2 -> h()\n  end\nend\n",
+                "def f(x) do\n  case x do\n    1 -> g()\n    _ -> h()\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f(x) do\n  case x do\n    1 -> g()\n    2 -> g()\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f(x) do\n  case x do\n    1 -> g()\n    y when y > 2 -> g()\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f(x) do\n  case x do\n    1 -> g()\n    true -> g()\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f(c, d) do\n  cond do\n    c -> g()\n    d -> g()\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f(c) do\n  cond do\n    c -> g()\n    true -> g()\n  end\nend\n",
+                1,
+            ),
+            (
+                "def f(c) do\n  cond do\n    c -> g()\n    :else -> g()\n  end\nend\n",
+                1,
+            ),
+            (
+                "def f(c) do\n  cond do\n    c -> g()\n    :false -> g()\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f do\n  receive do\n    {:a, _} -> g()\n  after\n    0 -> g()\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f do\n  receive do\n    {:a, _} -> g()\n  after\n    0 -> h()\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f do\n  receive do\n    {:a, _} -> g()\n    {:b, _} -> g()\n  end\nend\n",
+                0,
+            ),
+            (
+                "def f do\n  receive do\n    {:a, _} -> g()\n    _ -> g()\n  end\nend\n",
                 0,
             ),
             (

@@ -112,6 +112,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `npath` no longer counts a Zig `if` expression's payload as a path, so
   `if (o) |v| v else 0` was 3 and is 2, and `if (e) |v| v else |err| g(err)` was 4 and
   is 2. The Zig query marks a payload with the `@payload` capture.
+- `duplicate_branches` no longer reports a chain of `elif` arms, or a Ruby or Elixir `case`,
+  that has no `else` or catch-all arm, since a value no arm takes runs none of the shared
+  code. A Ruby `case` with two identical `when` arms and no `else` was reported, as were
+  Python's `if c: g()` with `elif d: g()`, and the `elseif` chains of Julia, Lua and PHP.
+  An Elixir `cond` needs a truthy literal arm such as `true ->` or `:else ->`, and a `case`
+  an arm matching anything. An arm with no body, such as a bare `when 3` or an empty `if`
+  arm ahead of `elseif`, keeps its conditional from being reported. Queries mark the
+  closing arm with the `@default_arm` capture.
+- `duplicate_branches` never compares an Elixir `receive`. Its arms take the message they
+  match out of the mailbox, so a `receive` that flushes a message decides what goes even
+  when every arm returns `:ok`.
+- `duplicate_branches` compares the arms of a Python `match` that has a `case _:` or bare
+  capture arm. It read the cases' block as the one arm, so it never reported one.
+- `duplicate_branches` compares a PHP `if` arm written as a bare statement or a `:` block,
+  and a bare arm reads the same as a braced one. `if ($c) g(); else g();` was not reported.
+  A braced chain ending in a bare `else h();` was reported, since only the braced arms were
+  compared.
+- `cyclomatic` reads an Elixir `cond` arm on any truthy literal, such as `:else ->`, as the
+  default and no decision, as it read `true ->`. `cond do c -> a; :else -> b end` was 3 and
+  is 2. An arm on `:false` or `:nil` stays a decision.
 
 ## [0.4.0] - 2026-12-16
 

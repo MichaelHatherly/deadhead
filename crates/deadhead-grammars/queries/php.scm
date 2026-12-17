@@ -42,6 +42,11 @@
 (property_promotion_parameter) @init
 
 (compound_statement) @body
+; An `if` arm may be a bare statement or a `:` block, which is the arm's body as a block is.
+; An arm that is itself an `if` stays a conditional of its own, an `else if` its chain's.
+([(if_statement body: (_) @body) (else_if_clause body: (_) @body)
+  (else_clause body: (_) @body)]
+ (#not-match? @body "^(?i:if)\\b"))
 
 ; A switch arm holds its statements directly, with no body node, so a rule reading a
 ; statement run reads the arm too.
@@ -84,6 +89,7 @@
 ; block arms alone would call two empty arms among different ones duplicates. `npath`
 ; reads the switch as a @switch.
 (if_statement) @conditional
+(if_statement (else_clause) @default_arm)
 
 ; The statement an `if` arm or a loop runs, a block or a bare statement: `npath` reads it as
 ; a path, never as condition.

@@ -114,6 +114,8 @@
 [(comparison_operator) (boolean_operator) (binary_operator)] @binary_expr
 
 [(if_statement) (match_statement)] @conditional
+(if_statement (else_clause) @default_arm)
+((case_clause) @default_arm (#match? @default_arm "^case\\s+(_|[A-Za-z_]\\w*)\\s*:"))
 
 ; NPath construct families.
 [(for_statement) (while_statement)] @loop

@@ -45,6 +45,7 @@
 ; group arms alone would call two empty arms among different ones duplicates. `npath`
 ; reads the `case` as a @switch.
 (if_statement) @conditional
+(if_statement (else_clause) @default_arm)
 
 ; `:` with no argument runs nothing, Bash's `pass`; one with an argument expands it.
 ((command) @trivial_body

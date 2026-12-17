@@ -135,6 +135,9 @@ concept_names! {
     Payload => "payload",
     Try => "try",
     Case => "case",
+    // The arm a conditional takes when no other arm's condition holds: an `else`, or a `case`
+    // arm that matches anything. Without one, a value no arm takes runs nothing.
+    DefaultArm => "default_arm",
     // A callable's defining name, captured only where the first `@name` would mislabel it,
     // such as the final component of a qualified method `Module.method`.
     DefName => "def_name",
