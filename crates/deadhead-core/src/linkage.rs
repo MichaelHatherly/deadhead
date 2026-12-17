@@ -7,11 +7,12 @@
 //! Name-based and lexical, never typed: a rule here records what a name is declared as and
 //! where a declared target points, not what a call dispatches to.
 
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use tree_sitter::QueryCapture;
 
@@ -1938,19 +1939,185 @@ fn closure(edges: &[Vec<usize>], starts: impl IntoIterator<Item = usize>) -> BTr
 
 /// The files a translation-unit file compiles with: those including it, directly or through
 /// another include, and what it and they include. Each of `roots`, the file itself or an
-/// includer that nothing includes, starts a translation unit; `units` holds the files each
-/// compiles, read on first use.
-struct CompiledWith<'a> {
-    includers: &'a BTreeSet<usize>,
-    reach: &'a BTreeSet<usize>,
+/// includer that nothing includes, starts a translation unit.
+struct CompiledWith {
+    includers: BTreeSet<usize>,
+    reach: BTreeSet<usize>,
     roots: Vec<usize>,
-    units: Vec<OnceCell<BTreeSet<usize>>>,
 }
 
-impl CompiledWith<'_> {
+impl CompiledWith {
     fn holds(&self, file: usize) -> bool {
         self.includers.contains(&file) || self.reach.contains(&file)
     }
+}
+
+/// Translation-unit file `at` read against its inclusion component. A definition the linker
+/// joins is visible across the component, any other only from the files `at` compiles with.
+/// Either kind is named only where [`VisibilityIndex::joins`] holds.
+struct TranslationUnit<'i, 'a> {
+    index: &'i VisibilityIndex<'a>,
+    at: usize,
+    link: &'static Linkage,
+    linked: fn(&CorpusDef) -> bool,
+    compiled: CompiledWith,
+}
+
+impl<'a> TranslationUnit<'_, 'a> {
+    fn new<'i>(
+        index: &'i VisibilityIndex<'a>,
+        at: usize,
+        link: &'static Linkage,
+        linked: fn(&CorpusDef) -> bool,
+    ) -> TranslationUnit<'i, 'a> {
+        let (includers, reach) = index.reach(at);
+        let roots = includers
+            .iter()
+            .copied()
+            .chain([at])
+            .filter(|&f| index.included_by[f].is_empty())
+            .collect();
+        TranslationUnit {
+            index,
+            at,
+            link,
+            linked,
+            compiled: CompiledWith {
+                includers,
+                reach,
+                roots,
+            },
+        }
+    }
+
+    fn joins(&self, d: &CorpusDef) -> bool {
+        self.index.joins(self.link, d, self.index.splice(self.at))
+    }
+
+    fn shares(&self, d: &CorpusDef) -> bool {
+        self.index.shares(self.link, d, self.index.splice(self.at))
+    }
+
+    /// The definitions `name` reaches before a build narrows them.
+    fn candidates(&self, name: &str) -> Vec<usize> {
+        let index = self.index;
+        index
+            .by_name
+            .get(&(index.components[self.at], name))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&di| {
+                let d = &index.defs[di];
+                d.file != self.at
+                    && (self.shares(d) || (self.compiled.reach.contains(&d.file) && self.joins(d)))
+            })
+            .collect()
+    }
+
+    /// Those of `candidates` a build of the file links.
+    fn linked_by(&self, mut candidates: Vec<usize>) -> Vec<usize> {
+        if self.link.has(LinkageFlag::OneDefinitionPerName) {
+            self.index.keep_one_program(
+                &self.index.dirs[self.at],
+                &mut candidates,
+                Some(&self.compiled),
+            );
+        }
+        candidates
+    }
+
+    /// The definitions each name the file reads or declares reaches. Only those are listed,
+    /// since a component can join thousands of files.
+    fn names(&self) -> Visible {
+        let index = self.index;
+        let (_, wanted) = looked_up(&index.files[self.at], index.defs, &index.by_file[self.at]);
+        let mut names = Visible::new();
+        for name in wanted {
+            let found = self.candidates(&name);
+            if !found.is_empty() {
+                names.insert(name, self.linked_by(found));
+            }
+        }
+        names
+    }
+
+    /// What the file sees beyond its group's shared linked definitions: its own linked ones
+    /// drop out, and each name it narrows itself, [`Self::exact_names`], drops the rivals a
+    /// build leaves out and adds the unlinked definitions it keeps.
+    fn sight(&self) -> UnitSight<'a> {
+        let index = self.index;
+        let mut sight = UnitSight::default();
+        sight.unseen.extend(
+            index.by_file[self.at]
+                .iter()
+                .copied()
+                .filter(|&di| self.shares(&index.defs[di])),
+        );
+        for (name, rival) in self.exact_names() {
+            let found = self.candidates(name);
+            let kept = self.linked_by(found.clone());
+            for di in found {
+                match ((self.linked)(&index.defs[di]), kept.contains(&di)) {
+                    (true, false) => sight.unseen.push(di),
+                    (false, true) => sight.seen.push(di),
+                    _ => {}
+                }
+            }
+            if rival {
+                sight.exact.push(name);
+            }
+        }
+        sight
+    }
+
+    /// The names whose definitions this file narrows apart from its directory, each with
+    /// whether its directory narrows it too: the name of each unlinked definition in a file
+    /// it compiles with and, where a build links one definition per name, of each rival that
+    /// it or a file it compiles with defines.
+    fn exact_names(&self) -> BTreeMap<&'a str, bool> {
+        let index = self.index;
+        let defs: &'a [CorpusDef] = index.defs;
+        let rivals = index
+            .rivals
+            .get(&index.components[self.at])
+            .filter(|_| self.link.has(LinkageFlag::OneDefinitionPerName));
+        let is_rival = |name: &str| rivals.is_some_and(|r| r.contains(name));
+        let compiled = &self.compiled;
+        let mut out = BTreeMap::new();
+        for &f in compiled
+            .includers
+            .iter()
+            .chain(&compiled.reach)
+            .chain([&self.at])
+        {
+            for &di in &index.by_file[f] {
+                let d = &defs[di];
+                let linked = (self.linked)(d);
+                let rival = linked && is_rival(&d.name);
+                if rival || (!linked && f != self.at && compiled.reach.contains(&f)) {
+                    out.insert(d.name.as_str(), is_rival(&d.name));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The names a file's visibility map answers for: those it reads across the boundary, and
+/// with them those its own definitions `own` declare. The first is the read names alone.
+pub(crate) fn looked_up(
+    file: &FileDigest,
+    defs: &[CorpusDef],
+    own: &[usize],
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let read: BTreeSet<String> = unbound_references(file)
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
+    let declared = own.iter().map(|&di| defs[di].name.clone());
+    let wanted = read.iter().cloned().chain(declared).collect();
+    (read, wanted)
 }
 
 /// A file's cross-file candidates: per name, indices into the symbol table's definitions.
@@ -1959,6 +2126,27 @@ pub type Visible = BTreeMap<String, Vec<usize>>;
 /// Records that `name` reaches definition `di`.
 pub(crate) fn see(names: &mut Visible, name: String, di: usize) {
     names.entry(name).or_default().push(di);
+}
+
+/// What a translation-unit file sees beyond the linked definitions its group shares: the
+/// shared ones it does not see, its own and the rivals a build of it leaves out, and the
+/// unlinked ones its includes reach. `exact` lists the rival names it narrows itself, which
+/// the narrowing shared by its directory leaves alone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UnitSight<'a> {
+    unseen: Vec<usize>,
+    seen: Vec<usize>,
+    exact: Vec<&'a str>,
+}
+
+/// The reach translation-unit files give the definitions they can reference across the
+/// boundary, which their [`Visible`] maps list only by the names they read or declare.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UnitReach {
+    /// Per file, whether it is a translation-unit file `reach` counts.
+    pub files: Vec<bool>,
+    /// Per definition, the units of those files that can reference it.
+    pub reach: Vec<usize>,
 }
 
 /// The corpus-wide lookups the per-file visibility readings share: the symbol table and
@@ -1974,7 +2162,13 @@ pub(crate) struct VisibilityIndex<'a> {
     pub includes: &'a [Vec<usize>],
     /// The files including each file directly.
     pub included_by: &'a [Vec<usize>],
+    /// The files a translation unit rooted at each file compiles, sorted, read on first use.
+    pub compiled: Vec<OnceLock<Vec<usize>>>,
     pub by_component: HashMap<usize, Vec<usize>>,
+    /// The definitions of each inclusion component, by name.
+    pub by_name: HashMap<(usize, &'a str), Vec<usize>>,
+    /// Per inclusion component, the names a linker joins from two or more of its files.
+    pub rivals: HashMap<usize, BTreeSet<&'a str>>,
     pub by_file: Vec<Vec<usize>>,
     pub by_dir: HashMap<&'a str, Vec<usize>>,
     /// The directory components of each file's path.
@@ -1986,7 +2180,7 @@ pub(crate) struct VisibilityIndex<'a> {
     pub files: &'a [FileDigest],
 }
 
-impl VisibilityIndex<'_> {
+impl<'a> VisibilityIndex<'a> {
     fn splice(&self, file: usize) -> &[String] {
         self.splices[file].as_deref().unwrap_or_default()
     }
@@ -2012,35 +2206,141 @@ impl VisibilityIndex<'_> {
             && here[splice.len()..] == *d.module_path
     }
 
-    /// The corpus definitions file `at` can reference across the boundary, by name.
-    pub fn file_visible(&self, at: usize) -> Visible {
+    /// The corpus definitions file `at` can reference across the boundary, by name, and for
+    /// a translation-unit file what it sees beyond the names it reads or declares.
+    pub fn file_visible(&self, at: usize) -> (Visible, Option<UnitSight<'a>>) {
         let Some(link) = linkage(self.files[at].language()) else {
-            return Visible::new();
+            return (Visible::new(), None);
         };
         let dir = || {
             self.by_dir
                 .get(posix_dirname(self.corpus.path(at)))
                 .map_or(&[][..], Vec::as_slice)
         };
-        match link.model {
-            LinkageModel::Splice => {
+        let names = match (link.model, link.external_linkage) {
+            (LinkageModel::Splice, Some(linked)) => {
+                let (names, sight) = self.unit_visible(at, link, linked);
+                return (names, Some(sight));
+            }
+            (LinkageModel::Splice, None) => {
                 let members = self
                     .by_component
                     .get(&self.components[at])
                     .map_or(&[][..], Vec::as_slice);
                 self.member_visible(at, link, members)
             }
-            LinkageModel::Directory => self.member_visible(at, link, dir()),
-            LinkageModel::Package => merge_visible(
+            (LinkageModel::Directory, _) => self.member_visible(at, link, dir()),
+            (LinkageModel::Package, _) => merge_visible(
                 self.import_visible(at, link),
                 self.package_visible(at, dir()),
             ),
-            LinkageModel::Import => self.import_visible(at, link),
-            LinkageModel::Namespace => {
+            (LinkageModel::Import, _) => self.import_visible(at, link),
+            (LinkageModel::Namespace, _) => {
                 self.namespaces
                     .visible(self.files, self.defs, &self.by_file[at], at)
             }
-            LinkageModel::Module => self.module_visible(at, link),
+            (LinkageModel::Module, _) => self.module_visible(at, link),
+        };
+        (names, None)
+    }
+
+    /// The reach the translation-unit files of `sights` give each definition. The files of
+    /// one inclusion component, language and splice namespace see the same linked
+    /// definitions bar their own sight, so those are counted once per group. A rival name
+    /// narrows alike for every file of a group and directory that compiles with none of its
+    /// definitions, so it is narrowed once per directory, and a file's `exact` names undo
+    /// that for the names it narrows itself.
+    pub fn unit_reach(&self, sights: &[Option<UnitSight<'a>>]) -> UnitReach {
+        let mut reach = vec![0; self.defs.len()];
+        let mut lost = vec![0; self.defs.len()];
+        let mut groups: HashMap<(usize, &str, &[String]), usize> = HashMap::new();
+        let mut group_units: Vec<(usize, usize)> = Vec::new();
+        let mut cells: HashMap<(usize, &str), (usize, usize)> = HashMap::new();
+        let mut exact = Vec::new();
+        for (at, sight) in sights.iter().enumerate() {
+            let Some(sight) = sight else {
+                continue;
+            };
+            let units = self.files[at].index().units().len();
+            if units == 0 {
+                continue;
+            }
+            let key = (
+                self.components[at],
+                self.files[at].language(),
+                self.splice(at),
+            );
+            let next = group_units.len();
+            let group = *groups.entry(key).or_insert(next);
+            if group == next {
+                group_units.push((at, 0));
+            }
+            group_units[group].1 += units;
+            let cell = cells
+                .entry((group, posix_dirname(self.corpus.path(at))))
+                .or_insert((at, 0));
+            cell.1 += units;
+            for &di in &sight.unseen {
+                lost[di] += units;
+            }
+            for &di in &sight.seen {
+                reach[di] += units;
+            }
+            for &name in &sight.exact {
+                exact.push((at, group, name, units));
+            }
+        }
+        let shared = |at: usize, name: Option<&str>| -> Vec<usize> {
+            let link = linkage(self.files[at].language()).expect("a sight comes from a linkage");
+            let here = self.splice(at);
+            let members = match name {
+                Some(name) => self.by_name.get(&(self.components[at], name)),
+                None => self.by_component.get(&self.components[at]),
+            };
+            members
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .copied()
+                .filter(|&di| self.shares(link, &self.defs[di], here))
+                .collect()
+        };
+        for &(at, units) in &group_units {
+            for di in shared(at, None) {
+                reach[di] += units;
+            }
+        }
+        let narrowed: HashMap<(usize, &str, &str), (usize, Vec<usize>)> = cells
+            .par_iter()
+            .flat_map_iter(|(&(group, dir), &(at, units))| {
+                let narrows = linkage(self.files[at].language())
+                    .is_some_and(|l| l.has(LinkageFlag::OneDefinitionPerName));
+                let rivals = self.rivals.get(&self.components[at]).filter(|_| narrows);
+                rivals.into_iter().flatten().map(move |&name| {
+                    let found = shared(at, Some(name));
+                    let mut kept = found.clone();
+                    self.keep_one_program(&self.dirs[at], &mut kept, None);
+                    let dropped = found.into_iter().filter(|di| !kept.contains(di)).collect();
+                    ((group, dir, name), (units, dropped))
+                })
+            })
+            .collect();
+        for (units, dropped) in narrowed.values() {
+            for &di in dropped {
+                lost[di] += units;
+            }
+        }
+        for (at, group, name, units) in exact {
+            let dir = posix_dirname(self.corpus.path(at));
+            for &di in &narrowed[&(group, dir, name)].1 {
+                reach[di] += units;
+            }
+        }
+        for (r, l) in reach.iter_mut().zip(lost) {
+            *r -= l;
+        }
+        UnitReach {
+            files: sights.iter().map(Option::is_some).collect(),
+            reach,
         }
     }
 
@@ -2052,7 +2352,6 @@ impl VisibilityIndex<'_> {
         let mut names = Visible::new();
         let here = self.splice(at);
         let none = BTreeSet::new();
-        let unit = link.external_linkage.map(|linked| (linked, self.reach(at)));
         let namespace = link
             .has(LinkageFlag::SplicePerRoot)
             .then(|| self.namespace(at));
@@ -2062,11 +2361,7 @@ impl VisibilityIndex<'_> {
             BTreeSet::new()
         };
         let hidden = |d: &CorpusDef| {
-            d.file == at
-                || unit
-                    .as_ref()
-                    .is_some_and(|(linked, (_, reach))| !linked(d) && !reach.contains(&d.file))
-                || namespace.as_ref().is_some_and(|ns| !ns.contains(&d.file))
+            d.file == at || namespace.as_ref().is_some_and(|ns| !ns.contains(&d.file))
         };
         for &di in members {
             let d = &self.defs[di];
@@ -2080,42 +2375,58 @@ impl VisibilityIndex<'_> {
                 see(&mut names, key, di);
             }
         }
-        if let Some((_, (includers, reach))) = unit
-            .as_ref()
-            .filter(|_| link.has(LinkageFlag::OneDefinitionPerName))
-        {
-            let roots: Vec<usize> = includers
-                .iter()
-                .copied()
-                .chain([at])
-                .filter(|&f| self.included_by[f].is_empty())
-                .collect();
-            let unit = CompiledWith {
-                includers,
-                reach,
-                units: roots.iter().map(|_| OnceCell::new()).collect(),
-                roots,
-            };
-            for candidates in names.values_mut() {
-                self.keep_one_program(at, candidates, &unit);
-            }
-        }
         names
     }
 
-    /// Narrows the definitions a name in `at` reaches to those a build of `at` links. A build
-    /// links one definition per name, so several files defining one mean several programs,
-    /// as each example's `main`, or several builds, as each platform's port. Per namespace,
-    /// a definition in a file `at` compiles with stays, as a test's `do_test` for the driver
-    /// it includes. When those leave some translation unit holding `at` without one, as a
-    /// header's includers mostly do, the closest of the rest by directory join them, ties
-    /// kept: a portable file links whichever platform's port a build picks.
-    fn keep_one_program(&self, at: usize, candidates: &mut Vec<usize>, unit: &CompiledWith<'_>) {
+    /// What translation-unit file `at` sees of its inclusion component, by the names it
+    /// reads or declares, and its [`UnitSight`]. A file without units reaches nothing, so
+    /// its sight stays empty.
+    fn unit_visible(
+        &self,
+        at: usize,
+        link: &'static Linkage,
+        linked: fn(&CorpusDef) -> bool,
+    ) -> (Visible, UnitSight<'a>) {
+        let unit = TranslationUnit::new(self, at, link, linked);
+        let sight = if self.files[at].index().units().is_empty() {
+            UnitSight::default()
+        } else {
+            unit.sight()
+        };
+        (unit.names(), sight)
+    }
+
+    /// Whether a file of `link` spliced into namespace `here` names `d` once it can see it:
+    /// the language exports it, or it shares that namespace.
+    fn joins(&self, link: &Linkage, d: &CorpusDef, here: &[String]) -> bool {
+        (link.is_exported)(d, &BTreeSet::new()) || self.in_namespace(d, here)
+    }
+
+    /// Whether every file of `link` spliced into namespace `here` across its inclusion
+    /// component names `d`: the linker joins it, and the file [`Self::joins`] it.
+    fn shares(&self, link: &Linkage, d: &CorpusDef, here: &[String]) -> bool {
+        link.external_linkage.is_some_and(|linked| linked(d)) && self.joins(link, d, here)
+    }
+
+    /// Narrows the definitions a name reaches from a file in directory `here` to those a
+    /// build of the file links. A build links one definition per name, so several files
+    /// defining one mean several programs, as each example's `main`, or several builds, as
+    /// each platform's port. Per namespace, a definition in a file `unit` compiles with
+    /// stays, as a test's `do_test` for the driver it includes. When those leave some
+    /// translation unit holding the file without one, as a header's includers mostly do, or
+    /// `unit` is `None` for a file compiling with none of them, the closest of the rest by
+    /// directory join them, ties kept: a portable file links whichever platform's port a
+    /// build picks.
+    fn keep_one_program(
+        &self,
+        here: &[&str],
+        candidates: &mut Vec<usize>,
+        unit: Option<&CompiledWith>,
+    ) {
         let file = |di: usize| self.defs[di].file;
         if candidates.iter().all(|&di| file(di) == file(candidates[0])) {
             return;
         }
-        let here = &self.dirs[at];
         let mut kept = vec![false; candidates.len()];
         let mut namespaces: Vec<Namespace> = Vec::new();
         for &di in candidates.iter() {
@@ -2128,13 +2439,13 @@ impl VisibilityIndex<'_> {
                 (0..candidates.len()).filter(|&k| self.defs[candidates[k]].namespace == namespace)
             };
             let own: Vec<usize> = rivals()
-                .filter(|&k| unit.holds(file(candidates[k])))
+                .filter(|&k| unit.is_some_and(|unit| unit.holds(file(candidates[k]))))
                 .collect();
             for &k in &own {
                 kept[k] = true;
             }
             let own_files: Vec<usize> = own.iter().map(|&k| file(candidates[k])).collect();
-            if !own_files.is_empty() && self.covers(unit, &own_files) {
+            if unit.is_some_and(|unit| !own_files.is_empty() && self.covers(unit, &own_files)) {
                 continue;
             }
             let near = |k: usize| closeness(here, &self.dirs[file(candidates[k])]);
@@ -2149,14 +2460,14 @@ impl VisibilityIndex<'_> {
     }
 
     /// Whether every translation unit holding a file compiles one of `files`.
-    fn covers(&self, unit: &CompiledWith<'_>, files: &[usize]) -> bool {
-        unit.roots.iter().zip(&unit.units).all(|(&root, compiled)| {
-            let compiled = compiled.get_or_init(|| {
+    fn covers(&self, unit: &CompiledWith, files: &[usize]) -> bool {
+        unit.roots.iter().all(|&root| {
+            let compiled = self.compiled[root].get_or_init(|| {
                 let mut out = closure(self.includes, [root]);
                 out.insert(root);
-                out
+                out.into_iter().collect()
             });
-            files.iter().any(|f| compiled.contains(f))
+            files.iter().any(|f| compiled.binary_search(f).is_ok())
         })
     }
 

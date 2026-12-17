@@ -284,7 +284,7 @@ fn a_splice_language_that_reaches_no_namespace_keeps_bare_names() {
     let files = digest(&[
         ("c", "main.c", "#include \"a.c\"\n#include \"b.c\"\n"),
         ("c", "a.c", "int helper(void) { return 1; }\n"),
-        ("c", "b.c", "int other(void) { return 2; }\n"),
+        ("c", "b.c", "int other(void) { return helper(); }\n"),
     ]);
     let names = visible_names(&files, 2);
     assert!(names.contains("helper"));
@@ -302,7 +302,7 @@ fn a_c_static_stays_in_its_translation_unit() {
                 ("uv.h", "int api(void);\n"),
                 (
                     "src/timer.c",
-                    "#include \"../uv.h\"\nint start(int cb) { return cb; }\n",
+                    "#include \"../uv.h\"\nint start(void) { struct ctx c; cb(); return api(); }\n",
                 ),
                 (
                     "test/loop.c",
@@ -329,12 +329,12 @@ fn a_c_header_static_reaches_every_file_including_it() {
         (
             "c",
             "outer.h",
-            "#include \"inner.h\"\nstatic inline int near(void) { return deep(); }\n",
+            "#include \"inner.h\"\nstatic inline int near(void) { struct mine m; return deep() + own(); }\n",
         ),
         (
             "c",
             "main.c",
-            "#include \"outer.h\"\nstatic int own(void) { return near(); }\nstruct mine { int v; };\n",
+            "#include \"outer.h\"\nstatic int own(void) { struct node n; return near() + deep(); }\nstruct mine { int v; };\n",
         ),
     ]);
     let main = visible_names(&files, 2);
@@ -355,12 +355,12 @@ fn a_c_header_sees_what_its_includers_reach() {
         (
             "c",
             "types.h",
-            "static inline int one(void) { return 1; }\n",
+            "static inline int one(void) { return two(); }\n",
         ),
         (
             "c",
             "api.h",
-            "static inline int two(void) { return one() + 1; }\n",
+            "static inline int two(void) { return one() + own() + theirs(); }\n",
         ),
         (
             "c",
@@ -379,6 +379,170 @@ fn a_c_header_sees_what_its_includers_reach() {
     assert!(!header.contains("theirs"), "{header:?}");
     let types = visible_names(&files, 0);
     assert!(types.contains("two"), "{types:?}");
+}
+
+// A C file lists only the names it reads or declares, since one inclusion component can join
+// thousands of files.
+#[test]
+fn a_c_file_lists_only_the_names_it_reads_or_declares() {
+    let files = digest_in(
+        "c",
+        &[
+            ("h.h", "int used(void);\n"),
+            (
+                "a.c",
+                "#include \"h.h\"\nint used(void) { return 1; }\nint unused(void) { return 2; }\n",
+            ),
+            ("b.c", "#include \"h.h\"\nint f(void) { return used(); }\n"),
+        ],
+    );
+    assert_eq!(
+        visible_names(&files, 2),
+        BTreeSet::from(["used".to_owned()])
+    );
+}
+
+// A C definition's reach counts the units of every file that could reference it, read or
+// not: a linked function's across its component, bar a file whose build links a rival, and a
+// `static` one's in the files compiling it.
+#[test]
+fn a_c_definition_reaches_every_file_that_could_link_it() {
+    let files = digest_in(
+        "c",
+        &[
+            (
+                "h.h",
+                "int api(void);\nstatic inline int inl(void) { return 0; }\n",
+            ),
+            (
+                "a.c",
+                "#include \"h.h\"\nint api(void) { return 1; }\nint main(void) { return 0; }\n",
+            ),
+            (
+                "b.c",
+                "#include \"h.h\"\nvoid f(void) {}\nvoid g(void) {}\n",
+            ),
+            (
+                "x/c.c",
+                "#include \"../h.h\"\nint main(void) { return api(); }\n",
+            ),
+            ("x/d.c", "#include \"../h.h\"\nvoid k(void) {}\n"),
+        ],
+    );
+    let table = corpus_symbols(&files);
+    let reach = resolve_linkage(&files, &table, &[]).reach;
+    let units = |f: usize| files[f].index().units().len();
+    assert_eq!(
+        reach[def_in(&table, 1, "api")],
+        units(0) + units(2) + units(3) + units(4)
+    );
+    assert_eq!(
+        reach[def_in(&table, 0, "inl")],
+        units(1) + units(2) + units(3) + units(4)
+    );
+    assert_eq!(
+        reach[def_in(&table, 1, "main")],
+        units(0) + units(2) + units(3)
+    );
+}
+
+/// The index of the definition of `name` in `files[file]`.
+fn def_in(table: &deadhead_core::SymbolTable, file: usize, name: &str) -> usize {
+    table
+        .defs
+        .iter()
+        .position(|d| d.file == file && d.name == name)
+        .unwrap()
+}
+
+// A driver each test includes keeps the `do_test` of every test including it, since each of
+// its translation units compiles one, so a `do_test` elsewhere is out of its reach. Each test
+// reaches its sibling's, the closest of the rest.
+#[test]
+fn a_c_rival_an_includer_defines_keeps_the_others_out_of_reach() {
+    let driver = "#include \"../support/drv.c\"\n";
+    let files = digest_in(
+        "c",
+        &[
+            (
+                "support/drv.c",
+                "#include \"check.h\"\nint do_test(void);\nint main(void) { return do_test(); }\n",
+            ),
+            ("support/check.h", "void check(int ok);\n"),
+            (
+                "tests/t1.c",
+                &format!("int do_test(void) {{ return 0; }}\n{driver}"),
+            ),
+            (
+                "tests/t2.c",
+                &format!("int do_test(void) {{ return 0; }}\n{driver}"),
+            ),
+            (
+                "other/o.c",
+                "#include \"../support/check.h\"\nint do_test(void) { return 1; }\nvoid use(void) {}\n",
+            ),
+        ],
+    );
+    let table = corpus_symbols(&files);
+    let reach = resolve_linkage(&files, &table, &[]).reach;
+    let units = |f: usize| files[f].index().units().len();
+    assert_eq!(reach[def_in(&table, 4, "do_test")], 0);
+    assert_eq!(
+        reach[def_in(&table, 2, "do_test")],
+        units(0) + units(3) + units(4)
+    );
+}
+
+// A `static` definition a file compiles with wins over a linked one of the same name, so
+// the linked one is out of that file's reach and the `static` one in it.
+#[test]
+fn a_c_static_a_file_compiles_with_keeps_a_linked_rival_out_of_reach() {
+    let files = digest_in(
+        "c",
+        &[
+            ("h.h", "static inline int helper(void) { return 0; }\n"),
+            (
+                "a.c",
+                "#include \"h.h\"\nint run(void) { return helper(); }\n",
+            ),
+            ("b/x.c", "int helper(void) { return 1; }\n"),
+        ],
+    );
+    let table = corpus_symbols(&files);
+    let reach = resolve_linkage(&files, &table, &[]).reach;
+    let units = |f: usize| files[f].index().units().len();
+    assert_eq!(reach[def_in(&table, 0, "helper")], units(1));
+    assert_eq!(reach[def_in(&table, 2, "helper")], 0);
+}
+
+// C++ overloads let same-named functions coexist, so a C++ file sharing a component with C
+// files reaches every definition of a name, where a C file beside it reaches the closest.
+#[test]
+fn a_cpp_file_in_a_c_component_reaches_every_rival() {
+    let header = "#include \"../inc/h.h\"\n";
+    let files = digest(&[
+        ("c", "inc/h.h", "int run(void);\n"),
+        (
+            "c",
+            "a/one.c",
+            &format!("{header}int run(void) {{ return 1; }}\n"),
+        ),
+        (
+            "c",
+            "b/two.c",
+            &format!("{header}int run(void) {{ return 2; }}\n"),
+        ),
+        (
+            "cpp",
+            "a/three.cpp",
+            &format!("{header}int go() {{ return 0; }}\n"),
+        ),
+        ("c", "a/four.c", &format!("{header}void k(void) {{}}\n")),
+    ]);
+    let table = corpus_symbols(&files);
+    let reach = resolve_linkage(&files, &table, &[]).reach;
+    let units = |f: usize| files[f].index().units().len();
+    assert_eq!(reach[def_in(&table, 2, "run")], units(1) + units(3));
 }
 
 // A program links one `main`. Examples sharing a header with the tests are other programs,
@@ -567,7 +731,10 @@ fn a_c_include_off_the_relative_path_resolves_by_suffix() {
                     "static inline int shared(void) { return 0; }\n",
                 ),
                 ("src/unix/internal.h", "#include \"common.h\"\n"),
-                ("src/unix/core.c", "#include \"internal.h\"\n"),
+                (
+                    "src/unix/core.c",
+                    "#include \"internal.h\"\nint f(void) { return shared(); }\n",
+                ),
             ],
         ),
         2,
@@ -589,7 +756,7 @@ fn a_cpp_angle_include_of_a_corpus_header_links() {
                 ),
                 (
                     "tests/t.cpp",
-                    "#include <vector>\n#include <catch2/catch_tostring.hpp>\n",
+                    "#include <vector>\n#include <catch2/catch_tostring.hpp>\nint f() { return stringify(); }\n",
                 ),
             ],
         ),
@@ -611,8 +778,14 @@ fn a_c_angle_include_reaches_no_header_off_the_implied_include_paths() {
                 "include/uv/errno.h",
                 "#include <errno.h>\nstatic inline int uv_err(void) { return 0; }\n",
             ),
-            ("src/core.c", "#include <uv.h>\n"),
-            ("test/t.c", "#include <errno.h>\n"),
+            (
+                "src/core.c",
+                "#include <uv.h>\nint f(void) { return uv_err(); }\n",
+            ),
+            (
+                "test/t.c",
+                "#include <errno.h>\nint f(void) { return uv_err(); }\n",
+            ),
         ],
     );
     assert_sees(&files, 2, &["uv_err"], &[]);
@@ -627,7 +800,10 @@ fn a_c_angle_include_reaches_a_header_at_a_scan_root() {
         "c",
         &[
             ("p1/config.h", "static inline int cfg(void) { return 0; }\n"),
-            ("p1/src/main.c", "#include <config.h>\n"),
+            (
+                "p1/src/main.c",
+                "#include <config.h>\nint f(void) { return cfg(); }\n",
+            ),
             ("p2/other.c", "int other(void) { return 1; }\n"),
         ],
     );

@@ -12,7 +12,7 @@ use rayon::prelude::*;
 use crate::community::communities;
 use crate::digest::FileDigest;
 use crate::graph_edges::{COHESION_UBIQUITY, binding_groups};
-use crate::linkage::{CorpusDef, Visible};
+use crate::linkage::{CorpusDef, UnitReach, Visible};
 use crate::namespaces::{NamespaceIndex, links_by_namespace};
 use crate::resolution::{ResolvedLinkage, SymbolTable};
 
@@ -132,22 +132,24 @@ fn ubiquity_threshold(reach: usize) -> usize {
 /// Per definition, the number of units that can reference it across the file boundary: the
 /// population its reference breadth is measured against. A file's own definitions are
 /// outside its `visible` map, so this counts the same population the cross-file references
-/// draw from.
+/// draw from. `units` counts the translation-unit files, whose maps list only the names they
+/// read or declare.
 pub(crate) fn definition_reach(
     files: &[FileDigest],
     visible: &[Visible],
+    units: &UnitReach,
     namespaces: &NamespaceIndex,
     defs: &[CorpusDef],
 ) -> Vec<usize> {
-    let mut reach = vec![0; defs.len()];
-    for (f, seen) in files.iter().zip(visible) {
-        let units = f.index().units().len();
-        if units == 0 || links_by_namespace(f) {
+    let mut reach = units.reach.clone();
+    for ((f, seen), &counted) in files.iter().zip(visible).zip(&units.files) {
+        let count = f.index().units().len();
+        if count == 0 || counted || links_by_namespace(f) {
             continue;
         }
         let distinct: BTreeSet<usize> = seen.values().flatten().copied().collect();
         for di in distinct {
-            reach[di] += units;
+            reach[di] += count;
         }
     }
     namespaces.add_reach(files, defs, visible, &mut reach);
