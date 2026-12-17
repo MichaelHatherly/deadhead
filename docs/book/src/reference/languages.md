@@ -221,7 +221,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@finally` | a `finally` clause | all but bash, c, cpp, go, lua, rust, swift, zig |
 | `@call` | a call | all |
 | `@binary_expr` | a binary expression, whose operands `identical_operands` compares | all |
-| `@conditional` | an `if`, for `npath` and `duplicate_branches`; also an Elixir `unless`, `case`, `cond` or `receive`, Python `match`, Ruby `unless`, `elsif` or `case`, or Swift `guard` | all |
+| `@conditional` | an `if`, for `npath` and `duplicate_branches`; also an Elixir `unless`, `case` or `cond`, Python `match`, Ruby `unless`, `elsif` or `case`, or Swift `guard` | all |
 | `@terminal` | a statement that leaves its block: return, break, continue, throw, Bash's `exit`, a call that never returns (Rust's panicking macros, Go's `panic`) | all |
 | `@jump_target` | a label a `goto` or `switch` lands on, a Swift `#if` directive, or an Elixir `else`, `rescue`, `catch` or `after` block, which makes the code after it reachable | only c, cpp, csharp, elixir, lua, php, swift |
 | `@label` | a label's name where a label can also name a loop; its statement is a jump target only when a `@goto` in the same callable names it | only go |
@@ -235,6 +235,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@payload` | a name a conditional expression binds for an arm, Zig's `\|v\|`, which `npath` reads as neither arm nor condition | only zig |
 | `@try` | a try statement, for `npath` | all but bash, c, go, lua, ruby, rust, zig |
 | `@case` | a switch case, for `npath` | all but julia, lua |
+| `@default_arm` | the arm a conditional takes when no other arm's condition holds, an `else` or a `case` arm matching anything; without one, `duplicate_branches` never compares a flat chain or `case` | only bash, elixir, julia, lua, php, python, ruby |
 | `@def_name` | a callable's own name where the first identifier is not it | all but bash, python, rust |
 | `@name_attribute` | an attribute after a `@def_name` that leaves the name ending its declaration, Lua's `<const>` | only lua |
 | `@init` | work done in a signature, such as initialisation or a bound the compiler checks, so a body holding nothing is not empty | only cpp, csharp, php, rust, swift, typescript |

@@ -255,8 +255,19 @@ A conditional whose branches are all identical, so the condition decides nothing
 
 Arms are compared from their first statement, so a keyword a grammar keeps inside the arm,
 Ruby's `else`, does not tell two arms apart. A Ruby `case` is compared like an `if`, its
-`when` arms and `else` alike, and so is an Elixir `case`. Any other `switch` or `match` is
-never compared: its arms hold statements or an expression, a block only sometimes.
+`when` arms and `else` alike, and so are a Python `match` and an Elixir `case` or `cond`. An
+Elixir `receive` takes the message its arm matches out of the mailbox, so it is never
+compared. Any other `switch` or `match` is never compared: its arms hold statements or an
+expression, a block only sometimes. A PHP `if` arm written as a bare statement compares
+with a braced one.
+
+A chain of `elif` arms, or a `case`, is compared only when it has an `else` or an arm that
+matches anything, and only when every arm holds code. Otherwise a value that no arm takes,
+or that takes an empty arm, runs nothing, so the condition still decides whether the code
+runs. A Ruby `case` with only `when` arms is never reported, nor is a Python `if c: g()`
+followed by `elif d: g()` with no `else`. A Python `match` compares its `case` arms when one
+is `case _:` or a bare capture. An Elixir `cond` takes any truthy literal arm, such as
+`true ->` or `:else ->`, as its default.
 
 deadhead runs this rule from Lua it bundles: [`crates/deadhead-lua/lua/flags/duplicate_branches.lua`](https://github.com/MichaelHatherly/deadhead/blob/main/crates/deadhead-lua/lua/flags/duplicate_branches.lua).
 

@@ -117,6 +117,7 @@
 (binary) @binary_expr
 
 [(if) (unless) (elsif) (case)] @conditional
+(case (else) @default_arm)
 
 [(return) (break) (next)] @terminal
 

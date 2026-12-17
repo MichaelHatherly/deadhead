@@ -94,14 +94,17 @@
  (#eq? @_k "for"))
 
 ; `case`, `cond` and `receive` choose among arms. Every arm is a path; an arm matching
-; anything, `_ ->` or a bare variable in a `case`, or `true ->` in a `cond`, is the default
-; and no decision, as a `switch`'s `default` is none. A `case` arm on the literal `true`,
-; `false` or `nil` reads like a variable but matches one value.
+; anything, `_ ->` or a bare variable in a `case`, or a truthy literal such as `true ->` or
+; `:else ->` in a `cond`, is the default and no decision, as a `switch`'s `default` is none.
+; A `case` arm on the literal `true`, `false` or `nil` reads like a variable but matches one
+; value, and a `cond` arm on `:false` or `:nil` never runs.
 ; A pattern step holds at most three captures, so a `case` takes its fourth from a second.
 ((call target: (identifier) @_k) @multiway @switch @nesting
  (#any-of? @_k "case" "cond" "receive"))
+; A `receive` takes the message its arm matches out of the mailbox, so identical arms still
+; decide which message goes: `duplicate_branches` never compares one.
 ((call target: (identifier) @_k) @conditional
- (#any-of? @_k "case" "cond" "receive"))
+ (#any-of? @_k "case" "cond"))
 ((call target: (identifier) @_k (do_block (stab_clause) @arm @case))
  (#any-of? @_k "case" "cond" "receive"))
 ((call target: (identifier) @_k (do_block (stab_clause) @decision))
@@ -112,7 +115,18 @@
  (#match? @decision "^(true|false|nil)\\s*->"))
 ((call target: (identifier) @_k (do_block (stab_clause) @decision))
  (#eq? @_k "cond")
- (#not-match? @decision "^true\\s*->"))
+ (#not-match? @decision "^(true|:[A-Za-z_][A-Za-z0-9_]*[?!]?|-?[0-9][0-9_.]*|\"[^\"]*\")\\s*->"))
+((call target: (identifier) @_k (do_block (stab_clause) @decision))
+ (#eq? @_k "cond")
+ (#match? @decision "^:(false|nil)\\s*->"))
+((call target: (identifier) @_k (do_block (stab_clause) @default_arm))
+ (#eq? @_k "case")
+ (#match? @default_arm "^[_a-z][A-Za-z0-9_]*\\s*->")
+ (#not-match? @default_arm "^(true|false|nil)\\s*->"))
+((call target: (identifier) @_k (do_block (stab_clause) @default_arm))
+ (#eq? @_k "cond")
+ (#match? @default_arm "^(true|:[A-Za-z_][A-Za-z0-9_]*[?!]?|-?[0-9][0-9_.]*|\"[^\"]*\")\\s*->")
+ (#not-match? @default_arm "^:(false|nil)\\s*->"))
 ; A `receive` timeout is one more path.
 ((call target: (identifier) @_k (do_block (after_block (stab_clause) @decision)))
  (#eq? @_k "receive"))
