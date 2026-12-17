@@ -123,7 +123,7 @@ fn layout(dir: &str, spec: &Layout, entry: &str) -> Vec<(String, String)> {
 fn corpus(sources: &[(String, String)]) -> (Vec<FileDigest>, Vec<String>, FileGraph) {
     let files = digest_julia(sources);
     let table = corpus_symbols(&files);
-    let fg = build_file_graph(&files, &table, &resolve_linkage(&files, &table));
+    let fg = build_file_graph(&files, &table, &resolve_linkage(&files, &table, &[]));
     let paths = sources.iter().map(|(p, _)| p.clone()).collect();
     (files, paths, fg)
 }

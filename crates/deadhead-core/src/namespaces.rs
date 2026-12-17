@@ -7,10 +7,9 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::digest::FileDigest;
 use crate::linkage::{
-    CorpusDef, LinkageFlag, LinkageModel, Visibility, Visible, is_type_kind, linkage,
+    CorpusDef, LinkageFlag, LinkageModel, Visibility, Visible, is_type_kind, linkage, looked_up,
     module_path_of, see,
 };
-use crate::resolution::unbound_references;
 
 /// The corpus definitions a [`LinkageModel::Namespace`] language reaches by namespace, each
 /// keyed by name: each top-level type, and each other top-level declaration where
@@ -134,12 +133,7 @@ impl NamespaceIndex {
             .iter()
             .filter_map(|key| self.members.get(key))
             .collect();
-        let read: BTreeSet<String> = unbound_references(&files[at])
-            .into_iter()
-            .map(|r| r.name)
-            .collect();
-        let declared = own.iter().map(|&di| defs[di].name.clone());
-        let wanted: BTreeSet<String> = read.iter().cloned().chain(declared).collect();
+        let (read, wanted) = looked_up(&files[at], defs, own);
         let fallback = has_flag(&files[at], LinkageFlag::ProjectOpensNamespaces);
         let mut names = Visible::new();
         for name in wanted {

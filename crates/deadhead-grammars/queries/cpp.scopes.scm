@@ -19,10 +19,17 @@
 (namespace_definition) @scope
 
 ; --- Function and method names (hoisted) ---
-(function_definition declarator: (function_declarator declarator: [
+; A function needs a type, except a constructor in its class. A typeless one elsewhere,
+; `TEST_CASE() {`, is a macro invocation before a block and defines no name.
+(function_definition type: (_) declarator: (function_declarator declarator: [
   (identifier) @definition.function
   (field_identifier) @definition.function
 ]))
+(field_declaration_list [
+  (function_definition !type declarator: (function_declarator declarator: (identifier) @definition.function))
+  (template_declaration
+    (function_definition !type declarator: (function_declarator declarator: (identifier) @definition.function)))
+])
 
 ; --- Type names (hoisted) ---
 ; Only a body defines a type; a forward declaration names one defined elsewhere. A class

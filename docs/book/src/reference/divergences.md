@@ -1802,6 +1802,58 @@ On glibc 224 quoted includes match several files: 153 now pick one and 71 tie (`
 finding moves: both `config.h` files hold only macros, which define nothing deadhead reads. The twelve
 snapshot corpora hold no ambiguous include and do not move.
 
+## An angle-bracket include of a corpus header links
+
+Dendro.jl reads only quoted `#include`s, so a project including its own headers as
+`#include <catch2/catch_test_macros.hpp>` links none of its files. The port reads an
+angle-bracket include as a compiler searches one: off the `-I` paths alone, never beside the
+including file. Those paths are outside the scan, so the port infers them. Each scan root is
+one, as a build's `-I.` names its project's top. Every include of two or more components that
+resolves to a corpus file `D/path` implies another, `D`: an angle include matching one file by
+suffix, or a quoted one, beside its includer or by suffix. A one-component include implies
+nothing, since any directory holding a same-named file would satisfy it. An angle include
+resolves only to `D/path` for an inferred `D`. The order of the `-I` paths is unknown and the
+includer's place says nothing, so one found under two inferred paths resolves to nothing.
+
+On libuv, `include/uv.h` includes `"uv/errno.h"`, which implies `include`, so `<uv.h>` reaches
+`include/uv.h`. Nothing implies `include/uv`, so `<errno.h>` stays the system header and does
+not reach `include/uv/errno.h`. On Catch2, `<catch2/...>` implies `src`, and about 1300
+includes link. `<vector>` and `<stdio.h>` link nothing.
+
+Catch2 declares its functions inside `namespace Catch`, which no cross-file reference reaches,
+so its placement rules, file-graph rules and `unreferenced` do not move. On libuv the example
+programs under `docs/code` include `<uv.h>` and now reach libuv's functions.
+`incoherent_package` 2 to 12: each new finding is one of those example directories, whose
+callbacks group with the tests calling the same functions. `misplaced` 10 to 11, as
+`uv__inotify_read` in `src/unix/linux.c` proposes `src/queue.h`. `scattered` and
+`split_audience` keep their counts but move between functions, `uv_thread_create` among them
+now that the examples call it. The `dependency_cycle` tangle grows from 65 to 72 files and from 75 to 79 cuts. Each
+example's `main` stays its own program, since a C call keeps the definitions one build of its
+file links: `test/freertos/mps2/startup.c` still calls only `test/freertos/main.c`.
+
+glibc includes its own headers in angle brackets throughout, so most of its files join one
+translation-unit component. `back_edge` rises from 30 to 806, `hub` from 22 to 202, `scattered`
+from 29 to 120, `incoherent_package` from 5 to 48, `misplaced` from 13 to 26,
+`divisible_package` from 0 to 9 and `split_audience` from 1 to 3. `unreferenced` falls from
+3256 to 2727 and `dependency_cycle` from 11 to 8. Of the
+`back_edge` findings, 160 run from `support/test-driver.c` to a test's `do_test`, 128 of them
+into a test including the driver. 102 more run from an included file, mostly a header, into a
+file including it. A sample of the rest found mostly real calls across directories, such as `elf`
+calling `_exit` and `munmap`.
+
+## A typeless C++ function outside a class defines no name
+
+Catch2's `TEST_CASE() {` parses as a function named `TEST_CASE` with no return type, and
+`TEST_CASE("name") {` as a call to `TEST_CASE`. Dendro.jl defines the name. Once angle includes
+put the test files in one translation-unit component, every `TEST_CASE("name")` would reach
+one of the three files holding a `TEST_CASE()`, and Catch2 would report 26 false `back_edge`
+findings. C++ lets a function omit its type only as a constructor, destructor or conversion
+function, which sit in a class or carry a qualified name. A typeless function named by a bare
+identifier outside a class is therefore a macro invocation before a block. The port keeps it as
+a unit, so its body is still measured, but it defines no name. Catch2's `distant_definition`
+goes from 8 to 7: the `CHECKED_ELSE(flag)` call in `Misc.tests.cpp` had reached a
+`CHECKED_ELSE(true) {` block.
+
 ## A C header sees its translation units
 
 Reading a C file's reach along its own includes alone left a header blind to what its

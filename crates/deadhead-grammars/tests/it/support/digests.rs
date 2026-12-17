@@ -53,7 +53,7 @@ pub type GraphBuild<G> = fn(&[FileDigest], &SymbolTable, &ResolvedLinkage) -> G;
 /// `build` over `files`, resolving their symbols and linkage first.
 pub fn linked<G>(files: &[FileDigest], build: GraphBuild<G>) -> G {
     let table = corpus_symbols(files);
-    build(files, &table, &resolve_linkage(files, &table))
+    build(files, &table, &resolve_linkage(files, &table, &[]))
 }
 
 /// A digested corpus and a graph built over it.

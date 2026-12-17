@@ -15,6 +15,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use rayon::prelude::*;
 
@@ -24,9 +26,9 @@ use crate::digest::FileDigest;
 use crate::flat_tree::NodeId;
 use crate::graph_edges::UnitLookup;
 use crate::linkage::{
-    CorpusDef, CorpusPaths, LinkageFlag, LinkageModel, VisibilityIndex, Visible, dir_parts,
-    file_symbols, is_type_kind, linkage, links_by_module, module_path_of, posix_dirname,
-    reference_name,
+    CorpusDef, CorpusPaths, LinkageFlag, LinkageModel, UnitReach, UnitSight, VisibilityIndex,
+    Visible, dir_parts, file_symbols, is_type_kind, linkage, links_by_module, module_path_of,
+    posix_dirname, reference_name,
 };
 use crate::namespaces::NamespaceIndex;
 use crate::union_find;
@@ -266,7 +268,8 @@ impl DeclaredLinkage {
 /// names the linker joins, an import brings the named definitions of a resolved module, a
 /// directory shares a package's names, and a package adds the same-directory types an
 /// import model resolves without an import. A file's own definitions are excluded, and a
-/// file whose language has no linkage sees nothing across the boundary.
+/// file whose language has no linkage sees nothing across the boundary. A translation unit,
+/// like a namespace file, lists only the names it reads or declares.
 pub fn visible_defs(
     files: &[FileDigest],
     table: &SymbolTable,
@@ -274,24 +277,37 @@ pub fn visible_defs(
     declared: &DeclaredLinkage,
 ) -> Vec<Visible> {
     let namespaces = NamespaceIndex::new(files, &table.defs);
-    visible_through(files, table, corpus, declared, &namespaces)
+    visible_through(files, table, corpus, declared, &namespaces).0
 }
 
-/// [`visible_defs`] with the namespace index built.
+/// [`visible_defs`] with the namespace index built, and what each translation-unit file
+/// sees beyond the names it reads or declares.
 fn visible_through(
     files: &[FileDigest],
     table: &SymbolTable,
     corpus: &CorpusPaths,
     declared: &DeclaredLinkage,
     namespaces: &NamespaceIndex,
-) -> Vec<Visible> {
+) -> (Vec<Visible>, UnitReach) {
     let components = &declared.splices.components;
     let mut by_component: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut by_name: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
+    let mut linked_in: HashMap<(usize, &str), BTreeSet<usize>> = HashMap::new();
     let mut by_file = vec![Vec::new(); files.len()];
     let mut by_dir: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut by_module: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (di, d) in table.defs.iter().enumerate() {
-        by_component.entry(components[d.file]).or_default().push(di);
+        let component = components[d.file];
+        by_component.entry(component).or_default().push(di);
+        if let Some(linked) = linkage(files[d.file].language()).and_then(|l| l.external_linkage) {
+            by_name.entry((component, &d.name)).or_default().push(di);
+            if linked(d) {
+                linked_in
+                    .entry((component, &d.name))
+                    .or_default()
+                    .insert(d.file);
+            }
+        }
         by_file[d.file].push(di);
         by_dir
             .entry(posix_dirname(corpus.path(d.file)))
@@ -304,6 +320,12 @@ fn visible_through(
                 .push(di);
         }
     }
+    let mut rivals: HashMap<usize, BTreeSet<&str>> = HashMap::new();
+    for ((component, name), homes) in linked_in {
+        if homes.len() > 1 {
+            rivals.entry(component).or_default().insert(name);
+        }
+    }
     let index = VisibilityIndex {
         defs: &table.defs,
         corpus,
@@ -311,7 +333,10 @@ fn visible_through(
         splices: &declared.splices.namespaces,
         includes: &declared.splices.includes,
         included_by: &declared.splices.included_by,
+        compiled: files.iter().map(|_| OnceLock::new()).collect(),
         by_component,
+        by_name,
+        rivals,
         by_file,
         by_dir,
         dirs: (0..files.len())
@@ -321,17 +346,23 @@ fn visible_through(
         namespaces,
         files,
     };
-    (0..files.len())
+    let (visible, sights): (Vec<Visible>, Vec<Option<UnitSight>>) = (0..files.len())
         .into_par_iter()
         .map(|i| index.file_visible(i))
-        .collect()
+        .unzip();
+    (visible, index.unit_reach(&sights))
 }
 
-/// Each file's cross-file candidates by name: [`visible_defs`] over the corpus `files`
-/// themselves form. A caller wanting the references or surface too resolves once through
-/// [`resolve_linkage`].
-pub fn corpus_visibility(files: &[FileDigest], table: &SymbolTable) -> Vec<Visible> {
-    let corpus = CorpusPaths::from_files(files);
+/// Each file's cross-file candidates by name, for a translation-unit or namespace file only
+/// under the names it reads or declares: [`visible_defs`] over the corpus `files` themselves
+/// form under the scan's `roots`. A caller wanting the references or surface too
+/// resolves once through [`resolve_linkage`].
+pub fn corpus_visibility(
+    files: &[FileDigest],
+    table: &SymbolTable,
+    roots: &[PathBuf],
+) -> Vec<Visible> {
+    let corpus = CorpusPaths::from_files(files, roots);
     visible_defs(files, table, &corpus, &DeclaredLinkage::new(files, &corpus))
 }
 
@@ -440,7 +471,9 @@ pub fn public_surface(files: &[FileDigest], declared: &DeclaredLinkage) -> Vec<B
 /// Every per-file reading is indexed as the files it was resolved from. `corpus` is the
 /// path set, `visible` each file's cross-file candidates by name, `references` every
 /// cross-file reference they admit, `consumers` per file the files referencing each of its
-/// consumed definitions, and `surface` the export names gating each file's public ones.
+/// consumed definitions, and `surface` the export names gating each file's public ones. A
+/// translation-unit or namespace file's `visible` lists only the names it reads or declares,
+/// so `reach`, not `visible`, says who else could reference a definition.
 #[derive(Clone, Debug)]
 pub struct ResolvedLinkage {
     pub corpus: CorpusPaths,
@@ -454,13 +487,18 @@ pub struct ResolvedLinkage {
 
 /// Resolves `files` against `table` once: the path set, the visibility map, the
 /// references it admits, the consumer index and the public surface, all from one splice
-/// walk and one visibility pass.
-pub fn resolve_linkage(files: &[FileDigest], table: &SymbolTable) -> ResolvedLinkage {
-    let corpus = CorpusPaths::from_files(files);
+/// walk and one visibility pass. The scan's `roots` are include paths a C or C++ build
+/// passes.
+pub fn resolve_linkage(
+    files: &[FileDigest],
+    table: &SymbolTable,
+    roots: &[PathBuf],
+) -> ResolvedLinkage {
+    let corpus = CorpusPaths::from_files(files, roots);
     let declared = DeclaredLinkage::new(files, &corpus);
     let namespaces = NamespaceIndex::new(files, &table.defs);
-    let visible = visible_through(files, table, &corpus, &declared, &namespaces);
-    let reach = definition_reach(files, &visible, &namespaces, &table.defs);
+    let (visible, units) = visible_through(files, table, &corpus, &declared, &namespaces);
+    let reach = definition_reach(files, &visible, &units, &namespaces, &table.defs);
     let references = corpus_references(files, &visible, table);
     let consumers = consumer_sets(&references, table, files.len());
     let surface = public_surface(files, &declared);

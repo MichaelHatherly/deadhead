@@ -59,9 +59,22 @@ C and C++ read a splice per translation unit. A file sees every definition in th
 includes, transitively, and only the functions not marked `static` from the other files
 sharing an include with it. A header compiles inside every file including it, so it also sees
 what those files include, though not what they define themselves. A quoted `#include` resolves beside its file first, else to the
-corpus file whose path ends in it, since deadhead never sees the `-I` paths a build passes. Where
-several files end in it, the one sharing the most leading directories with the includer wins,
-then the one sharing the most trailing directories. A tie resolves to nothing.
+corpus file whose path ends in it, since deadhead never sees the `-I` paths a build passes. An
+angle-bracket `#include <a/b.h>` searches those paths alone, never beside its file. deadhead
+infers them. Each scan root is one, as a build's `-I.` names its project's top: a directory
+named, or a named file's parent. So is `D` for every include of two or more components that
+resolves to a corpus file `D/a/b.h`: an angle include matching one file by suffix, or a quoted
+one, beside its includer or by suffix. An angle include then resolves only to `D/a/b.h` for an
+inferred `D`, so libuv's `<errno.h>` names the system header, not `include/uv/errno.h`, and
+`<vector>` links nothing. The order of the include paths is unknown, so an angle include found
+under two of them resolves to nothing. Where several files end in a quoted include, the one
+sharing the most leading directories with the includer wins, then the one sharing the most
+trailing directories, and a tie resolves to nothing.
+
+C++ lets a function omit its return type only as a constructor, destructor or conversion
+function, so a typeless function named by a bare identifier outside a class, such as Catch2's
+`TEST_CASE() {`, is a macro invocation before a block. It still counts as a unit, but
+defines no name for a call to reach.
 
 A C build links one definition per name, so a C function defined in several files reaches
 only those a build of the calling file could link. C++ keeps them all, as overloads and

@@ -787,7 +787,7 @@ fn unreferenced_reads_an_exported_typescript_interface_as_public() {
     assert_sites(&spec, &[]);
     let files = digest(&spec);
     let table = corpus_symbols(&files);
-    let reached: BTreeSet<&str> = resolve_linkage(&files, &table)
+    let reached: BTreeSet<&str> = resolve_linkage(&files, &table, &[])
         .references
         .iter()
         .flat_map(|r| r.candidates.clone())

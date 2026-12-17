@@ -133,7 +133,7 @@ fn an_imported_component_rendered_by_element_resolves_across_files() {
             ),
         ]);
         let table = corpus_symbols(&files);
-        let linkage = resolve_linkage(&files, &table);
+        let linkage = resolve_linkage(&files, &table, &[]);
         let rendered: Vec<_> = linkage
             .references
             .iter()
@@ -201,7 +201,7 @@ fn tsx_resolves_imports_to_and_from_ts_files() {
         ),
     ]);
     let table = corpus_symbols(&files);
-    let linkage = resolve_linkage(&files, &table);
+    let linkage = resolve_linkage(&files, &table, &[]);
     // The import specifier and the use each resolve, so a name's files come back as a set.
     let resolved = |file: usize, name: &str| -> BTreeSet<usize> {
         linkage

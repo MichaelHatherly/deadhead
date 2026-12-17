@@ -37,6 +37,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the driver the test includes; otherwise the closest by directory, ties kept. libuv's startup
   code no longer calls every example's `main`, and `src/unix` no longer reaches `src/win`'s
   definitions, while `src/uv-common.c` still reaches every platform's.
+- A C or C++ `#include <a/b.h>` naming a corpus header now links its file, so a project
+  including its own headers in angle brackets is no longer read as unlinked files. It
+  searches only the include paths the scan implies, never beside the including file: each
+  scan root, and `D` for each include of two or more components resolving to `D/a/b.h`. A
+  system header such as `<errno.h>` or `<vector>` links nothing, even where a project header
+  of that name sits off those paths, and a header found under two such paths links nothing.
+- A C++ function with no return type outside a class, such as `TEST_CASE() {`, no longer
+  defines a name that every `TEST_CASE("name")` call reaches. It is still measured as a unit.
 - A C or C++ function whose `#if` branches each open a brace that one shared brace closes no
   longer swallows the rest of its file. The parser runs such a function to the end of the
   file and nests every later function inside it, though neither language defines a function
