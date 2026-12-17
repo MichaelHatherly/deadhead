@@ -55,7 +55,7 @@ Catch2	trivial_wrapper	672
 Catch2	unnatural	98
 Catch2	unreachable_after_jump	3
 Catch2	unused_local	52
-Catch2	unused_parameter	28
+Catch2	unused_parameter	2
 Flux.jl	commit	3335eb4b42a293314bae222e3d42a91d8445413e
 Flux.jl	back_edge	1
 Flux.jl	boolean_complexity	2

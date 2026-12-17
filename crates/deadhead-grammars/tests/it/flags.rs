@@ -1070,8 +1070,9 @@ fn unused_parameters_declared_unused_by_a_gnu_attribute() {
                 "int f(int a, int b __attribute__((unused)), __attribute__((unused)) int &c) { return a; }",
                 0,
             ),
-            // A project macro's expansion is out of the file's syntax, so it opts nothing out.
-            ("c", "int f(int a, int b UNUSED) { return a; }", 1),
+            // A project macro after the name parses as the name, with `b` in a parse error,
+            // so the list is left unjudged.
+            ("c", "int f(int a, int b UNUSED) { return a; }", 0),
         ],
     );
 }
@@ -1928,6 +1929,47 @@ fn a_parameter_list_holding_a_parse_error_is_not_judged() {
     );
 }
 
+// A macro after the name, Catch2's `T const& lhs CATCH_ATTR_LIFETIMEBOUND`, parses as the
+// declarator, and the real name lands in an `ERROR` node inside the parameter rather than
+// beside it in the list.
+#[test]
+fn a_parameter_holding_a_parse_error_leaves_its_list_unjudged() {
+    check_in(
+        unused_parameters,
+        "cpp",
+        &[
+            ("int f(T const& lhs ATTR, int n) { return n; }", 0),
+            ("int f(int x ATTR, int n) { return n; }", 0),
+            ("int f(char *p ATTR, int n) { return n; }", 0),
+        ],
+    );
+    check_in(
+        unused_parameters,
+        "c",
+        &[
+            ("int f(int x ATTR, int n) { return n; }", 0),
+            ("int f(char *p ATTR, int n) { return n; }", 0),
+        ],
+    );
+}
+
+// A parse error inside a sibling's own parameter list belongs to that list, so the outer
+// list is still judged.
+#[test]
+fn a_parse_error_in_a_nested_parameter_list_leaves_the_outer_list_judged() {
+    check_in(
+        unused_parameters,
+        "cpp",
+        &[
+            (
+                "void m(int a, std::function<void(int)> f = [](int q ATTR) {}) { f(1); }",
+                1,
+            ),
+            ("int g(int x, int (*cb)(int y ATTR)) { return cb(1); }", 1),
+        ],
+    );
+}
+
 // The lists left unjudged are listed with the findings, so the drop is never silent.
 #[test]
 fn an_unjudged_parameter_list_is_listed_with_the_findings() {
@@ -1936,7 +1978,12 @@ fn an_unjudged_parameter_list_is_listed_with_the_findings() {
     let path = dir.path().join("x.c");
     std::fs::write(
         &path,
-        "void f(xxh_u64 *XXH_RESTRICT acc, int n) {\n  return;\n}\nvoid g(int a) {\n  return;\n}\n",
+        "void f(xxh_u64 *XXH_RESTRICT acc, int n) {\n  return;\n}\nvoid g(int a) {\n  return;\n}\nvoid h(int b ATTR) {\n  return;\n}\nint k(int x, int (*cb)(int y ATTR)) {\n  return cb(1);\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("y.cpp"),
+        "void m(int a, std::function<void(int)> f = [](int q ATTR) {}) {\n  f(1);\n}\n",
     )
     .unwrap();
     let req = AnalyzeRequest {
@@ -1952,15 +1999,15 @@ fn an_unjudged_parameter_list_is_listed_with_the_findings() {
         .iter()
         .map(|l| (l.line, l.unit.as_str()))
         .collect();
-    assert_eq!(sites, [(1, "f")]);
+    assert_eq!(sites, [(1, "f"), (7, "h")]);
     let flagged: Vec<_> = findings
         .iter()
         .filter(|f| f.metric == "unused_parameter")
         .map(|f| f.locations[0].line)
         .collect();
-    assert_eq!(flagged, [4]);
+    assert_eq!(flagged, [4, 10, 1]);
     let notes = closing_notes(&findings);
-    assert!(notes.contains("1 parameter list(s)"), "{notes}");
+    assert!(notes.contains("2 parameter list(s)"), "{notes}");
     assert!(notes.contains("x.c:1"), "{notes}");
 }
 
