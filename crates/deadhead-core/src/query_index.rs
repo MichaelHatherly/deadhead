@@ -130,6 +130,9 @@ concept_names! {
     Loop => "loop",
     Switch => "switch",
     Ternary => "ternary",
+    // A name a conditional expression binds for an arm, Zig's `|v|`: `npath` reads it as
+    // neither arm nor condition.
+    Payload => "payload",
     Try => "try",
     Case => "case",
     // A callable's defining name, captured only where the first `@name` would mislabel it,

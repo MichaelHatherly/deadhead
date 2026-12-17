@@ -232,6 +232,7 @@ types. The metrics that read a capture report nothing in a language whose query 
 | `@loop` | a loop, for `npath` | all |
 | `@switch` | a switch or match, for `npath` | all but julia, lua |
 | `@ternary` | a conditional expression, for `npath` | all but bash, elixir, go, lua, rust |
+| `@payload` | a name a conditional expression binds for an arm, Zig's `\|v\|`, which `npath` reads as neither arm nor condition | only zig |
 | `@try` | a try statement, for `npath` | all but bash, c, go, lua, ruby, rust, zig |
 | `@case` | a switch case, for `npath` | all but julia, lua |
 | `@def_name` | a callable's own name where the first identifier is not it | all but bash, python, rust |

@@ -570,16 +570,17 @@ impl<'v, 'a> PathTables<'v, 'a> {
         })
     }
 
-    /// `c ? a : b`: NP(a) + NP(b) + B(c). Summing every named child counts the condition's
-    /// own single path, so one comes off. Order-agnostic, since Python's `a if c else b`
-    /// puts the condition in the middle.
+    /// `c ? a : b`: NP(a) + NP(b) + B(c). Summing every named child but a `@payload` counts
+    /// the condition's own single path, so one comes off. Order-agnostic, since Python's
+    /// `a if c else b` puts the condition in the middle.
     fn ternary(&self, n: NodeId) -> usize {
         let index = self.view.index;
+        let payload = &index[ConceptName::Payload];
         let (total, b) = self
             .view
             .flat
             .named_children(n)
-            .filter(|&c| !index.is_function(c))
+            .filter(|&c| !index.is_function(c) && !payload.contains(c))
             .fold((0, 0), |(total, b), c| {
                 let s = self.slot(c);
                 (
