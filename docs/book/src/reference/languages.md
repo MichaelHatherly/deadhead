@@ -83,6 +83,36 @@ When some translation unit holding the file has none, the definitions closest to
 directory, ranked as includes are, join them, ties kept, since each platform's port of a
 function is one a build may pick.
 
+A C++ namespace narrows what a name reaches within that reach, never past it. A function or
+type in `namespace A { ... }` is `A`'s member, in `namespace A::B` or a nested namespace
+`A::B`'s, and in an inline or anonymous namespace the enclosing namespace's, so `A::v1::f`
+names `A`'s `f` when some file declares `v1` inline. An out-of-line definition, `int A::f()`,
+is `A`'s member when the corpus declares a namespace `A` and the file defines no class `A`,
+else a class member. `A::f` reaches `A`'s `f` read
+from each namespace around the reference outward, the first that holds one winning, and
+`::f` reaches the global `f` alone. A bare `f` looks in its own namespace, then each
+enclosing one, then the global namespace, stopping at the first holding an `f`. Definitions
+the caller's translation unit defines or declares are read first, and the rest only when none
+of those fits. A qualified name that fits neither reaches what a header parsed as C defines,
+where the caller compiles with the header, since a C parse records no namespace. A name in
+`std` reaches only a definition in a namespace `std`.
+
+A `using namespace A;` or `using A::f;` in a block holds to the end of the block. Elsewhere
+it holds for the rest of its file within the namespace it is written in, that namespace's
+later parts included, and in each file including its file. A namespace alias holds the same
+way, and a `using` through an alias opens what the alias names. A `using D::f;` written in `A`
+makes `A::f` name `D`'s `f`. A qualified `A::f` that `A` itself lacks looks through the
+namespaces `A`'s directives open, and a directive opens those the directives of the namespace
+it names open.
+
+A bare call with arguments that ordinary lookup misses stands in for argument-dependent
+lookup, which searches the namespaces of the arguments' types. It reaches each namespace's
+function of that name that the caller's translation unit defines or declares. Inside a member
+function it reaches none, since a member of the class would hide them. A function in an
+anonymous namespace has internal linkage, as a `static` one does. Class members are no
+cross-file symbols, so a member access such as `obj.size()`, and `T::f` for a class `T`,
+reach no function at namespace or file scope.
+
 Julia reads a splice per root, a file nothing includes. A file sees the files including it,
 directly or through another include, and everything those files and it include. Two scripts
 that include one setup file see the setup file, not each other.
@@ -390,6 +420,18 @@ tests = ["*-spec-support.*", "test-utils/"]
   parameters unjudged, since its real body may run on past that point. A GNU C nested
   function reads as such a definition too: the function holding it ends before it, and the
   nested function reads at the top level.
+- A C++ name in a macro body or a parse error, such as a test macro's block, has no reliable
+  place. It reaches each definition whose namespace path ends with the qualifier written
+  before it, every one for a bare name, and `::f` reaches the global `f` alone. In a macro
+  body a name after `.` or `->` reaches nothing. In a parse error only a callee or a type
+  reads as a bare name, since the parse recovers parameters and locals there as identifiers.
+- A C++ `using` in a header holds in a file including the header wherever the include sits,
+  even after a name it would have to precede.
+- C++ lookup can find nothing for a name whose scope the parse does not show: a macro opens
+  the namespace, a parse error ends it early, an `#include` sits inside it, or only an
+  argument's type names it. `unreferenced` then keeps every definition of that name the file
+  sees, as it always keeps one in a header parsed as C. No file edge follows from either. A
+  member access, `obj.f()`, and a name in `std` keep none.
 - C# binds `this.count` like a bare `count`, so a local of the field's name takes the
   reference, as in Java. A `using` local binds nothing, since disposal at its scope's end uses
   it, so `unused_local` never reports one. A lambda is part of the member holding it, as in Java, and

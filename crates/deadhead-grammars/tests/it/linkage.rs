@@ -1021,6 +1021,635 @@ fn a_cpp_constructor_reaches_its_class_in_another_file() {
     assert_eq!(reaching_bar, [(1, 1)]);
 }
 
+/// Per reference to `name` in `files[at]` that reaches a definition, in source order, each
+/// definition it reaches as its file and its namespace-qualified name.
+fn reached(files: &[FileDigest], at: usize, name: &str) -> Vec<Vec<(usize, String)>> {
+    let table = corpus_symbols(files);
+    let linkage = resolve_linkage(files, &table, &[]);
+    linkage
+        .references
+        .iter()
+        .filter(|r| r.file == at && r.reference.name == name)
+        .map(|r| {
+            r.candidates
+                .iter()
+                .map(|&di| {
+                    let d = &table.defs[di];
+                    let path = d.module_path.iter().chain([&d.name]);
+                    let qualified: Vec<&str> = path.map(String::as_str).collect();
+                    (d.file, qualified.join("::"))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// One reached definition per reference, each in file `file`.
+fn each_in(file: usize, qualified: &[&str]) -> Vec<Vec<(usize, String)>> {
+    qualified
+        .iter()
+        .map(|q| vec![(file, (*q).to_owned())])
+        .collect()
+}
+
+/// Asserts that `name` in `use.cpp` reaches the definition in the file `home` alone, over
+/// `files` that each include the header `x.hpp`, or `x.h` where that is their first.
+#[track_caller]
+fn assert_cpp_reaches(files: &[(&str, &str, &str)], name: &str, home: &str) {
+    let header = files[0].1;
+    let sources: Vec<String> = files
+        .iter()
+        .map(|&(_, path, source)| {
+            if path == header {
+                source.to_owned()
+            } else {
+                format!("#include \"{header}\"\n{source}")
+            }
+        })
+        .collect();
+    let spec: Vec<(&str, &str, &str)> = files
+        .iter()
+        .zip(&sources)
+        .map(|(&(lang, path, _), source)| (lang, path, source.as_str()))
+        .collect();
+    let at = |path: &str| spec.iter().position(|f| f.1 == path).unwrap();
+    let homes: Vec<Vec<usize>> = reached(&digest(&spec), at("use.cpp"), name)
+        .into_iter()
+        .map(|found| found.into_iter().map(|(file, _)| file).collect())
+        .collect();
+    assert_eq!(homes, [[at(home)]], "{spec:?}");
+}
+
+#[test]
+fn a_cpp_reference_prefers_a_definition_its_translation_unit_declares() {
+    // Nothing declares `N::clampi` to `use.cpp`, so the header's global one answers.
+    assert_cpp_reaches(
+        &[
+            (
+                "cpp",
+                "x.hpp",
+                "static inline int clampi(int a) { return a; }\n",
+            ),
+            (
+                "cpp",
+                "lib.cpp",
+                "namespace N { int clampi(int a) { return a; } }\n",
+            ),
+            (
+                "cpp",
+                "use.cpp",
+                "namespace N { int use() { return clampi(1); } }\n",
+            ),
+        ],
+        "clampi",
+        "x.hpp",
+    );
+    // `Y::h` is found only by its argument's namespace, after the declared global `h`.
+    assert_cpp_reaches(
+        &[
+            (
+                "cpp",
+                "x.hpp",
+                "namespace X { struct S {}; }\nint h(int);\n",
+            ),
+            ("cpp", "lib.cpp", "int h(int n) { return n; }\n"),
+            (
+                "cpp",
+                "use.cpp",
+                "namespace Y { int h(X::S s) { return 3; } }\nint use() { return h(1); }\n",
+            ),
+        ],
+        "h",
+        "lib.cpp",
+    );
+}
+
+#[test]
+fn a_cpp_reference_reaches_an_external_definition_through_its_real_scope() {
+    let declared =
+        "namespace N { struct Foo { struct Impl; }; int f(); extern int v; int ext(int); }\n";
+    let defined = "namespace N { int ext(int a) { return a; } }\n";
+    let inline = "namespace A { inline namespace v1 { int ext(int); } }\n";
+    for (header, lib, uses) in [
+        (
+            declared,
+            defined,
+            "struct P { int ext() { return N::ext(1); } };\n",
+        ),
+        (
+            declared,
+            defined,
+            "struct N::Foo::Impl { int run() { return ext(1); } };\n",
+        ),
+        (
+            declared,
+            defined,
+            "int N::f() { struct L { int m() { return ext(1); } }; return 0; }\n",
+        ),
+        (declared, defined, "int N::v = ext(1);\n"),
+        (
+            declared,
+            defined,
+            "namespace d = N;\nusing namespace d;\nint use() { return ext(1); }\n",
+        ),
+        (
+            inline,
+            "namespace A { namespace v1 { int ext(int a) { return a; } } }\n",
+            "int use() { return A::ext(1) + 1; }\n",
+        ),
+        (
+            inline,
+            "int A::v1::ext(int a) { return a; }\n",
+            "int use() { return A::v1::ext(1); }\n",
+        ),
+        (
+            "namespace D { int ext(int); }\nnamespace A { using D::ext; }\n",
+            "namespace D { int ext(int a) { return a; } }\n",
+            "int use() { return A::ext(1); }\n",
+        ),
+        (
+            "int ext(int);\nnamespace A { using ::ext; }\n",
+            "int ext(int a) { return a; }\n",
+            "int use() { return A::ext(1); }\n",
+        ),
+    ] {
+        assert_cpp_reaches(
+            &[
+                ("cpp", "x.hpp", header),
+                ("cpp", "lib.cpp", lib),
+                ("cpp", "use.cpp", uses),
+            ],
+            "ext",
+            "lib.cpp",
+        );
+    }
+}
+
+// A C parse of a header records no namespace, so a qualified name no C++ file defines reaches
+// what such a header defines, except through `std`. A definition of the whole qualified name
+// comes first, as the header may hold its declaration.
+#[test]
+fn a_cpp_qualified_reference_reaches_a_header_parsed_as_c() {
+    let header = "static inline int load(int a) { return a; }\n";
+    let uses = "int use() { return N::load(1); }\n";
+    let unrelated = "int other() { return 1; }\n";
+    let exact = "namespace N { int load(int a) { return a; } }\n";
+    for (lib, home) in [(unrelated, "x.h"), (exact, "lib.cpp")] {
+        assert_cpp_reaches(
+            &[
+                ("c", "x.h", header),
+                ("cpp", "lib.cpp", lib),
+                ("cpp", "use.cpp", uses),
+            ],
+            "load",
+            home,
+        );
+    }
+    let files = digest(&[
+        ("c", "x.h", header),
+        (
+            "cpp",
+            "use.cpp",
+            "#include \"x.h\"\nint use() { return std::load(1); }\n",
+        ),
+    ]);
+    assert_eq!(
+        reached(&files, 1, "load"),
+        Vec::<Vec<(usize, String)>>::new()
+    );
+}
+
+/// A C++ corpus of `lib.cpp` and `use.cpp`, linked through the header `x.hpp`.
+fn cpp_pair(lib: &str, uses: &str) -> Vec<FileDigest> {
+    let lib = format!("#include \"x.hpp\"\n{lib}");
+    let uses = format!("#include \"x.hpp\"\n{uses}");
+    digest_in(
+        "cpp",
+        &[
+            ("x.hpp", "int declared();\n"),
+            ("lib.cpp", &lib),
+            ("use.cpp", &uses),
+        ],
+    )
+}
+
+// A function inside `namespace Catch` is reached from another file as `Catch::helper` and
+// bare from inside `namespace Catch`, as a top-level one is bare from anywhere.
+#[test]
+fn a_cpp_namespace_member_is_reached_qualified_or_from_inside_its_namespace() {
+    let files = digest_in(
+        "cpp",
+        &[
+            (
+                "src/catch2/a.hpp",
+                "namespace Catch { int helper(int x); }\nint top(int x);\n",
+            ),
+            (
+                "src/catch2/a.cpp",
+                "#include <catch2/a.hpp>\nnamespace Catch { int helper(int x) { return x + 1; } }\nint top(int x) { return x * 2; }\n",
+            ),
+            (
+                "tests/t.cpp",
+                "#include <catch2/a.hpp>\nint use1(int y) { return Catch::helper(y); }\nint use2(int y) { return top(y); }\nnamespace Catch { int use3(int y) { return helper(y); } }\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        reached(&files, 2, "helper"),
+        each_in(1, &["Catch::helper", "Catch::helper"])
+    );
+    assert_eq!(reached(&files, 2, "top"), each_in(1, &["top"]));
+}
+
+// `namespace A::B` nests as `namespace A { namespace B }` does, and an inline namespace's
+// members are members of the namespace around it.
+#[test]
+fn a_cpp_nested_or_inline_namespace_extends_the_qualified_name() {
+    let files = cpp_pair(
+        "namespace A::B { int f() { return 1; } }\nnamespace A { namespace B { int g() { return 2; } } inline namespace v1 { int h() { return 3; } } }\n",
+        "int u() { return A::B::f() + A::B::g() + A::h(); }\nnamespace A { int w() { return B::f() + h(); } }\nint bare() { return f() + g() + h(); }\n",
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["A::B::f", "A::B::f"]));
+    assert_eq!(reached(&files, 2, "g"), each_in(1, &["A::B::g"]));
+    assert_eq!(reached(&files, 2, "h"), each_in(1, &["A::h", "A::h"]));
+}
+
+// `int Catch::helper(int)` defines `helper` in `Catch`, wherever it is written, and its body
+// looks names up from `Catch`. `int Catch::Foo::bar()` defines a member of the class `Foo`,
+// which no namespace lookup reaches.
+#[test]
+fn a_cpp_out_of_line_definition_belongs_to_the_namespace_its_declarator_names() {
+    let files = cpp_pair(
+        "namespace Catch { namespace Detail {} struct Foo { int bar(); int run(); }; }\nint Catch::helper(int x) { return x; }\nnamespace Catch { int Detail::inner() { return 1; } }\nint Catch::Foo::bar() { return 2; }\n",
+        "int u() { return Catch::helper(1) + Catch::Detail::inner() + Catch::bar(); }\nnamespace Catch { int w() { return helper(1) + bar(); } }\nint Catch::Foo::run() { return helper(2); }\n",
+    );
+    assert_eq!(
+        reached(&files, 2, "helper"),
+        each_in(1, &["Catch::helper", "Catch::helper", "Catch::helper"])
+    );
+    assert_eq!(
+        reached(&files, 2, "inner"),
+        each_in(1, &["Catch::Detail::inner"])
+    );
+    assert_eq!(
+        reached(&files, 2, "bar"),
+        Vec::<Vec<(usize, String)>>::new()
+    );
+    let table = corpus_symbols(&files);
+    assert!(
+        table
+            .defs
+            .iter()
+            .all(|d| d.name != "bar" && d.name != "run")
+    );
+}
+
+// `X::f` names only the `f` of namespace `X`, and `::f` only the global one, even inside an
+// `X` declaring its own `f`.
+#[test]
+fn a_cpp_qualified_reference_reaches_the_definition_of_that_qualified_name() {
+    let files = cpp_pair(
+        "int f() { return 0; }\nnamespace X { int f() { return 1; } }\nnamespace Y { int f() { return 2; } }\n",
+        "int a() { return X::f(); }\nnamespace X { int b() { return ::f(); } }\n",
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["X::f", "f"]));
+}
+
+// A bare name inside namespace `X` finds `X`'s own definition first, which hides the global
+// one, and the global one from a namespace declaring none.
+#[test]
+fn a_cpp_bare_reference_looks_through_its_namespaces_then_the_global_one() {
+    let files = cpp_pair(
+        "int f() { return 0; }\nnamespace X { int f() { return 1; } }\nnamespace Y { int f() { return 2; } }\n",
+        "namespace X { int b() { return f(); } }\nint c() { return f(); }\nnamespace Z { int d() { return f(); } }\n",
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["X::f", "f", "f"]));
+}
+
+// `using namespace X;` opens `X` from where it stands to the end of its scope, a file, a
+// namespace or a block. `using Y::f;` declares `f` in its scope, hiding what an outer one
+// opens.
+#[test]
+fn a_cpp_using_opens_a_namespace_or_one_name_for_the_rest_of_its_scope() {
+    let files = cpp_pair(
+        "namespace X { int f() { return 1; } int g() { return 2; } }\nnamespace Y { int f() { return 3; } int h() { return 4; } }\n",
+        "int before() { return g(); }\nusing namespace X;\nint a() { return f() + g(); }\nnamespace N { using Y::f; int b() { return f(); } }\nint c() { using namespace Y; return h(); }\nint d() { return h(); }\n",
+    );
+    assert_eq!(
+        reached(&files, 2, "f"),
+        each_in(1, &["X::f", "Y::f", "Y::f"])
+    );
+    assert_eq!(reached(&files, 2, "g"), each_in(1, &["X::g"]));
+    assert_eq!(reached(&files, 2, "h"), each_in(1, &["Y::h"]));
+}
+
+// An anonymous namespace gives its members internal linkage, as `static` does: only the
+// files including their own reach them.
+#[test]
+fn a_cpp_anonymous_namespace_member_stays_in_its_translation_unit() {
+    let files = digest_in(
+        "cpp",
+        &[
+            ("x.hpp", "namespace { int hidden() { return 1; } }\n"),
+            (
+                "lib.cpp",
+                "#include \"x.hpp\"\nnamespace { int secret() { return 2; } }\nint api() { return secret(); }\n",
+            ),
+            (
+                "use.cpp",
+                "#include \"x.hpp\"\nint u() { return hidden() + secret(); }\n",
+            ),
+        ],
+    );
+    assert_eq!(reached(&files, 2, "hidden"), each_in(0, &["hidden"]));
+    assert_eq!(
+        reached(&files, 2, "secret"),
+        Vec::<Vec<(usize, String)>>::new()
+    );
+}
+
+// `namespace fs = A::B;` makes `fs::f` name `A::B::f`, in a file or a block.
+#[test]
+fn a_cpp_namespace_alias_names_the_namespace_it_binds() {
+    let files = cpp_pair(
+        "namespace A { namespace B { int f() { return 1; } } }\nint top() { return 0; }\n",
+        "namespace fs = A::B;\nint u() { return fs::f() + ::top(); }\nint v() { namespace g = A; return g::B::f(); }\n",
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["A::B::f", "A::B::f"]));
+    assert_eq!(reached(&files, 2, "top"), each_in(1, &["top"]));
+}
+
+// A `using` in an anonymous namespace holds past it, as the namespace's members do.
+#[test]
+fn a_cpp_using_in_an_anonymous_namespace_holds_after_it() {
+    let files = cpp_pair(
+        "namespace X { int f() { return 1; } }\n",
+        "namespace { using namespace X; }\nint u() { return f(); }\n",
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["X::f"]));
+}
+
+// A call with arguments also searches the namespaces of its arguments' types, which deadhead
+// does not read, so a call that ordinary lookup finds nothing for reaches every namespace's
+// function of that name. One without arguments, or a name ordinary lookup finds, does not.
+#[test]
+fn a_cpp_call_ordinary_lookup_misses_reaches_any_namespace_by_its_arguments() {
+    let files = digest_in(
+        "cpp",
+        &[
+            (
+                "x.hpp",
+                "namespace X { struct S {}; int f(S s); int g(); }\nint h(int n);\nnamespace Y { int h(X::S s); }\n",
+            ),
+            (
+                "lib.cpp",
+                "#include \"x.hpp\"\nnamespace X { int f(S s) { return 1; } int g() { return 2; } }\nint h(int n) { return n; }\nnamespace Y { int h(X::S s) { return 3; } }\n",
+            ),
+            (
+                "use.cpp",
+                "#include \"x.hpp\"\nint u(X::S s) { return f(s) + g() + h(1); }\n",
+            ),
+        ],
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["X::f"]));
+    assert_eq!(reached(&files, 2, "g"), Vec::<Vec<(usize, String)>>::new());
+    assert_eq!(reached(&files, 2, "h"), each_in(1, &["h"]));
+}
+
+// Argument-dependent lookup searches only namespaces the translation unit declares: a
+// function neither defined nor declared in a file the caller's includes reach is out of
+// sight, as `tls::read` is for a call to POSIX `read`.
+#[test]
+fn a_cpp_call_ordinary_lookup_misses_reaches_only_what_its_includes_declare() {
+    let files = digest_in(
+        "cpp",
+        &[
+            ("common.hpp", "int common();\n"),
+            (
+                "net.hpp",
+                "#include \"common.hpp\"\nnamespace tls { struct Conn {}; int read(Conn c, int n); int write(Conn c, int n); }\n",
+            ),
+            (
+                "net.cpp",
+                "#include \"net.hpp\"\nnamespace tls { int read(Conn c, int n) { return n; } int write(Conn c, int n) { return n; } }\n",
+            ),
+            (
+                "use.cpp",
+                "#include \"common.hpp\"\nnamespace app { int u(int fd, char* b) { return read(fd, b, 3); } }\n",
+            ),
+            (
+                "send.cpp",
+                "#include \"net.hpp\"\nnamespace app { int s(tls::Conn c) { return write(c, 3); } }\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        reached(&files, 3, "read"),
+        Vec::<Vec<(usize, String)>>::new()
+    );
+    assert_eq!(reached(&files, 4, "write"), each_in(2, &["tls::write"]));
+}
+
+// Inside a member function a bare call may name a member of the class, which hides every
+// namespace from argument-dependent lookup, so it reaches no other namespace's function.
+#[test]
+fn a_cpp_call_in_a_member_function_reaches_no_namespace_by_its_arguments() {
+    let files = digest_in(
+        "cpp",
+        &[
+            ("z.hpp", "namespace Z { struct V {}; int Render(V v); }\n"),
+            (
+                "z.cpp",
+                "#include \"z.hpp\"\nnamespace Z { int Render(V v) { return 1; } }\n",
+            ),
+            (
+                "use.cpp",
+                "#include \"z.hpp\"\nstruct R {\n    int Render(Z::V v);\n    int inside(Z::V v) { return Render(v); }\n    int go(Z::V v);\n};\nint R::go(Z::V v) { return Render(v); }\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        reached(&files, 2, "Render"),
+        Vec::<Vec<(usize, String)>>::new()
+    );
+}
+
+// Only a callee or a type in a parse error reads as a name: the grammar recovers the rest
+// as identifiers, parameters and locals among them, which reach nothing. `::value` names
+// the global `value` there as anywhere.
+#[test]
+fn a_cpp_name_in_a_parse_error_reaches_namespace_members_only_as_a_callee_or_a_type() {
+    let files = digest_in(
+        "cpp",
+        &[
+            (
+                "x.hpp",
+                "namespace X { int value(); int f(int v); template <typename U> int g(int v) { return v; } struct T {}; }\n",
+            ),
+            (
+                "x.cpp",
+                "#include \"x.hpp\"\nnamespace X { int value() { return 1; } int f(int v) { return v; } }\n",
+            ),
+            (
+                "use.cpp",
+                "#include \"x.hpp\"\nTEMPLATE_CASE(\"name\", float) {\n    T t;\n    CHECK( f(value) == 1 && g<T>(value) == 2 && ::value() == 3 );\n}\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        reached(&files, 2, "value"),
+        Vec::<Vec<(usize, String)>>::new()
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["X::f"]));
+    assert_eq!(reached(&files, 2, "g"), each_in(0, &["X::g"]));
+    assert_eq!(reached(&files, 2, "T"), each_in(0, &["X::T"]));
+}
+
+// A `using` at namespace scope in a header holds in each file including it, a directive
+// written inside a namespace only within that namespace.
+#[test]
+fn a_cpp_using_in_a_header_holds_in_its_includers() {
+    let files = digest_in(
+        "cpp",
+        &[
+            (
+                "lib.hpp",
+                "namespace X { int g(); int h(); int k(); }\nnamespace W { int m(); }\n",
+            ),
+            (
+                "lib.cpp",
+                "#include \"lib.hpp\"\nnamespace X { int g() { return 1; } int h() { return 2; } int k() { return 3; } }\nnamespace W { int m() { return 4; } }\n",
+            ),
+            (
+                "mid.hpp",
+                "#include \"lib.hpp\"\nusing namespace X;\nnamespace Y { using X::h; }\nnamespace Q { using namespace W; }\n",
+            ),
+            (
+                "use.cpp",
+                "#include \"mid.hpp\"\nint u() { return g() + m(); }\nnamespace Y { int w() { return h(); } }\nnamespace Q { int q() { return m(); } }\n",
+            ),
+        ],
+    );
+    assert_eq!(reached(&files, 3, "g"), each_in(1, &["X::g"]));
+    assert_eq!(reached(&files, 3, "h"), each_in(1, &["X::h"]));
+    assert_eq!(reached(&files, 3, "m"), each_in(1, &["W::m"]));
+}
+
+// A directive in a namespace holds wherever that namespace is reopened later in the file,
+// and a qualified name looks through the directives of the namespace it names, as an
+// unqualified one does through those of the namespaces it searches, one opening another.
+#[test]
+fn a_cpp_using_directive_follows_its_namespace_and_other_directives() {
+    let files = cpp_pair(
+        "namespace B { int f() { return 1; } }\nnamespace X { int g() { return 2; } }\nnamespace C { int k() { return 3; } }\n",
+        "namespace A { using namespace B; }\nint u() { return A::f(); }\nnamespace N { using namespace X; }\nnamespace N { int v() { return g(); } }\nnamespace D { using namespace C; }\nnamespace E { using namespace D; int w() { return k(); } }\n",
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["B::f"]));
+    assert_eq!(reached(&files, 2, "g"), each_in(1, &["X::g"]));
+    assert_eq!(reached(&files, 2, "k"), each_in(1, &["C::k"]));
+}
+
+// A name C++ lookup finds in its own file stays there, as one the scope walk binds does,
+// and reaches no same-named function another file defines.
+#[test]
+fn a_cpp_name_found_in_its_own_file_reaches_no_other_file() {
+    let files = cpp_pair(
+        "namespace N { int helper() { return 2; } }\n",
+        "namespace N { int helper() { return 1; } }\nnamespace N { int a() { return helper(); } }\n",
+    );
+    assert_eq!(
+        reached(&files, 2, "helper"),
+        Vec::<Vec<(usize, String)>>::new()
+    );
+}
+
+// An inline namespace's members are members of the namespace around it, so a qualifier
+// naming the inline namespace as well reaches them.
+#[test]
+fn a_cpp_qualifier_through_an_inline_namespace_reaches_its_members() {
+    let files = cpp_pair(
+        "namespace A { inline namespace v1 { int f(int x) { return x; } } }\n",
+        "int u() { return A::v1::f(1); }\n",
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["A::f"]));
+}
+
+// `std::size` names `std`'s `size`, never a global one, in a macro body as in code.
+#[test]
+fn a_cpp_macro_body_reads_the_qualifier_written_before_a_name() {
+    let files = cpp_pair(
+        "int size(int x) { return x; }\nnamespace X { int g(int x) { return x; } }\n",
+        "#define SZ(v) std::size(v)\n#define G(v) X::g(v)\n#define H(v) ::size(v)\n",
+    );
+    assert_eq!(reached(&files, 2, "size"), each_in(1, &["size"]));
+    assert_eq!(reached(&files, 2, "g"), each_in(1, &["X::g"]));
+}
+
+// A qualified name the scope walk bound to a same-named function of its own file names
+// what its qualifier names, here a function in another file.
+#[test]
+fn a_cpp_qualified_name_reaches_past_a_same_named_function_in_its_file() {
+    let files = cpp_pair(
+        "namespace X { int f() { return 1; } }\n",
+        "static int f() { return 2; }\nint u() { return X::f() + f(); }\n",
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["X::f"]));
+}
+
+// A `::` the parse inserted, between a macro and a function's name, qualifies nothing: the
+// function is defined where it is written.
+#[test]
+fn a_cpp_definition_after_a_macro_belongs_to_the_namespace_around_it() {
+    let files = cpp_pair(
+        "DUCKDB_C_API DUCKDB_V2_ERROR duckdb_v2_free(int env) { return 1; }\n",
+        "int u() { return duckdb_v2_free(1); }\n",
+    );
+    assert_eq!(
+        reached(&files, 2, "duckdb_v2_free"),
+        each_in(1, &["duckdb_v2_free"])
+    );
+}
+
+// A name inside a parse error has no reliable place, here a macro invocation the grammar
+// reads as a call, so it reaches every namespace's definition of that name its qualifier,
+// read in place, could name.
+#[test]
+fn a_cpp_name_in_a_parse_error_reaches_namespace_members_unqualified() {
+    let files = cpp_pair(
+        "namespace X { int f() { return 1; } }\n",
+        "TEMPLATE_CASE(\"name\", float, double) {\n    CHECK( f() == 1 && X::f() == 1 && Y::f() == 2 );\n}\n",
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["X::f", "X::f"]));
+}
+
+// `s.size()` names a member of `s`'s class, never a function at namespace scope.
+#[test]
+fn a_cpp_member_access_reaches_no_namespace_function() {
+    let files = cpp_pair(
+        "namespace X { int size() { return 1; } }\nint len() { return 0; }\n",
+        "struct S { int size(); int len(); };\nint u(S s) { return s.size() + s.len(); }\n",
+    );
+    assert_eq!(
+        reached(&files, 2, "size"),
+        Vec::<Vec<(usize, String)>>::new()
+    );
+    assert_eq!(
+        reached(&files, 2, "len"),
+        Vec::<Vec<(usize, String)>>::new()
+    );
+}
+
+// A macro body expands wherever the macro is used, so the names in it reach a namespace's
+// members whatever namespace the definition sits in.
+#[test]
+fn a_cpp_macro_body_reaches_namespace_members_unqualified() {
+    let files = cpp_pair(
+        "namespace X { int f() { return 1; } }\n",
+        "#define CALL() X::f()\n#define BARE() f()\nint u() { return 0; }\n",
+    );
+    assert_eq!(reached(&files, 2, "f"), each_in(1, &["X::f", "X::f"]));
+}
+
 // `export default Row` names a value or a type, so it reaches an imported interface.
 #[test]
 fn a_typescript_default_export_reaches_an_interface() {

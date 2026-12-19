@@ -78,7 +78,7 @@ fn enclosing_def(ranges: &[(Range<usize>, usize)], at: &Range<usize>) -> Option<
 /// the plausible overrides, and every definition named in `entry_points`. Each reference
 /// is attributed to the innermost top-level definition enclosing it by byte range. Under
 /// [`LinkageFlag::MembersReachFileWide`] a reference no scope binds reaches its file's
-/// definitions of that name.
+/// definitions of that name. The references [`ResolvedLinkage::reaching`] holds count too.
 pub fn reach_graph(
     files: &[FileDigest],
     table: &SymbolTable,
@@ -110,7 +110,7 @@ pub fn reach_graph(
             }
         }
     }
-    for reference in &linkage_of.references {
+    for reference in linkage_of.references.iter().chain(&linkage_of.reaching) {
         let at = files[reference.file]
             .tree()
             .byte_range(reference.reference.id);

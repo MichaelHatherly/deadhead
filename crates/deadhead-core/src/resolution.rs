@@ -13,7 +13,7 @@
 //! all of them, since picking one would need the dispatch resolution deadhead does not do.
 //! C first narrows them to those one build of the file could link.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -23,13 +23,17 @@ use rayon::prelude::*;
 use crate::bindings::Namespace;
 use crate::candidates::FileCandidates;
 use crate::corpus_graph::definition_reach;
+use crate::cpp_lookup::{
+    CppCorpus, CppLookup, Known, Reading, corpus_inline, corpus_namespaces, looks_up,
+    namespace_member, through_inline,
+};
 use crate::digest::FileDigest;
 use crate::flat_tree::NodeId;
 use crate::graph_edges::UnitLookup;
 use crate::linkage::{
     CorpusDef, CorpusPaths, LinkageFlag, LinkageModel, UnitReach, UnitSight, VisibilityIndex,
-    dir_parts, file_symbols, is_type_kind, linkage, links_by_module, module_path_of, posix_dirname,
-    reference_name,
+    dir_parts, file_symbols, include_reach, is_type_kind, linkage, links_by_module, module_path_of,
+    posix_dirname, reference_name,
 };
 use crate::namespaces::NamespaceIndex;
 use crate::union_find;
@@ -92,9 +96,40 @@ pub fn corpus_symbols(files: &[FileDigest]) -> SymbolTable {
         .enumerate()
         .map(|(i, f)| file_symbols(i, f))
         .collect();
-    SymbolTable {
-        defs: per_file.concat(),
+    let mut defs = per_file.concat();
+    keep_namespace_members(files, &mut defs);
+    SymbolTable { defs }
+}
+
+/// Keeps of the out-of-line definitions of a [`LinkageFlag::NamespaceLookup`] language,
+/// `int Catch::helper(int)`, those whose qualifier names a namespace the corpus declares,
+/// read as that namespace's members. The rest are members of a class, which no namespace
+/// lookup reaches, as is one whose own file defines a class of the qualified name. Each kept
+/// definition's path drops the namespaces some file declares inline.
+fn keep_namespace_members(files: &[FileDigest], defs: &mut Vec<CorpusDef>) {
+    let inline = corpus_inline(files);
+    let namespaces = corpus_namespaces(files, &inline);
+    for d in defs.iter_mut().filter(|d| looks_up(&files[d.file])) {
+        d.module_path = through_inline(std::mem::take(&mut d.module_path), &inline);
     }
+    let classes: HashSet<(usize, Vec<String>)> = defs
+        .iter()
+        .filter(|d| is_type_kind(d.kind) && looks_up(&files[d.file]))
+        .map(|d| {
+            (
+                d.file,
+                [d.module_path.as_slice(), std::slice::from_ref(&d.name)].concat(),
+            )
+        })
+        .collect();
+    defs.retain_mut(|d| {
+        if d.namespace != Namespace::Members || !looks_up(&files[d.file]) {
+            return true;
+        }
+        d.namespace = Namespace::Values;
+        namespace_member(&d.module_path, &namespaces)
+            && !classes.contains(&(d.file, d.module_path.clone()))
+    });
 }
 
 /// A reference with no in-file definition: its node, the name it resolves under, the
@@ -102,6 +137,8 @@ pub fn corpus_symbols(files: &[FileDigest]) -> SymbolTable {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnboundRef {
     pub id: NodeId,
+    /// The byte its name starts at, within the node for a name in unparsed code.
+    pub start: usize,
     pub name: String,
     pub namespace: Namespace,
     pub unit: Option<usize>,
@@ -128,14 +165,18 @@ pub fn unbound_references(file: &FileDigest) -> Vec<UnboundRef> {
         }
         let range = r.byte_range();
         let name = r.name(source);
-        if caps
-            .lookup_definition(range.clone(), name, r.namespace())
-            .is_some_and(|d| !caps.is_import(d))
-        {
+        let bound = if file.index().decides(id) && range == view.flat.byte_range(id) {
+            file.index().binding(id).is_some()
+        } else {
+            caps.lookup_definition(range.clone(), name, r.namespace())
+                .is_some_and(|d| !caps.is_import(d))
+        };
+        if bound {
             continue;
         }
         out.push(UnboundRef {
             id,
+            start: range.start,
             name: reference_name(&view, access, id, name),
             namespace: r.namespace(),
             unit: lookup.containing_callable(&range, None),
@@ -261,6 +302,12 @@ impl DeclaredLinkage {
             splices: splice_graph(files, corpus),
         }
     }
+
+    /// The files a translation unit holding `at` compiles alongside it: whatever it and the
+    /// files including it include.
+    pub(crate) fn compiled_with(&self, at: usize) -> BTreeSet<usize> {
+        include_reach(&self.splices.includes, &self.splices.included_by, at).1
+    }
 }
 
 /// For each file, indexed as `files`, the corpus definitions it can reference from another
@@ -382,39 +429,192 @@ pub(crate) fn reaches(reference: Namespace, def: Namespace) -> bool {
 /// within a file, a type, such as a C struct tag, is reached only by a type or value-or-type
 /// reference, a member, such as a Go method, only by a member reference and a variable only
 /// by a variable reference. A reference in top-level code is kept: the reachability pass
-/// reads it as a root edge.
+/// reads it as a root edge. Second, the references of [`LinkageFlag::NamespaceLookup`]
+/// files only `unreferenced` reads, as [`ResolvedLinkage::reaching`] holds them.
 pub fn corpus_references(
     files: &[FileDigest],
     visible: &[FileCandidates],
     table: &SymbolTable,
-) -> Vec<CorpusReference> {
-    let per_file: Vec<Vec<CorpusReference>> = files
+    declared: &DeclaredLinkage,
+) -> (Vec<CorpusReference>, Vec<CorpusReference>) {
+    let cpp = files.iter().any(looks_up).then(|| CppCorpus::new(files));
+    let mut own: Vec<HashMap<&str, Vec<usize>>> = vec![HashMap::new(); files.len()];
+    if cpp.is_some() {
+        for (di, d) in table.defs.iter().enumerate() {
+            if looks_up(&files[d.file]) {
+                own[d.file].entry(d.name.as_str()).or_default().push(di);
+            }
+        }
+    }
+    let per_file: Vec<(Vec<CorpusReference>, Vec<CorpusReference>)> = files
         .par_iter()
         .enumerate()
         .map(|(i, f)| {
             let view = f.view();
-            unbound_references(f)
-                .into_iter()
-                .filter_map(|reference| {
-                    let at = view.flat.byte_range(reference.id).start;
-                    let candidates: Vec<usize> = visible[i]
-                        .at(&reference.name, at)
-                        .into_iter()
-                        .filter(|&di| reaches(reference.namespace, table.defs[di].namespace))
-                        .collect();
-                    if candidates.is_empty() {
-                        return None;
+            let unit = cpp.as_ref().filter(|_| looks_up(f)).map(|cpp| {
+                let mut compiled = declared.compiled_with(i);
+                let included = compiled.iter().copied().filter(|&c| c != i);
+                let known = Known {
+                    namespaces: &cpp.namespaces,
+                    inline: &cpp.inline,
+                    included: Known::included_from(files, included),
+                };
+                compiled.insert(i);
+                let captures = f.linkage();
+                CppUnit {
+                    files,
+                    table,
+                    file: i,
+                    cpp,
+                    compiled,
+                    lookup: CppLookup::new(
+                        view.flat,
+                        view.source,
+                        captures.regions(),
+                        f.cpp_scopes(),
+                        known,
+                    ),
+                    own: &own[i],
+                }
+            });
+            let mut cross = Vec::new();
+            let mut reaching = Vec::new();
+            for reference in unbound_references(f) {
+                let mut candidates: Vec<usize> = visible[i]
+                    .at(&reference.name, view.flat.byte_range(reference.id).start)
+                    .into_iter()
+                    .filter(|&di| reaches(reference.namespace, table.defs[di].namespace))
+                    .collect();
+                if let Some(unit) = &unit {
+                    let kept;
+                    (candidates, kept) = unit.split(&reference, candidates);
+                    if !kept.is_empty() {
+                        reaching.push(CorpusReference {
+                            file: i,
+                            reference: reference.clone(),
+                            candidates: kept,
+                        });
                     }
-                    Some(CorpusReference {
+                }
+                if !candidates.is_empty() {
+                    cross.push(CorpusReference {
                         file: i,
                         reference,
                         candidates,
-                    })
-                })
-                .collect()
+                    });
+                }
+            }
+            (cross, reaching)
         })
         .collect();
-    per_file.concat()
+    let (cross, reaching): (Vec<_>, Vec<_>) = per_file.into_iter().unzip();
+    (cross.concat(), reaching.concat())
+}
+
+/// One [`LinkageFlag::NamespaceLookup`] file read for C++ lookup across the corpus: the
+/// files it compiles with, its lookup, and its own definitions by name.
+struct CppUnit<'a> {
+    files: &'a [FileDigest],
+    table: &'a SymbolTable,
+    file: usize,
+    cpp: &'a CppCorpus,
+    compiled: BTreeSet<usize>,
+    lookup: CppLookup<'a>,
+    own: &'a HashMap<&'a str, Vec<usize>>,
+}
+
+impl CppUnit<'_> {
+    /// Of a `reference`'s cross-file `candidates` and its file's own same-named
+    /// definitions, those lookup finds in other files, then those only `unreferenced`
+    /// reads. Lookup can find a file's own definition the scope walk left unbound, through
+    /// a header's `using`. Where it finds nothing, a parse break, a macro or an argument's
+    /// type may have hidden the name's real scope, so any of them may be the one meant. A
+    /// header parsed as C records no namespace or class, so one it defines always may be. A
+    /// name in `std` is the standard library's, whatever the file defines.
+    fn split(&self, reference: &UnboundRef, candidates: Vec<usize>) -> (Vec<usize>, Vec<usize>) {
+        let def = |di: usize| &self.table.defs[di];
+        let mut named = candidates;
+        named.extend(
+            self.own
+                .get(reference.name.as_str())
+                .into_iter()
+                .flatten()
+                .filter(|&&di| reaches(reference.namespace, def(di).namespace)),
+        );
+        if named.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let reading = self
+            .lookup
+            .reading(reference.id, reference.start, &reference.name);
+        if !reading.places() {
+            return (Vec::new(), Vec::new());
+        }
+        let scopes = self.lookup.written_scopes(reference.id, reference.start);
+        let std = scopes.first().is_some_and(|s| s == "std");
+        let found = self.found(&reading, &named, !std && !scopes.is_empty());
+        if std {
+            named.clear();
+        }
+        if found.is_empty() {
+            return (Vec::new(), named);
+        }
+        let (mut own, cross): (Vec<usize>, Vec<usize>) =
+            found.into_iter().partition(|&di| def(di).file == self.file);
+        named.retain(|di| !looks_up(&self.files[def(*di).file]) && !cross.contains(di));
+        own.extend(named);
+        (cross, own)
+    }
+
+    /// Those of `named` the `reading` finds, the first of these to hold any:
+    ///
+    /// 1. what ordinary lookup finds among the definitions the translation unit defines or
+    ///    declares, except for a name with no reliable place, as in a macro body;
+    /// 2. what ordinary lookup finds among the rest, whose declaration a macro or a header
+    ///    parsed as C may hide;
+    /// 3. for a name `through_c`, one qualified outside `std`, what a header parsed as C and
+    ///    compiled with the file defines;
+    /// 4. what argument-dependent lookup could find.
+    fn found(&self, reading: &Reading, named: &[usize], through_c: bool) -> Vec<usize> {
+        let def = |di: usize| &self.table.defs[di];
+        let ordinary = |among: &[usize]| {
+            reading.ordinary(
+                among,
+                |di| &def(di).module_path,
+                |di| is_type_kind(def(di).kind),
+            )
+        };
+        let compiled = |di: usize| self.compiled.contains(&def(di).file);
+        let declared: Vec<usize> = named
+            .iter()
+            .copied()
+            .filter(|&di| {
+                let d = def(di);
+                compiled(di) || self.cpp.declares(&d.module_path, &d.name, &self.compiled)
+            })
+            .collect();
+        if !matches!(reading, Reading::Unscoped(_)) {
+            let found = ordinary(&declared);
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        let found = ordinary(named);
+        if !found.is_empty() {
+            return found;
+        }
+        if through_c {
+            return declared
+                .into_iter()
+                .filter(|&di| compiled(di) && !looks_up(&self.files[def(di).file]))
+                .collect();
+        }
+        if reading.argued() {
+            declared
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 /// Per file, the definitions in it something else references and the files referencing
@@ -481,6 +681,9 @@ pub struct ResolvedLinkage {
     pub corpus: CorpusPaths,
     pub visible: Vec<FileCandidates>,
     pub references: Vec<CorpusReference>,
+    /// References only `unreferenced` reads: C++ lookup binding one to its own file, or
+    /// unable to rule a candidate out.
+    pub reaching: Vec<CorpusReference>,
     pub consumers: Vec<BTreeMap<usize, BTreeSet<usize>>>,
     pub surface: Vec<BTreeSet<String>>,
     /// Per definition, the units that can reference it across the file boundary.
@@ -501,13 +704,14 @@ pub fn resolve_linkage(
     let namespaces = NamespaceIndex::new(files, &table.defs);
     let (visible, units) = visible_through(files, table, &corpus, &declared, &namespaces);
     let reach = definition_reach(files, &visible, &units, &namespaces, &table.defs);
-    let references = corpus_references(files, &visible, table);
+    let (references, reaching) = corpus_references(files, &visible, table, &declared);
     let consumers = consumer_sets(&references, table, files.len());
     let surface = public_surface(files, &declared);
     ResolvedLinkage {
         corpus,
         visible,
         references,
+        reaching,
         consumers,
         surface,
         reach,
