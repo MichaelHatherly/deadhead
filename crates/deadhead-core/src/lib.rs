@@ -13,6 +13,7 @@ mod config_toml;
 mod corpus;
 mod corpus_cx;
 mod corpus_graph;
+mod cpp_lookup;
 mod dependency_cycle;
 mod diff;
 mod digest;

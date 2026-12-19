@@ -3,7 +3,7 @@
 //! [`QueryIndex`]: the measured units, plus per concept the nodes the query tagged. Metric
 //! code only asks whether a node was tagged, never which node type it is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Index;
 
 use fixedbitset::FixedBitSet;
@@ -436,6 +436,9 @@ pub struct QueryIndex {
     scopes: ScopeCaptures,
     /// Each reference paired with its in-file definition, sorted by reference.
     bindings: Vec<(NodeId, NodeId)>,
+    /// Each reference whose in-file binding a language's own lookup decided over the scope
+    /// walk's, sorted.
+    decided: Vec<NodeId>,
     /// Each reference paired with the import naming it, a definition in another file,
     /// sorted by reference. Kept apart from `bindings` so only cohesion reads it.
     imports: Vec<(NodeId, NodeId)>,
@@ -523,6 +526,7 @@ impl QueryIndex {
             def_name_parents: HashMap::new(),
             scopes: ScopeCaptures::default(),
             bindings: Vec::new(),
+            decided: Vec::new(),
             imports: Vec::new(),
             patterns: PatternIndex::default(),
         };
@@ -551,6 +555,21 @@ impl QueryIndex {
     pub(crate) fn add_bindings(&mut self, pairs: Vec<(NodeId, NodeId)>) {
         self.bindings.extend(pairs);
         self.bindings.sort_unstable();
+    }
+
+    /// Binds each reference of `pairs` to its in-file definition, or to nothing, in place of
+    /// what the scope walk bound it to: a language's own lookup decides them.
+    pub(crate) fn decide(&mut self, pairs: Vec<(NodeId, Option<NodeId>)>) {
+        let decided: HashSet<NodeId> = pairs.iter().map(|&(r, _)| r).collect();
+        self.bindings.retain(|(r, _)| !decided.contains(r));
+        self.decided = decided.into_iter().collect();
+        self.decided.sort_unstable();
+        self.add_bindings(
+            pairs
+                .into_iter()
+                .filter_map(|(r, d)| Some((r, d?)))
+                .collect(),
+        );
     }
 
     /// The units in source order: by first line, then last.
@@ -618,6 +637,11 @@ impl QueryIndex {
     /// The in-file definition the reference `n` resolves to.
     pub fn binding(&self, n: NodeId) -> Option<NodeId> {
         lookup(&self.bindings, n)
+    }
+
+    /// Whether a language's own lookup decided the in-file binding of the reference `n`.
+    pub fn decides(&self, n: NodeId) -> bool {
+        self.decided.binary_search(&n).is_ok()
     }
 
     /// The import the reference `n` resolves to.

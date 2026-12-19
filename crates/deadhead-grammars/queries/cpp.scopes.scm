@@ -16,7 +16,8 @@
 (struct_specifier) @scope
 (enum_specifier) @scope
 (class_specifier) @scope
-(namespace_definition) @scope
+; An inline or an anonymous namespace binds its members in the scope around it.
+((namespace_definition name: (_)) @scope (#not-match? @scope "^inline"))
 
 ; --- Function and method names (hoisted) ---
 ; A function needs a type, except a constructor in its class. A typeless one elsewhere,
@@ -30,6 +31,14 @@
   (template_declaration
     (function_definition !type declarator: (function_declarator declarator: (identifier) @definition.function)))
 ])
+; An out-of-line definition, `int Catch::helper(int)` or `void Foo::bar()`, defines its name
+; in the namespace or class its qualifier names, which no bare name in its own scope reaches.
+(function_definition type: (_) declarator: (function_declarator declarator: [
+  (qualified_identifier name: (identifier) @definition.member.function)
+  (qualified_identifier name: (qualified_identifier name: (identifier) @definition.member.function))
+  (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: (identifier) @definition.member.function)))
+  (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: (identifier) @definition.member.function))))
+]))
 
 ; --- Type names (hoisted) ---
 ; Only a body defines a type; a forward declaration names one defined elsewhere. A class

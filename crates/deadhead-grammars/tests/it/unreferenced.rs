@@ -988,6 +988,236 @@ fn unreferenced_reads_a_cpp_static_function_as_private() {
     assert_unreferenced("cpp", "m.cpp", src, &["dead"]);
 }
 
+// An anonymous namespace's members are private to their file, and the namespace around it
+// calls them bare.
+#[test]
+fn unreferenced_reads_a_cpp_anonymous_namespace_member_as_private() {
+    let src = "namespace N { namespace { int helper() { return 1; } int dead() { return 2; } } int entry() { return helper(); } }\n";
+    assert_unreferenced("cpp", "m.cpp", src, &["dead"]);
+}
+
+// A namespace reopened later in its file calls the members of its first part bare, and a
+// qualified name reaches them from outside it.
+#[test]
+fn unreferenced_follows_a_cpp_namespace_across_its_parts_in_one_file() {
+    let src = "namespace N { static int helper() { return 1; } static int other() { return 2; } static int dead() { return 3; } }\nnamespace N { int entry() { return helper(); } }\nint top() { return N::other(); }\n";
+    assert_unreferenced("cpp", "m.cpp", src, &["dead"]);
+}
+
+// A type in an anonymous namespace is judged as a C type is: `E::which()` names it in a
+// qualifier, which reads as no reference.
+#[test]
+fn unreferenced_leaves_a_cpp_anonymous_namespace_type_alone() {
+    let src = "namespace { struct E { static int which() { return 1; } }; }\nint entry() { return E::which(); }\n";
+    assert_unreferenced("cpp", "m.cpp", src, &[]);
+}
+
+// `std::size` names `std`'s `size`, so a file's own `size` beside it goes unused.
+#[test]
+fn unreferenced_reads_a_std_qualified_call_as_no_use_of_a_same_named_function() {
+    let src = "static int size(int x) { return x; }\nint u(int v) { return std::size(v); }\n";
+    assert_unreferenced("cpp", "m.cpp", src, &["size"]);
+}
+
+// A qualified name names a namespace's member, never the local its own initializer declares.
+#[test]
+fn unreferenced_follows_a_cpp_qualified_name_past_a_same_named_local() {
+    let src = "namespace N { namespace { int helper() { return 1; } } int entry() { int helper = N::helper(); return helper; } }\n";
+    assert_unreferenced("cpp", "m.cpp", src, &[]);
+}
+
+// `::duckdb::Suggest` names the namespace's function, never the same-named method around
+// the call.
+#[test]
+fn unreferenced_follows_a_cpp_qualified_call_past_a_same_named_method() {
+    let src = "namespace duckdb {\nstatic int Suggest(int c) { return c; }\nstruct Provider {\n    int Suggest() { return ::duckdb::Suggest(1); }\n};\n}\n";
+    assert_unreferenced("cpp", "m.cpp", src, &[]);
+}
+
+// A header's `using namespace X;` holds in the file including it, so a bare call there
+// reaches the file's own internal member of `X`, never the same-named one in `Y`.
+#[test]
+fn unreferenced_reads_a_header_using_directive_in_its_includers() {
+    let header = "void run();\nstruct Foo { void m(); };\nnamespace X { void decl_only(); }\nusing namespace X;\n";
+    let main = "#include \"hdr.hpp\"\nint main() { run(); Foo f; f.m(); return 0; }\n";
+    let dead = "namespace Y { static int helper() { return 2; } }";
+    for helper in [
+        "namespace X { static int helper() { return 1; } }",
+        "namespace X { namespace { int helper() { return 1; } } }",
+    ] {
+        for (caller, other) in [
+            ("void run() { helper(); }", "void Foo::m() {}"),
+            ("void Foo::m() { helper(); }", "void run() {}"),
+        ] {
+            let impl_src = format!("#include \"hdr.hpp\"\n{helper}\n{dead}\n{caller}\n{other}\n");
+            let found = unreferenced(&[
+                ("cpp", "hdr.hpp", header),
+                ("cpp", "impl.cpp", &impl_src),
+                ("cpp", "main.cpp", main),
+            ]);
+            let lines: Vec<(&str, usize)> = found
+                .iter()
+                .map(|f| (f.locations[0].file.as_str(), f.locations[0].line))
+                .collect();
+            assert_eq!(lines, [("impl.cpp", 3)], "{impl_src}");
+        }
+    }
+}
+
+// A `#if` the parse cannot balance ends `namespace N` before `S::run`, so lookup from there
+// misses `helper`; an internal definition its own file could be calling stays reached.
+#[test]
+fn unreferenced_keeps_an_internal_cpp_definition_a_broken_parse_hides() {
+    let src = "namespace N {\nnamespace { void helper() {} }\nstruct S { S(); void run(); };\nS::S() {\n    if( on ) {\n        CATCH_TRY { f(); }\n        CATCH_CATCH_ALL { g(); }\n    }\n}\nvoid S::run() { helper(); }\n}\n";
+    assert_unreferenced("cpp", "m.cpp", src, &[]);
+}
+
+// A C parse of a header sees none of its namespaces or classes, so a qualified C++ call
+// can name what it defines.
+#[test]
+fn unreferenced_follows_a_qualified_cpp_call_into_a_header_parsed_as_c() {
+    assert_sites(
+        &[
+            (
+                "c",
+                "le.h",
+                "static inline int Load32(const void *p) { return 0; }\nstatic inline int dead(void) { return 1; }\n",
+            ),
+            (
+                "cpp",
+                "u.cpp",
+                "#include \"le.h\"\nint use(const void *p) { return LittleEndian::Load32(p); }\n",
+            ),
+        ],
+        &[("le.h", "dead")],
+    );
+}
+
+// Each file calls every internal function it or `x.hpp` defines, through a scope C++ lookup
+// misses or reads only in part, so none is dead.
+#[test]
+fn unreferenced_keeps_an_internal_cpp_function_lookup_cannot_place() {
+    let helper = "namespace N { struct S {}; struct Foo { struct Impl; }; int f(); static inline int helper(int a) { return a; } }\n";
+    let cases = [
+        // A macro opens the namespace, or names it.
+        (
+            "#define BEGIN namespace N {\n#define END }\nBEGIN static inline int helper(int a) { return a; } END\n",
+            "int use() { return N::helper(1); }\n",
+        ),
+        (
+            "#define NS N\nnamespace NS { static inline int helper(int a) { return a; } }\n",
+            "int use() { return N::helper(1); }\n",
+        ),
+        // A parse error leaves a function passed as a value looking like a local.
+        (
+            "static int helper(int a) { return a; }\nint reg(int (*)(int));\n",
+            "TEMPLATE_CASE(\"name\", float) {\n    CHECK( reg(helper) == 1 && reg(&helper) == 2 );\n}\n",
+        ),
+        // A method or a field shares the function's name.
+        (
+            helper,
+            "struct P { int helper() { return N::helper(1); } };\n",
+        ),
+        (
+            helper,
+            "namespace N { struct P { int helper; int g() { return N::helper(1); } }; }\n",
+        ),
+        (
+            helper,
+            "namespace d = N;\nstruct P { int helper() { return d::helper(1); } };\n",
+        ),
+        (
+            "static inline int helper(int a) { return a; }\n",
+            "struct P { int helper() { return ::helper(1); } };\n",
+        ),
+        // Only the argument's type names the namespace, inside a member function.
+        (
+            "namespace N { struct S {}; static inline int helper(S s) { return 1; } }\n",
+            "struct R { int go(N::S s) { return helper(s); } };\n",
+        ),
+        (
+            helper,
+            "struct N::Foo::Impl { int run() { return helper(1); } };\n",
+        ),
+        (
+            helper,
+            "int N::f() { struct L { int m() { return helper(1); } }; return 0; }\n",
+        ),
+        (
+            helper,
+            "namespace d = N;\nusing namespace d;\nint use() { return helper(1); }\n",
+        ),
+        (
+            "namespace N { static inline int f() { return 1; } static inline int g() { return 1; } }\n",
+            "using N::f, N::g;\nint use() { return f() + g(); }\n",
+        ),
+        (
+            "namespace A { inline namespace v1 { int ext(int); } }\n",
+            "namespace A { namespace v1 { static int helper() { return 1; } } }\nint use() { return A::helper(); }\n",
+        ),
+        (
+            "",
+            "namespace A::inline v1 { static int helper() { return 1; } }\nint use() { return A::helper(); }\n",
+        ),
+    ];
+    for (header, source) in cases {
+        let source = format!("#include \"x.hpp\"\n{source}");
+        assert_sites(&[("cpp", "x.hpp", header), ("cpp", "u.cpp", &source)], &[]);
+    }
+    let included_in_namespace =
+        "namespace N {\n#include \"x.hpp\"\n}\nint use() { return N::helper(1); }\n";
+    let bare = "static inline int helper(int a) { return a; }\n";
+    assert_sites(
+        &[
+            ("cpp", "x.hpp", bare),
+            ("cpp", "u.cpp", included_in_namespace),
+        ],
+        &[],
+    );
+}
+
+// `Parser` is a class in `a.cpp`, whatever namespace another file gives the name.
+#[test]
+fn unreferenced_reads_an_anonymous_cpp_class_past_a_namespace_of_its_name() {
+    assert_sites_in(
+        "cpp",
+        &[
+            (
+                "a.cpp",
+                "namespace { struct Parser { void run(); }; void Parser::run() {} }\nvoid go() { Parser p; p.run(); }\n",
+            ),
+            ("b.cpp", "namespace Parser { int z() { return 1; } }\n"),
+        ],
+        &[],
+    );
+}
+
+// The C++ function of the qualified name does not stand in for the header's own, which the C
+// parse records without its namespace.
+#[test]
+fn unreferenced_keeps_a_c_parsed_definition_beside_a_cpp_one_of_its_name() {
+    assert_sites(
+        &[
+            (
+                "c",
+                "x.h",
+                "static inline int Load(const void *p) { return 0; }\n",
+            ),
+            (
+                "cpp",
+                "y.cpp",
+                "#include \"x.h\"\nnamespace N { int Load(int a) { return a; } }\n",
+            ),
+            (
+                "cpp",
+                "u.cpp",
+                "#include \"x.h\"\nint use(const void *p) { return N::Load(p); }\n",
+            ),
+        ],
+        &[],
+    );
+}
+
 #[test]
 fn unreferenced_reads_a_ruby_private_method_as_private() {
     let src = "class C\n  def entry\n    used\n  end\n  private\n  def used\n    1\n  end\n  def dead\n    2\n  end\nend\n";

@@ -24,6 +24,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A C++ function or type defined inside a namespace resolves across files. `A::f()`, a bare
+  `f()` from inside `A` or an enclosing namespace, and names a `using` or a namespace alias
+  brings in reach it, a `using` in an included header among them; a name another namespace
+  qualifies does not. Nested, inline and anonymous namespaces and out-of-line definitions
+  such as `int A::f()` read as C++ scopes them, and a function in an anonymous namespace is
+  internal to its file. Catch2, which keeps its code in `namespace Catch`, goes from 13 file
+  edges to 165.
+- A C++ member access or field name, `obj.size()`, no longer reaches a function at namespace
+  or file scope, and a qualified name reaches only what its qualifier names, so `std::size(v)`
+  no longer reaches a global `size`. A call that only argument-dependent lookup could resolve
+  reaches only functions its translation unit defines or declares. On duckdb the file edges
+  drop from 10186 to 6813, most of the dropped ones calls such as `size`, `value` and `end`
+  that reached the bundled re2 and fmt libraries.
+- `unreferenced` judges `static` and anonymous-namespace functions defined inside a named C++
+  namespace, which it passed over before. On duckdb its findings go from 160 to 180.
 - An Elixir `alias` or `import` holds from where it is written to the end of the module,
   function, block or clause holding it, as Elixir scopes it. In a file defining several
   modules, one module's alias no longer reaches another's calls or expands another's

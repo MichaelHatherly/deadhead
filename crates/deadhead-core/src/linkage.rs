@@ -16,8 +16,9 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use tree_sitter::QueryCapture;
 
-use crate::bindings::{DefKind, Namespace, ScopeEntry, name_text};
+use crate::bindings::{DefKind, Definition, Namespace, ScopeCaptures, ScopeEntry, name_text};
 use crate::candidates::{Binding, FileCandidates, ScopedVisible};
+use crate::cpp_lookup::{definition_path, is_anonymous};
 use crate::digest::FileDigest;
 use crate::elixir_directives::{Binds, arities, directives, excepted, last_name, lists};
 use crate::flat_tree::{FlatTree, NodeId};
@@ -520,38 +521,30 @@ pub fn is_type_kind(kind: DefKind) -> bool {
 /// file root or a module region. That excludes a helper defined inside another function.
 pub fn file_symbols(at: usize, file: &FileDigest) -> Vec<CorpusDef> {
     let caps = file.index().scope_captures();
-    let scopes = caps.scopes();
-    let Some(root) = root_scope(scopes) else {
-        return Vec::new();
-    };
     let flat = file.tree();
     let source = file.source();
     let captures = file.linkage();
     let regions = captures.regions();
     let link = linkage(file.language());
     let lookup = UnitLookup::new(file.view());
+    let by_namespace = link.is_some_and(|l| l.has(LinkageFlag::NamespaceLookup));
     let mut out = Vec::new();
-    for d in caps.definitions() {
-        if !is_symbol_kind(d.kind()) {
-            continue;
-        }
+    for d in top_level_definitions(caps, flat, regions) {
         let range = flat.byte_range(d.node());
-        let Some(owner) = caps.definition_scope(d, range.clone()) else {
-            continue;
-        };
-        let owner = scopes[owner].byte_range();
-        if owner != root && !regions.iter().any(|r| r.span == owner) {
-            continue;
-        }
         let external = captures.is_external_root(d.node())
             || link.is_some_and(|l| (l.external_root)(flat, source, d.node()));
+        let module_path = if by_namespace {
+            definition_path(flat, source, regions, d.node())
+        } else {
+            module_path_of(regions, &range)
+        };
         out.push(CorpusDef {
             file: at,
             id: d.node(),
             name: name_text(flat, d.node(), source).to_owned(),
             kind: d.kind(),
             namespace: d.namespace(),
-            module_path: module_path_of(regions, &range),
+            module_path,
             unit: lookup.definition_owner(d.node()),
             line: line_of(flat, d.node()),
             visibility: link.map_or(Visibility::Unknown, |l| {
@@ -562,6 +555,32 @@ pub fn file_symbols(at: usize, file: &FileDigest) -> Vec<CorpusDef> {
         });
     }
     out
+}
+
+/// The symbol definitions of `caps` at the top level: those whose owning scope, hoisted for
+/// functions and types, is the file root or a module `regions` names. That excludes a
+/// helper defined inside another function.
+pub(crate) fn top_level_definitions<'c>(
+    caps: &'c ScopeCaptures,
+    flat: &FlatTree,
+    regions: &[ModuleRegion],
+) -> Vec<&'c Definition> {
+    let Some(root) = root_scope(caps.scopes()) else {
+        return Vec::new();
+    };
+    caps.definitions()
+        .iter()
+        .filter(|d| {
+            if !is_symbol_kind(d.kind()) {
+                return false;
+            }
+            let range = flat.byte_range(d.node());
+            caps.definition_scope(d, range).is_some_and(|owner| {
+                let owner = caps.scopes()[owner].byte_range();
+                owner == root || regions.iter().any(|r| r.span == owner)
+            })
+        })
+        .collect()
 }
 
 /// The span of the widest scope, the earliest among equals: the file's root scope.
@@ -803,6 +822,22 @@ fn static_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
         Visibility::Private
     } else {
         Visibility::Public
+    }
+}
+
+/// C++: a function in an anonymous namespace has internal linkage, as a `static` one does. A
+/// type there reads as a C type does, since a qualifier naming it, `T::f`, is no reference.
+fn cpp_visibility(flat: &FlatTree, source: &str, def: NodeId) -> Visibility {
+    let mut ancestors = flat.ancestors(def);
+    let in_function = ancestors
+        .by_ref()
+        .any(|a| flat.kind_name(a) == "function_definition");
+    let anonymous =
+        ancestors.any(|a| flat.kind_name(a) == "namespace_definition" && is_anonymous(flat, a));
+    if in_function && anonymous {
+        Visibility::Private
+    } else {
+        static_visibility(flat, source, def)
     }
 }
 
@@ -1171,6 +1206,10 @@ pub enum LinkageFlag {
     /// An angle-bracket include searches only the include paths a build passes, which the
     /// corpus's own includes imply.
     IncludePaths,
+    /// A reference finds a namespace's members through C++ name lookup: qualified by the
+    /// namespace, or bare from inside it or where a `using` opens it. The namespace narrows
+    /// the definitions a name reaches, and a member of a class is no namespace's.
+    NamespaceLookup,
 }
 
 impl std::fmt::Debug for Linkage {
@@ -1247,13 +1286,13 @@ pub static LINKAGES: [(&str, Linkage); 16] = {
             "cpp",
             Linkage {
                 external_linkage: Some(links_function),
-                flags: &[LinkageFlag::IncludePaths],
+                flags: &[LinkageFlag::IncludePaths, LinkageFlag::NamespaceLookup],
                 ..link(
                     Splice,
                     include_resolve,
-                    splice_exported,
+                    namespace_member_exported,
                     modifier_public,
-                    static_visibility,
+                    cpp_visibility,
                 )
             },
         ),
@@ -1448,6 +1487,12 @@ pub(crate) fn links_by_module(f: &FileDigest) -> bool {
 /// module does not.
 fn splice_exported(def: &CorpusDef, _: &BTreeSet<String>) -> bool {
     def.module_path.is_empty()
+}
+
+/// C++: a namespace hides no name from another file. A reference names a member through
+/// the namespace, which [`LinkageFlag::NamespaceLookup`] reads.
+fn namespace_member_exported(_: &CorpusDef, _: &BTreeSet<String>) -> bool {
+    true
 }
 
 /// C and C++: the linker joins a function that is not `static` across translation units.
@@ -1996,6 +2041,19 @@ fn closure(edges: &[Vec<usize>], starts: impl IntoIterator<Item = usize>) -> BTr
         }
     }
     seen
+}
+
+/// Every file including `at`, directly or through another include, and the files `at`
+/// compiles alongside: whatever `at` and those includers include, by the files each file
+/// `includes` and is `included_by`.
+pub(crate) fn include_reach(
+    includes: &[Vec<usize>],
+    included_by: &[Vec<usize>],
+    at: usize,
+) -> (BTreeSet<usize>, BTreeSet<usize>) {
+    let above = closure(included_by, [at]);
+    let compiled = closure(includes, above.iter().copied().chain([at]));
+    (above, compiled)
 }
 
 /// The files a translation-unit file compiles with: those including it, directly or through
@@ -2567,9 +2625,7 @@ impl<'a> VisibilityIndex<'a> {
     /// compiles alongside: whatever `at` and those includers include. A header compiles
     /// inside each of its includers, so it sees what they included before it.
     fn reach(&self, at: usize) -> (BTreeSet<usize>, BTreeSet<usize>) {
-        let includers = closure(self.included_by, [at]);
-        let included = closure(self.includes, includers.iter().copied().chain([at]));
-        (includers, included)
+        include_reach(self.includes, self.included_by, at)
     }
 
     /// The files sharing a namespace with `at`: every file including it, directly or

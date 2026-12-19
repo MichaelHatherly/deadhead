@@ -11,9 +11,10 @@ use serde::{Deserialize, Serialize};
 use tracing::info_span;
 
 use crate::clones::{SubtreeHashes, kind_hashes};
+use crate::cpp_lookup::{CppScopes, cpp_bindings};
 use crate::file_query::FileQuery;
 use crate::flat_tree::{FlatTree, ParsedFile, StoredTree};
-use crate::linkage::{LinkageCaptures, linkage, module_bindings};
+use crate::linkage::{LinkageCaptures, LinkageFlag, linkage, module_bindings};
 use crate::patterns::{PatternQuery, index_patterns};
 use crate::predicates::PredicateError;
 use crate::profile::LanguageProfile;
@@ -202,9 +203,10 @@ fn profile_queries_hash(profile: &LanguageProfile) -> blake3::Hash {
 }
 
 /// One file of the corpus, digested: its path, language, content hash, flat tree, concept
-/// index, source text, what its imports query declares, every named node's structural
-/// hash, the active rules' readings of it and its suppression directives. A digest is a
-/// shared handle, so a clone is cheap and a warm caller can hold one across scans.
+/// index, source text, what its imports query declares, what C++ lookup reads of it, every
+/// named node's structural hash, the active rules' readings of it and its suppression
+/// directives. A digest is a shared handle, so a clone is cheap and a warm caller can hold
+/// one across scans.
 #[derive(Clone, Debug)]
 pub struct FileDigest(Arc<Digest>);
 
@@ -216,6 +218,7 @@ struct Digest {
     index: QueryIndex,
     source: Arc<str>,
     linkage: LinkageCaptures,
+    cpp: CppScopes,
     subtrees: SubtreeHashes,
     measures: FileMeasures,
     suppressions: Suppressions,
@@ -265,6 +268,12 @@ impl FileDigest {
     /// splice targets and registered definitions. Empty for a language with none.
     pub fn linkage(&self) -> &LinkageCaptures {
         &self.0.linkage
+    }
+
+    /// What C++ lookup reads of the file beyond its namespace regions. Empty for another
+    /// language.
+    pub(crate) fn cpp_scopes(&self) -> &CppScopes {
+        &self.0.cpp
     }
 
     /// Every named node's structural hash and size, what clone detection compares.
@@ -387,10 +396,16 @@ fn digest(
         source: &source,
     };
     let read = info_span!("queries").in_scope(|| language.compiled.queries.run(parsed));
+    let cpp =
+        if linkage(&language.profile().name).is_some_and(|l| l.has(LinkageFlag::NamespaceLookup)) {
+            CppScopes::read(&tree, &source, read.linkage.regions())
+        } else {
+            CppScopes::default()
+        };
     let scan = matches!(reading, Reading::Scan(_));
     let mut index = QueryIndex::from_captures(parsed, read.concepts, read.scopes, scan);
     if scan {
-        bind_qualified_members(language, parsed, &read.linkage, &mut index);
+        bind_qualified_members(language, parsed, &read.linkage, &cpp, &mut index);
     }
     if scan && !language.patterns.is_empty() {
         add_patterns(language, parsed, &mut index, path)?;
@@ -413,6 +428,7 @@ fn digest(
         tree,
         index,
         linkage: read.linkage,
+        cpp,
         subtrees,
         measures,
         suppressions,
@@ -420,19 +436,24 @@ fn digest(
 }
 
 /// Adds to `index` the in-file bindings of the qualified references `parsed` holds into its
-/// own modules, where `language` qualifies namespaces; `captures` gives the module regions.
+/// own modules, where `language` qualifies namespaces, or those C++ lookup makes;
+/// `captures` gives the module regions and `cpp` what C++ lookup reads beyond them.
 fn bind_qualified_members(
     language: &CompiledLanguage,
     parsed: ParsedFile<'_>,
     captures: &LinkageCaptures,
+    cpp: &CppScopes,
     index: &mut QueryIndex,
 ) {
-    let Some(access) = linkage(&language.profile().name).and_then(|l| l.access.as_ref()) else {
+    let Some(link) = linkage(&language.profile().name) else {
         return;
     };
     let view = FileView::new(parsed.flat, index, parsed.source);
-    let pairs = module_bindings(&view, captures.regions(), access);
-    index.add_bindings(pairs);
+    match (link.access.as_ref(), link.has(LinkageFlag::NamespaceLookup)) {
+        (Some(access), _) => index.add_bindings(module_bindings(&view, captures.regions(), access)),
+        (None, true) => index.decide(cpp_bindings(&view, captures.regions(), cpp)),
+        (None, false) => {}
+    }
 }
 
 /// Files what `language`'s pattern queries capture in `parsed` into `index`; `path` names
@@ -494,6 +515,7 @@ struct StoredRef<'a> {
     tree: StoredTree,
     index: &'a QueryIndex,
     linkage: &'a LinkageCaptures,
+    cpp: &'a CppScopes,
     measures: &'a FileMeasures,
     suppressions: &'a Suppressions,
 }
@@ -504,6 +526,7 @@ struct Stored {
     tree: StoredTree,
     index: QueryIndex,
     linkage: LinkageCaptures,
+    cpp: CppScopes,
     measures: FileMeasures,
     suppressions: Suppressions,
 }
@@ -520,6 +543,7 @@ pub fn encode_digest(digest: &FileDigest) -> Vec<u8> {
         tree: d.tree.to_stored(),
         index: &d.index,
         linkage: &d.linkage,
+        cpp: &d.cpp,
         measures: &d.measures,
         suppressions: &d.suppressions,
     };
@@ -557,6 +581,7 @@ pub fn decode_digest(
         tree,
         mut index,
         linkage,
+        cpp,
         measures,
         mut suppressions,
     } = stored;
@@ -578,6 +603,7 @@ pub fn decode_digest(
         tree,
         index,
         linkage,
+        cpp,
         subtrees,
         measures,
         suppressions,
